@@ -160,10 +160,52 @@ const defenceShape = (summary) => JSON.stringify(
   [...teamDefence(summary).entries()].sort((a, b) => a[0].localeCompare(b[0])),
 );
 
+// Which games a week actually contains, straight from ESPN's own scoreboard.
+//
+// The `:week` on a game picks the Sleeper stats file, so a wrong week pairs a
+// real payload with another week's counts. That is worse than it sounds. An
+// unresolved abbreviation yields zeroes, which look like a bug; a wrong week
+// yields plausible numbers, and the suite goes red on whichever assertion the
+// two weeks happen to disagree about - which is a trap in some other game,
+// pointing at a rule that was never broken. One of these cost a week of the
+// wrong suspicion: 401873076 is week 11 (PIT at PHI), the ids are not ordered
+// by week, and both teams also played in week 12, so every abbreviation
+// resolved and the only symptom would have been a fumble-recovery assertion
+// failing for no reason.
+//
+// The scoreboard lists its own event ids, so membership is free to check.
+const boardCache = new Map();
+const weekEvents = async (week) => {
+  if (!boardCache.has(week)) {
+    const d = await getJson('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard'
+      + `?dates=${SEASON}&seasontype=2&week=${week}`);
+    boardCache.set(week, new Set((d?.events || []).map((e) => String(e?.id))));
+  }
+  return boardCache.get(week);
+};
+
+// Probe the weeks either side, so a near miss says which week to use rather
+// than only that this one is wrong. Only runs when a game has already failed.
+const findWeek = async (id, given) => {
+  for (const w of [given - 1, given + 1, given - 2, given + 2]) {
+    if (w < 1 || w > 18) continue;
+    if ((await weekEvents(w)).has(id)) return w;
+  }
+  return null;
+};
+
 const sleeperCache = new Map();
 const out = [];
 
 for (const [id, week, why] of games) {
+  if (!(await weekEvents(week)).has(id)) {
+    const actual = await findWeek(id, week);
+    throw new Error(`game ${id} is not in week ${week} of the ${SEASON} regular season.`
+      + (actual ? ` ESPN's scoreboard has it in week ${actual} - use "${id}:${actual}".` : '')
+      + ' The week picks the Sleeper stats file, so going on would pair this payload with'
+      + " another week's counts, and the assertion that failed would be in some other game.");
+  }
+
   const d = await getJson(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${id}`);
 
   if (!sleeperCache.has(week)) {
