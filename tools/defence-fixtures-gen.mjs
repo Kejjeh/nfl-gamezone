@@ -1,0 +1,260 @@
+// Rebuilds tools/defence-fixtures.mjs from the live endpoints.
+//
+// The fixtures are frozen real data paired with Sleeper's own counts, and
+// without this script there is no way to rebuild them: the pairing is the
+// whole value of the file, and a hand-edited fixture asserts whatever someone
+// typed. Run it only against completed games - Sleeper corrects a stat line
+// for a while after a game ends (a week-12 sack number changed between two
+// audit runs minutes apart), so a fixture generated from a live slate freezes
+// a number that is still moving.
+//
+// It emits the fields BOTH team-defence sources need, which is wider than any
+// one `teamDefence()` reads:
+//   - the six a scoring play is read for (`team.id`, both of `type`'s
+//     descriptions, the play's own `text`, and the running
+//     `awayScore`/`homeScore` the point value is derived from)
+//   - the three team stat columns and the two player stat groups
+//   - with `--drives`, the play-by-play reduced to `type.text`,
+//     `start.team.id`, `end.team.id` and `text`, which is where a fumble
+//     recovery and a blocked kick can be counted from and nowhere else
+// and the eight Sleeper keys a team defence scores on. Emitting more than the
+// current code reads is deliberate: the alternative is a second reduced dump
+// in a different shape, and two fixture files reduced to different field sets
+// cannot be merged, only regenerated.
+//
+// Usage, from the repo root:
+//   node tools/defence-fixtures-gen.mjs                 the tracked games
+//   node tools/defence-fixtures-gen.mjs --drives        ...with play-by-play
+//   node tools/defence-fixtures-gen.mjs 401873023:8     ...plus one more game
+//   node tools/defence-fixtures-gen.mjs --out /tmp/f.mjs   write elsewhere
+//
+// Calls ESPN and Sleeper, both free and unauthenticated, about 60 KB a game.
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const SEASON = '2026';
+
+// The games that carry every trap measured across weeks 1-12. `why` is the
+// reason each one is here; read it before changing an expectation, and keep it
+// with the game if you add one.
+const GAMES = [
+  ['401873083', 12, 'PIT @ DEN 27-5: a `Sack Opp Fumble Recovery` (abbreviation SFOP, not TD, and no "touchdown" in its type text), a safety scored by the side that lost, and T.J. Watt credited 0 sacks on his own row while the opponent team line reads 3-37'],
+  ['401873024', 8, 'DAL @ ARI 30-33: a `Fumble Return Touchdown` scored by a Dallas TIGHT END recovering his own offence\'s fumble - the type text counts it, the player column vetoes it, and Sleeper gives the defence nothing'],
+  ['401873029', 8, 'NYJ @ LV 33-38: a 95-yard kickoff return touchdown, scored by a man who IS in the defensive group, so the column counts it and the type list must not'],
+  ['401873080', 12, 'DAL @ PHI 38-39: a blocked-punt return touchdown, same trap, scored by a defensive-group player; Sleeper books it as def_st_td'],
+  ['401873028', 8, 'JAX @ IND 42-7: a plain interception return touchdown, and the points-allowed subtraction of exactly 6'],
+  ['401873047', 9, 'SF @ LV 38-17: an interception return touchdown ESPN typed `Fumble Recovery (Own)` with NO abbreviation. Only the play text says what it was. Costs SF a def_td and LV 6 points allowed if the type text is trusted alone'],
+  ['401872941', 2, 'LAC @ LV 14-26: a safety ESPN typed `Pass Incompletion` with no abbreviation, its play text reading "Team Safety". Costs LV the safety and LAC 2 points allowed'],
+  ['401872955', 3, 'WSH @ SEA: a plain PASSING touchdown ESPN also typed `Fumble Recovery (Own)` - the same bogus type text as the SF game above, meaning something completely different. Must NOT count as a defensive touchdown'],
+  ['401872959', 3, 'TB @ MIN: an 86-yard punt return touchdown scored by a pure returner who is in NO defensive group, so the column never counted it. Subtracting returns from the column over-subtracts here'],
+];
+
+// Sleeper and ESPN disagree on three abbreviations. Getting this wrong does
+// not throw: it silently pairs a real payload with an all-zero truth, and the
+// fixture then asserts that a defence scored nothing. It did, for WSH, until
+// the test started failing against a game everyone could see points in.
+const ALIAS = {
+  WSH: 'WAS', WAS: 'WSH',
+  JAX: 'JAC', JAC: 'JAX',
+  LV: 'LVR', LVR: 'LV',
+};
+
+// Every key a team defence can score on, so the file serves both the counts
+// read off the box score and the two read off the play-by-play.
+const TRUTH_KEYS = ['sack', 'int', 'fum_rec', 'def_td', 'safe', 'blk_kick', 'pts_allow', 'yds_allow'];
+
+// The three player columns that are summed. Zero rows cannot change a sum, so
+// they are dropped; names ride along for readability and nothing reads them.
+const KEEP = ['sacks', 'interceptions', 'defensiveTouchdowns'];
+const TEAM_STATS = ['sacksYardsLost', 'fumblesLost', 'totalYards'];
+
+/* ---------- arguments ---------- */
+
+const argv = process.argv.slice(2);
+let withDrives = false;
+let outPath = path.join('tools', 'defence-fixtures.mjs');
+const extra = [];
+
+for (let i = 0; i < argv.length; i += 1) {
+  const a = argv[i];
+  if (a === '--drives') { withDrives = true; continue; }
+  if (a === '--out') { outPath = argv[i += 1]; continue; }
+  if (a === '--help' || a === '-h') {
+    console.log('usage: node tools/defence-fixtures-gen.mjs [--drives] [--out PATH] [GAMEID:WEEK ...]');
+    process.exit(0);
+  }
+  const m = /^(\d{9,})(?::(\d{1,2}))?$/.exec(a);
+  if (!m) {
+    console.error(`unrecognised argument "${a}" - a game is GAMEID:WEEK, e.g. 401873023:8`);
+    process.exit(2);
+  }
+  if (!m[2]) {
+    console.error(`game ${m[1]} needs its week: "${m[1]}:8". The week picks the Sleeper stats file,`
+      + ' and guessing it would pair the payload with another week\'s counts.');
+    process.exit(2);
+  }
+  extra.push([m[1], Number(m[2]), 'added on the command line - replace this with the trap it carries']);
+}
+
+if (!outPath) {
+  console.error('--out needs a path');
+  process.exit(2);
+}
+
+const games = [...GAMES, ...extra];
+const seen = new Set();
+for (const [id] of games) {
+  if (seen.has(id)) {
+    console.error(`game ${id} is listed twice`);
+    process.exit(2);
+  }
+  seen.add(id);
+}
+
+/* ---------- fetching ---------- */
+
+const getJson = async (url) => {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText} for ${url}`);
+  return r.json();
+};
+
+const str = (v) => String(v ?? '');
+
+// Reduce one play to the four fields a fumble recovery or a blocked kick is
+// counted from. `end.team` is the load-bearing one: it is ESPN's adjudicated
+// possession, so a play whose text names a recovery and was then reversed does
+// not read as one.
+const reducePlay = (p) => ({
+  type: { text: p?.type?.text },
+  start: { team: { id: str(p?.start?.team?.id) } },
+  end: { team: { id: str(p?.end?.team?.id) } },
+  text: p?.text,
+});
+
+const sleeperCache = new Map();
+const out = [];
+
+for (const [id, week, why] of games) {
+  const d = await getJson(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${id}`);
+
+  if (!sleeperCache.has(week)) {
+    sleeperCache.set(week, await getJson(`https://api.sleeper.app/v1/stats/nfl/regular/${SEASON}/${week}`));
+  }
+  const sl = sleeperCache.get(week);
+
+  const competitors = d?.header?.competitions?.[0]?.competitors;
+  if (!Array.isArray(competitors) || competitors.length !== 2) {
+    throw new Error(`game ${id}: expected two competitors, got ${competitors?.length}`);
+  }
+
+  const abbrOf = new Map();
+  for (const c of competitors) abbrOf.set(str(c?.team?.id), c?.team?.abbreviation);
+
+  const payload = {
+    header: {
+      competitions: [{
+        competitors: competitors.map((c) => ({ team: { id: str(c?.team?.id) }, score: c?.score })),
+      }],
+    },
+    scoringPlays: (d?.scoringPlays || []).map((p) => ({
+      team: { id: str(p?.team?.id) },
+      type: { abbreviation: p?.type?.abbreviation, text: p?.type?.text },
+      text: p?.text,
+      awayScore: p?.awayScore,
+      homeScore: p?.homeScore,
+    })),
+    boxscore: {
+      teams: (d?.boxscore?.teams || []).map((t) => ({
+        team: { id: str(t?.team?.id) },
+        statistics: (t?.statistics || [])
+          .filter((s) => TEAM_STATS.includes(s?.name))
+          .map((s) => ({ name: s.name, displayValue: s.displayValue })),
+      })),
+      players: (d?.boxscore?.players || []).map((g) => ({
+        team: { id: str(g?.team?.id) },
+        statistics: (g?.statistics || [])
+          .filter((c) => c?.name === 'defensive' || c?.name === 'interceptions')
+          .map((c) => {
+            const idx = KEEP.map((k) => (c?.keys || []).indexOf(k));
+            const athletes = (c?.athletes || []).map((a) => ({
+              name: a?.athlete?.displayName,
+              stats: idx.map((i) => (i < 0 ? '0' : str(a?.stats?.[i] ?? '0'))),
+            })).filter((a) => a.stats.some((v) => Number(v) > 0));
+            return { name: c.name, keys: KEEP, athletes };
+          }),
+      })),
+    },
+  };
+
+  if (withDrives) {
+    const prev = Array.isArray(d?.drives?.previous) ? d.drives.previous : [];
+    const cur = Array.isArray(d?.drives?.current?.plays) ? d.drives.current.plays : [];
+    payload.drives = {
+      previous: prev.map((dr) => ({
+        plays: (Array.isArray(dr?.plays) ? dr.plays : []).map(reducePlay),
+      })),
+      current: { plays: cur.map(reducePlay) },
+    };
+    const n = payload.drives.previous.reduce((a, dr) => a + dr.plays.length, 0) + cur.length;
+    if (!n) {
+      throw new Error(`game ${id}: --drives was asked for but the summary carries no play-by-play.`
+        + ' A fixture with an empty play list would assert "no fumbles, no blocks" for a real game.');
+    }
+  }
+
+  // Pair with Sleeper, loudly. A missing record is the one failure mode that
+  // looks like data: it would freeze a defence that scored as having scored
+  // nothing, and every assertion against it would pass.
+  const truth = {};
+  for (const [, ab] of abbrOf) {
+    const rec = sl?.[ab] ?? sl?.[ALIAS[ab]];
+    if (!rec) {
+      throw new Error(`game ${id} week ${week}: Sleeper has no stats row for "${ab}"`
+        + `${ALIAS[ab] ? ` (nor for "${ALIAS[ab]}")` : ''}.`
+        + ' Pairing it with zeroes would freeze a wrong truth that nothing can catch -'
+        + ' add the abbreviation to ALIAS in this file instead.');
+    }
+    truth[ab] = Object.fromEntries(TRUTH_KEYS.map((k) => [k, rec[k] ?? 0]));
+  }
+
+  out.push({ id, week, why, abbr: Object.fromEntries(abbrOf), payload, truth });
+}
+
+/* ---------- writing ---------- */
+
+const header = `// Real ESPN summary fragments for the games of 2026 weeks 1-12 that carry
+// every trap in team-defence counting, each paired with the counts Sleeper's
+// own weekly stats file awarded for the same team-week.
+//
+// GENERATED by tools/defence-fixtures-gen.mjs, then frozen. Do not hand-edit:
+// rerun the generator, and only against completed games. The pairing is the
+// whole point - a fixture without its upstream truth tests nothing.
+//
+// Reduced to the fields a team defence is counted from: the three stat columns
+// and the two player groups, and only the player rows with a non-zero value
+// among them, since the code sums and a zero row cannot change a sum. Each
+// scoring play keeps its running \`awayScore\`/\`homeScore\`, because the play's
+// point value is derived from those - ESPN has been caught mislabelling both
+// \`type.abbreviation\` and \`type.text\`, and the score is the one number that
+// cannot lie. Generated with \`--drives\`, each entry also carries the
+// play-by-play reduced to four fields, which is the only source for a fumble
+// recovery or a blocked kick. Athlete names are for readability; nothing reads
+// them.
+//
+// \`why\` on each entry names the trap it exists for. Read it before changing
+// an expectation.
+`;
+
+const body = `${header}export const DEFENCE_FIXTURES = ${JSON.stringify(out, null, 2)};\n`;
+
+fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+fs.writeFileSync(outPath, body);
+
+console.log(`wrote ${outPath}  ${(Buffer.byteLength(body) / 1024).toFixed(1)} KB`
+  + `  ${out.length} games${withDrives ? ', with play-by-play' : ''}`);
+for (const g of out) {
+  const sides = Object.values(g.abbr).join('/');
+  console.log(`  ${g.id} wk${String(g.week).padStart(2)} ${sides.padEnd(9)} ${JSON.stringify(g.truth)}`);
+}

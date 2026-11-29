@@ -409,6 +409,16 @@ stats file awarded, and asserted by `tools/defence-test.mjs` in CI (158 checks).
 Every source was mutation-tested: change any one of them, or drop either
 description, or loosen the point-value gate, and the suite goes red.
 
+`tools/defence-fixtures-gen.mjs` rebuilds that file from the live endpoints, so
+the only frozen real data in the repo has a way back. It reproduces the
+committed fixtures exactly - every payload byte-identical, every Sleeper count
+unchanged - which is the test of a generator worth having. It deliberately
+emits more than today's `teamDefence()` reads: all eight keys a defence scores
+on, and with `--drives` the play-by-play reduced to `type.text`,
+`start.team.id`, `end.team.id` and the play's own text. Two fixture files each
+reduced to the fields their own version of the code happened to read cannot be
+merged, only regenerated, which is a cost paid once already.
+
 Only settled weeks mean anything. Sleeper was still correcting a Week 12 sack
 number between two audit runs minutes apart, which is why the headline
 measurement stops at Week 11.

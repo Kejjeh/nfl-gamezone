@@ -20,6 +20,7 @@ node tools/season-test.mjs                      # season scoring + compare; offl
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
+node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
 npm test                                        # runs all four
 ```
 
@@ -27,6 +28,7 @@ npm test                                        # runs all four
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs` and `bets-test.mjs` are both deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live (42 on a finished slate, 30 on another, 33 with nothing live). It can also fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
+- **`tools/defence-fixtures.mjs` is generated; never hand-edit it.** `tools/defence-fixtures-gen.mjs` rebuilds it, and a typed-in expectation asserts whatever was typed. Run it only against completed games - Sleeper corrects a stat line for a while after a game ends. It emits the fields *both* defence sources need rather than only the ones today's `teamDefence()` reads, because two fixture files each reduced to their own field set cannot be merged, only regenerated. `--drives` adds the reduced play-by-play (74 KB -> ~950 KB, so it is opt-in); a game id on the command line takes its week, `401873023:8`, because guessing the week would pair a payload with another week's counts.
 - Every page load hits ESPN and Sleeper public endpoints (free, unauthenticated, about 6-7 KB/s on a full slate). Nothing costs money.
 
 ## Architecture map
@@ -44,6 +46,7 @@ npm test                                        # runs all four
 | `js/boxscore.js`, `js/scoring.js` | slate-wide stat table, leader ranking, fantasy points from box-score aggregates |
 | `tools/defence-test.mjs` | team-defence counting, against frozen real summaries paired with Sleeper's own counts (`tools/defence-fixtures.mjs`) |
 | `tools/defence-audit.mjs` | the same checks against a whole live slate; needs the network, so not in CI. The harness that found the Week 12 bug |
+| `tools/defence-fixtures-gen.mjs` | rebuilds `defence-fixtures.mjs` from the live endpoints. The fixtures are the only frozen real data in the repo with no other way back; `--drives` adds the play-by-play a fumble recovery or a blocked kick is counted from |
 | `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, or Compare mode pairing your lineup against each slot's free agents (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
 | `js/poller.js`, `js/state.js`, `js/store.js` | backoff scheduler, one state object + pub/sub, localStorage with TTL |
