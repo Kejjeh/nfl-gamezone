@@ -128,14 +128,27 @@ const normName = (s) => String(s || '')
 // name is a cross-check rather than the mechanism.
 // A team defence, from the counts espn.js assembles in teamDefence().
 //
-// Verified against Sleeper on the full Week 8 slate: all 10 defences anyone in
-// the league had started matched to the cent. The traps that had to be measured
-// away live in the comment on teamDefence() - read that before changing this.
+// Verified against Sleeper across weeks 1-11 of 2026: 2,543 of 2,608 checks
+// over 326 team-sides exact, and sacks, interceptions, defensive touchdowns,
+// safeties, points allowed and yards allowed all exact bar the three known
+// gaps below. Every trap that had to be measured away lives in the comment on
+// teamDefence() - read that before changing this, because for each of these
+// counts the obvious source is the wrong one.
 //
-// Blocked kicks are not counted. They appear in no stat group and are not a
-// scoring play, and Week 8 contained none, so there was no sample to verify a
-// detector against. A league that scores them (this one pays 2) will read a
-// blocked kick low. defenseGaps() names it so the panel can say so.
+// Three known gaps, all measured, none with a source yet:
+//   - blocked kicks are not counted. A block is in no stat group and is not a
+//     scoring play unless it is returned for one. 15 team-sides in weeks 1-11
+//     read 2 low because of it (this league pays `blk_kick` 2).
+//   - fumble recoveries are OVERcounted: the opponent's `fumblesLost` includes
+//     recoveries made on special teams, which Sleeper books as the unscored
+//     `def_st_fum_rec`. 25 team-sides in weeks 1-11.
+//   - one sack disagreement that is ESPN contradicting itself, not a choice
+//     here: in week 2 its Atlanta team line read "3-16" while its own Atlanta
+//     player rows summed to 2, and Sleeper credited Carolina with 2. The team
+//     line is still the better source by a wide margin - 347 of 348 against
+//     the player sum's 342 - so it stays.
+// defenseGaps() names the first two so the panel can say so rather than
+// quietly reading low.
 export function defensePoints(def, r = rules()) {
   if (!def) return { pts: 0 };
 
@@ -185,9 +198,16 @@ export function defensePoints(def, r = rules()) {
 }
 
 // What this league scores but the box score cannot see. Empty for most.
+// The counts a DEF total is known to get wrong against Sleeper, phrased for the
+// Leaders board so it says so rather than quietly reading off. Each is measured
+// across weeks 1-11 of 2026 and named in the README; only the ones this
+// league actually scores are listed, so a league that sets neither key gets no
+// note. One is an undercount and the other an overcount, which is why the
+// wording is per-gap rather than a shared "not counted".
 export function defenseGaps(r = rules()) {
   const gaps = [];
-  if (r.blk_kick) gaps.push('blocked kicks');
+  if (r.blk_kick) gaps.push('a blocked kick is not counted - the box score does not report one');
+  if (r.fum_rec) gaps.push('a fumble recovered on special teams is counted as a defensive recovery');
   return gaps;
 }
 
