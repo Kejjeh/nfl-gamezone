@@ -32,6 +32,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { teamDefence } from '../js/espn.js';
 
 const SEASON = '2026';
 
@@ -133,6 +134,32 @@ const reducePlay = (p) => ({
   text: p?.text,
 });
 
+// The counts `teamDefence()` reads out of a summary, flattened so two
+// summaries can be compared. This is what makes a reduced fixture worth
+// anything: the file is a subset of ESPN's payload chosen by hand, and if the
+// subset drops a field the code reads, the fixture quietly encodes different
+// behaviour from the real thing. The test would still pass - against a
+// scenario that never happened. So the reduction is checked against the whole
+// summary before anything is written, and a mismatch refuses the write.
+//
+// It also makes `--drives` self-enforcing: once `teamDefence()` counts fumble
+// recoveries and blocked kicks off the play-by-play, a reduction without the
+// drives will not match the full summary, and this guard stops it rather than
+// freezing a file that reads "no fumbles, no blocks" for nine real games.
+//
+// What it does NOT cover, measured rather than assumed: dropping each play's
+// running `awayScore`/`homeScore` from the reduction passes this guard. That
+// is a true statement about these nine games, not a hole - `teamDefence()`
+// falls back to the descriptions when a play carries no score, and on every
+// real game here the fallback reaches the same counts. The score only changes
+// an answer on a 2-point conversion typed as a touchdown, and the one case of
+// that is synthetic, built inside `defence-test.mjs` rather than fetched. So
+// the score fields are carried for the fixture game that will eventually need
+// them; do not drop them because this guard stays quiet.
+const defenceShape = (summary) => JSON.stringify(
+  [...teamDefence(summary).entries()].sort((a, b) => a[0].localeCompare(b[0])),
+);
+
 const sleeperCache = new Map();
 const out = [];
 
@@ -202,6 +229,16 @@ for (const [id, week, why] of games) {
       throw new Error(`game ${id}: --drives was asked for but the summary carries no play-by-play.`
         + ' A fixture with an empty play list would assert "no fumbles, no blocks" for a real game.');
     }
+  }
+
+  const whole = defenceShape(d);
+  const reduced = defenceShape(payload);
+  if (whole !== reduced) {
+    throw new Error(`game ${id}: the reduced payload does not count the same as the whole summary,`
+      + ' so this fixture would test a scenario ESPN never served.'
+      + ` Something teamDefence() reads is not being carried over${withDrives ? '' : ' - try --drives'}.`
+      + `\n  whole summary: ${whole}`
+      + `\n  reduced:       ${reduced}`);
   }
 
   // Pair with Sleeper, loudly. A missing record is the one failure mode that
