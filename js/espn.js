@@ -313,9 +313,14 @@ function twoPointConversions(d) {
   return byTeam;
 }
 
-const DEF_TD_TEXT = /\b(?:interception|fumble|blocked\s+(?:punt|field\s*goal))\s+return\s+touchdown\b/i;
+// Touchdowns scored on special teams rather than by the defence: a kick or
+// punt return, a blocked punt, a blocked or missed field goal. Sleeper scores
+// these apart from `def_td` (`st_td`, `blk_kick_ret_td`), so they must come
+// off the defensive count - and no genuine defensive score's type text carries
+// any of these words. Matched against `type.text` on a touchdown.
+const ST_TD_TEXT = /\b(?:kickoff|punt|field\s*goal)\b/i;
 
-function teamDefence(d) {
+export function teamDefence(d) {
   const num = (v) => {
     const x = parseFloat(String(v ?? '').replace(/,/g, ''));
     return Number.isFinite(x) ? x : 0;
@@ -334,12 +339,10 @@ function teamDefence(d) {
     scores.set(String(c.team?.id ?? ''), num(c.score));
   }
 
-  // Safeties and defensive touchdowns, both only knowable from the play's own
-  // type text. DEF_TD_TEXT deliberately excludes kickoff and punt returns:
-  // those are special teams, scored separately, and are exactly what makes the
-  // team-stat `defensiveTouchdowns` unusable.
+  // Safeties, and the special-teams touchdowns that have to come off the
+  // defensive count below. Both are only knowable from the play's own type.
   const safeties = new Map();
-  const defTds = new Map();
+  const stTds = new Map();
   for (const p of d?.scoringPlays || []) {
     const tid = String(p.team?.id ?? '');
     const abbr = p.type?.abbreviation || '';
@@ -347,16 +350,32 @@ function teamDefence(d) {
       safeties.set(tid, (safeties.get(tid) || 0) + 1);
       continue;
     }
-    if (abbr === 'TD' && DEF_TD_TEXT.test(p.type?.text || '')) {
-      defTds.set(tid, (defTds.get(tid) || 0) + 1);
+    if (abbr === 'TD' && ST_TD_TEXT.test(p.type?.text || '')) {
+      stTds.set(tid, (stTds.get(tid) || 0) + 1);
     }
   }
 
-  // Per-player sacks and interceptions, summed per team.
+  // Per-player interceptions and defensive touchdowns, summed per team.
+  //
+  // The player-level `defensiveTouchdowns` column is the only source that
+  // tells a defensive score from an offensive one: in week 8 Dallas recovered
+  // its OWN fumble in the end zone through a tight end, which ESPN types
+  // `Fumble Return Touchdown` and any text match therefore counts, while
+  // Sleeper rightly gives the defence nothing. This column reads 0 there.
+  // What it gets wrong is the other direction - it counts return touchdowns
+  // scored on special teams - so `stTds` above comes off it. Measured on 64
+  // team-sides across weeks 8, 11 and 12: the pair agrees with Sleeper on
+  // every one, where each source alone misses two. `tools/defence-audit.mjs`
+  // re-runs that measurement against a live slate.
+  //
+  // Sacks are NOT summed here. They are read from the opponent's team stat
+  // below, for the same reason takeaways are: T.J. Watt's strip-sack in week
+  // 12 left his own row reading `sacks: 0` while Denver's team line read
+  // `3-37`, and Sleeper credited Pittsburgh with 3.
   const tally = new Map();
   for (const group of d?.boxscore?.players || []) {
     const tid = String(group.team?.id ?? '');
-    const acc = { sacks: 0, ints: 0 };
+    const acc = { ints: 0, defTd: 0 };
     for (const cat of group.statistics || []) {
       const keys = cat.keys || [];
       const at = (stats, key) => {
@@ -364,7 +383,7 @@ function teamDefence(d) {
         return i < 0 ? 0 : num(stats?.[i]);
       };
       for (const a of cat.athletes || []) {
-        if (cat.name === 'defensive') acc.sacks += at(a.stats, 'sacks');
+        if (cat.name === 'defensive') acc.defTd += at(a.stats, 'defensiveTouchdowns');
         if (cat.name === 'interceptions') acc.ints += at(a.stats, 'interceptions');
       }
     }
@@ -376,14 +395,29 @@ function teamDefence(d) {
   for (const tid of ids) {
     const oppId = ids.find((x) => x !== tid);
     const opp = teamStats.get(oppId) || {};
-    const acc = tally.get(tid) || { sacks: 0, ints: 0 };
+    const acc = tally.get(tid) || { ints: 0, defTd: 0 };
+
+    // A defence is not charged for points its opponent's defence scored.
+    // Measured on all 64 team-sides of weeks 8, 11 and 12, Sleeper takes off 6
+    // per defensive touchdown and 2 per safety - and nothing else. The conversion
+    // kick after a defensive touchdown still counts against the defence
+    // (Denver read 15 against Pittsburgh's 27, not 13), and a special-teams
+    // return touchdown is charged in full (the Jets ate all 38 of Las Vegas's
+    // week 8 points, Dylan Laube's 95-yard kickoff return among them).
+    const oppDefTd = Math.max(0, (tally.get(oppId)?.defTd || 0) - (stTds.get(oppId) || 0));
+    const oppScore = scores.get(oppId);
+    const conceded = oppScore == null
+      ? null
+      : Math.max(0, oppScore - 6 * oppDefTd - 2 * (safeties.get(oppId) || 0));
+
     out.set(tid, {
-      sacks: acc.sacks,
+      // parseFloat stops at the dash, so "3-37" reads as 3 sacks.
+      sacks: num(opp.sacksYardsLost),
       ints: acc.ints,
       fumRec: num(opp.fumblesLost),
-      defTd: defTds.get(tid) || 0,
+      defTd: Math.max(0, acc.defTd - (stTds.get(tid) || 0)),
       safeties: safeties.get(tid) || 0,
-      ptsAllowed: scores.get(oppId) ?? null,
+      ptsAllowed: conceded,
       ydsAllowed: num(opp.totalYards),
     });
   }

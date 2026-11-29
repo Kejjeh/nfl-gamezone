@@ -367,21 +367,36 @@ On the slate above, none did.
 
 A D/ST is not an athlete and has no stat line, so it has to be assembled. There
 is no one place in the payload that holds it, and **every obvious shortcut is
-wrong**. Each of these was measured on the full Week 8 slate before being
-accepted or rejected:
+wrong**. Each of these was measured on **64 team-sides across Weeks 8, 11 and
+12** before being accepted or rejected - the first pass used only the 10
+defences someone in the league had started in Week 8, and three of the sources
+below survived it by luck of the sample:
 
 | Count | Source | What was wrong with the obvious one |
 |---|---|---|
-| Sacks | the `defensive` group's per-player `sacks`, summed | nothing — agrees with the opponent's team stat on 10 of 10 team-sides, and handles half-sacks |
-| Takeaways | the **opponent's** team-stat `fumblesLost` | summing the team's own `fumblesRecovered` disagreed on **3 of 10** team-sides (GB 2 vs 1, TEN 3 vs 1, DAL 3 vs 1): it counts a player falling on his own team's fumble, which is not a takeaway |
-| Defensive TDs | `scoringPlays`, by the play's type text | both alternatives fail. Summing player rows double-counts a pick-six, which appears in the `defensive` group **and** the `interceptions` group — JAX read 26 against Sleeper's 20. The team-stat `defensiveTouchdowns` is wrong too: **LV reads 2 having scored none**, its only non-offensive score being a 95-yard kickoff return |
+| Sacks | the **opponent's** team-stat `sacksYardsLost`, whose first number is the count (`3-37` -> 3) | summing the `defensive` group's per-player `sacks` disagreed on **4 of 64** team-sides. T.J. Watt's Week 12 strip-sack is the clean case: his own row reads `sacks: 0` while Denver's team line reads `3-37`, and Sleeper credited Pittsburgh with 3. It agreed on all 10 of the Week 8 starters, which is why it shipped |
+| Interceptions | the `interceptions` group, summed | - |
+| Fumble recoveries | the **opponent's** team-stat `fumblesLost` - **and this one is still wrong**, see below | summing the team's own `fumblesRecovered` disagreed on **3 of 10** team-sides (GB 2 vs 1, TEN 3 vs 1, DAL 3 vs 1): it counts a player falling on his own team's fumble, which is not a takeaway |
+| Defensive TDs | the per-player `defensiveTouchdowns` column, **minus** the special-teams return touchdowns named in `scoringPlays` - two sources, because each alone is wrong in a different direction | every single source fails on its own. The team-stat `defensiveTouchdowns`: **LV reads 2 having scored none**, its only non-offensive score a 95-yard kickoff return. The player column: it counts that same kickoff return, and PHI's blocked punt in Week 12, as defensive. The play's type text: it counts a Dallas **tight end** recovering his own offence's fumble in the end zone in Week 8, which ESPN types `Fumble Return Touchdown` and Sleeper scores for nobody's defence. The column knows a defender scored it; the type text knows it happened on special teams |
 | Safeties | `scoringPlays` with type `SF` | they are in no stat group at all — the same reason field-goal distance comes from here |
-| Points allowed | the opponent's score | — |
+| Points allowed | the opponent's score, **minus 6 per defensive touchdown and 2 per safety, and nothing else** | the raw score disagreed on **5 of 64** team-sides. The subtraction is narrower than it looks: the conversion kick after a defensive touchdown still counts against the defence, so Denver read 15 against Pittsburgh's 27 rather than 13, and a special-teams return touchdown is charged in full - the Jets ate all 38 of Las Vegas's Week 8 points, Dylan Laube's 95-yard kickoff return among them |
 | Yards allowed | the opponent's `totalYards` | only scored by leagues that set the `yds_allow_*` keys; an absent key contributes nothing rather than falling back to a guess |
 
-With those, **all 10 defences anyone in the league had started in Week 8 matched
-Sleeper to the cent** — CIN 4, MIN 7, NYJ −3, PIT 19, TB 18, JAX 20, LAR 10,
-DEN 2, NE 8, SEA 2.
+With those, **sacks, interceptions, defensive touchdowns, safeties and points
+allowed agree with Sleeper on all 64 team-sides of Weeks 8, 11 and 12** - 437 of
+448 individual checks exact, and every one of the 11 misses is one of the two
+open gaps below rather than a count in the table. The five games that carry
+every trap are frozen as fixtures in `tools/defence-fixtures.mjs`, each paired
+with the counts Sleeper's own weekly stats file awarded, and asserted by
+`tools/defence-test.mjs` in CI. Mutate any one of the five sources and it goes
+red.
+
+The bug that prompted the re-measurement: Game Zone showed **21** for the
+Pittsburgh defence in Week 12 where Sleeper showed **28**. There were three
+independent causes, two of which happened to sum to the seven points reported -
+a sack missing (-1), a defensive touchdown missing (-6), and points allowed
+reading 5 instead of 3, which cost nothing only because both fall in the same
+1-6 tier.
 
 The rows are keyed by team abbreviation, which is not a convenience: that is
 already Sleeper's own player id for a D/ST, so a defence needs no bridge entry
@@ -390,15 +405,25 @@ Every leaders category other than fantasy points and touchdowns reads a
 skill-position stat line, so a defence scores 0 there and drops off those boards
 on its own.
 
-Two things it still cannot see, and the Leaders board says so under the DEF
-board rather than quietly reading low:
+Two gaps remain, and the Leaders board says so under the DEF board rather than
+quietly reading low. Both now have a sample, which the Week 8 slate alone did
+not provide; neither has a source yet. Together they cost **7 of the 64
+team-sides** at least two points:
 
-- **Blocked kicks.** In no stat group, and not a scoring play. Week 8 contained
-  none, so there was no sample to verify a detector against.
-- **Return touchdowns are left out.** No league member started a team whose
-  returner scored, so whether Sleeper credits a kick- or punt-return touchdown
-  to the D/ST could not be checked. Leaving them out is what the 10 verified
-  defences support; adding them on a guess is what produced the LV error above.
+- **Blocked kicks are uncounted.** `blk_kick` is worth 2 and a block is in no
+  stat group - it is not even a scoring play unless it is returned for one. CHI
+  in Week 8, HOU in Week 11 and PHI in Week 12 each blocked one.
+- **Fumble recoveries are overcounted.** The opponent's `fumblesLost` includes
+  fumbles recovered on **special teams**, which Sleeper books as the separate
+  `def_st_fum_rec` and full-PPR defaults do not score at all. CAR read 2 against
+  Sleeper's 1 in Week 8, ATL 1 against 0, PIT 1 against 0 in Week 11, and CAR 3
+  against 1. `defence-test.mjs` deliberately does not assert this count against
+  Sleeper, because the source is known to be wrong rather than verified.
+
+**Return touchdowns, by contrast, are now settled.** A kick-, punt- or
+blocked-punt-return touchdown is *not* credited to the D/ST as a defensive
+score, and the opposing defence *is* charged its full seven points - measured on
+LV in Week 8 and PHI in Week 12, and asserted in both directions.
 
 Points come from **box-score aggregates, not play text**. A box score is already
 reconciled: yards, receptions and touchdowns are single numbers, so mapping them
@@ -863,9 +888,10 @@ new plays are announced without stealing focus.
   site, the toggle refuses to turn on and says so; the grant has to be made in
   the browser's own site settings.
 - **Audio needs one click first.** Browsers block WebAudio until a user gesture.
-- **A team defence misses blocked kicks and return touchdowns.** Everything
-  else matched Sleeper exactly on the Week 8 slate; those two had no sample to
-  verify against. See [Team defences](#team-defences).
+- **A team defence misses blocked kicks, and overcounts fumble recoveries made
+  on special teams.** Everything else matches Sleeper on all 64 team-sides of
+  Weeks 8, 11 and 12; these two cost 7 of them at least two points and have no
+  source yet. See [Team defences](#team-defences).
 - **Live fantasy points run slightly ahead of Sleeper's.** The box score updates
   before Sleeper's tally does. The two agree exactly once a game is final.
 - **The season table shows the top 400 rows of any sort.** 835 players at eight
