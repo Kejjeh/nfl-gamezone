@@ -228,39 +228,81 @@ function madeFieldGoals(d) {
 
 // Team-defence counts for fantasy scoring.
 //
-// No single part of the payload has these, and the three obvious shortcuts are
-// all wrong. Measured on the full Week 8 slate against Sleeper's own numbers:
+// No single part of the payload has these, and for every count the obvious
+// source is wrong. Measured against Sleeper's own weekly numbers on 64
+// team-sides (weeks 8, 11 and 12), with the touchdown vocabulary surveyed
+// across all of weeks 1-12. `tools/defence-audit.mjs` re-runs that measurement
+// live; `tools/defence-test.mjs` freezes it.
 //
-//   Sacks        the `defensive` group's per-player `sacks`, summed. Agrees
-//                with the opponent's team-stat `sacksYardsLost` on 10 of 10
-//                team-sides, and handles half-sacks.
-//   Takeaways    the OPPONENT's team-stat `fumblesLost`. Summing the team's own
+//   Sacks        the OPPONENT's team-stat `sacksYardsLost`, whose first number
+//                is the count ("3-37" -> 3). Summing the `defensive` group's
+//                per-player `sacks` disagreed on 4 of 64 team-sides: T.J.
+//                Watt's week-12 strip-sack leaves his own row reading 0 while
+//                Denver's team line reads 3-37, which is what Sleeper credits.
+//                The team line is also already whole where player rows carry
+//                halves.
+//   Fumble rec.  the OPPONENT's team-stat `fumblesLost`. Summing the team's own
 //                players' `fumblesRecovered` disagreed on 3 of 10 team-sides
 //                (GB 2 vs 1, TEN 3 vs 1, DAL 3 vs 1) because that field counts
 //                a player falling on his own team's fumble, which is not a
-//                takeaway and scores nothing.
-//   Defensive TD `scoringPlays`, by type text. Neither obvious source works.
-//                A pick-six appears in BOTH the `defensive` group's
-//                `defensiveTouchdowns` and the `interceptions` group's
-//                `interceptionTouchdowns`, so summing player rows double-counts
-//                it (JAX read 26 against Sleeper's 20). The team-stat
-//                `defensiveTouchdowns` is wrong too: LV reads 2 having scored
-//                no defensive touchdown at all - its only non-offensive score
-//                was a 95-yard kickoff return. The scoring-play list is the
-//                only place that says which kind of touchdown it was.
-//   Safeties     `scoringPlays` with type `SF`, the same place field-goal
-//                distances come from. They are in no stat group at all.
+//                takeaway and scores nothing. This source is STILL WRONG in the
+//                other direction - see the open gaps below.
+//   Defensive TD the INTERSECTION of two sources, because each is blind to
+//                something the other sees, and neither is usable alone:
+//                  - the scoring play's own type text says what KIND of
+//                    touchdown it was. Only the three types in DEF_TD_TEXT are
+//                    defensive; a kickoff, punt or blocked-punt return is
+//                    special teams, which Sleeper scores as `st_td` /
+//                    `def_st_td` and not as `def_td`.
+//                  - the `defensive` group's per-player `defensiveTouchdowns`
+//                    says a DEFENDER scored it. In week 8 Dallas recovered its
+//                    own fumble in the end zone through a tight end, which ESPN
+//                    types `Fumble Return Touchdown` - a text match counts it
+//                    and Sleeper gives the defence nothing. This column reads 0
+//                    there.
+//                So the count is `min(text, column)`: the text vetoes a special
+//                -teams return, the column vetoes an offensive recovery, and
+//                each direction is independently evidenced. Do NOT use the
+//                TEAM-level `defensiveTouchdowns` (LV reads 2 having scored
+//                none, a kickoff return landing in it), and do not sum the
+//                `interceptions` group's `interceptionTouchdowns` as well - a
+//                pick-six appears in both groups and doing so double-counts it
+//                (JAX read 26 against Sleeper's 20).
+//                An earlier version subtracted special-teams returns from the
+//                column instead. That is not a 1:1 pairing and it over
+//                -subtracts: of the 7 return touchdowns in weeks 1-12, 3 were
+//                scored by a pure returner who is in no defensive group at all
+//                (MIN wk3, BAL wk11, NYG wk12), so the column never counted
+//                them. A team with such a return AND a genuine defensive
+//                touchdown in one game would have had the real one cancelled.
+//   Safeties     `scoringPlays`, the same place field-goal distances come from.
+//                They are in no stat group at all.
+//   Points all.  the opponent's score, less 6 per defensive touchdown and 2 per
+//                safety, and nothing else. The conversion kick after a
+//                defensive score still counts against the defence (Denver read
+//                15 against Pittsburgh's 27, not 13), and a special-teams
+//                return touchdown is charged in FULL - the Jets ate all 38 of
+//                Las Vegas's week-8 points, a 95-yard kickoff return among
+//                them.
 //
-// With those four, points allowed from the opponent's score and yards allowed
-// from their `totalYards`, all 10 defences anyone in the league started in
-// Week 8 matched Sleeper to the cent.
+// Note that `type.abbreviation` is NOT a reliable "this was a touchdown" test
+// and is deliberately not used as one: `Sack Opp Fumble Recovery` - a genuine
+// defensive touchdown, 5 of them in weeks 1-12 - carries `SFOP`, and some
+// scoring plays carry no abbreviation at all. The type TEXT is the gate.
 //
-// Known gaps, both unmeasurable on the Week 8 slate and both named in the
-// README: a blocked kick (`blk_kick`) is in no stat group and is not a scoring
-// play, and none occurred; and no league member started a team whose returner
-// scored, so whether Sleeper credits a kick- or punt-return touchdown to the
-// D/ST could not be checked. Return touchdowns are therefore left out, which
-// is what the 10 verified defences support.
+// Known gaps, both measured and both named in the README. Neither has a source
+// yet, so each is left out rather than guessed at:
+//   - a blocked kick (`blk_kick`, worth 2) is in no stat group and is not a
+//     scoring play unless it is returned for one (CHI wk8, HOU wk11, PHI wk12).
+//   - the opponent's `fumblesLost` OVERCOUNTS recoveries, because it includes
+//     ones made on special teams, which Sleeper books as the unscored
+//     `def_st_fum_rec` (CAR wk8 2 against 1, ATL wk8 1 against 0, PIT wk11
+//     1 against 0, CAR wk11 3 against 1).
+//   - a fumble on a kick or punt recovered in the end zone is typed
+//     `Fumble Return Touchdown` with no special-teams word in it, and the
+//     recoverer is normally a defender, so it would count here as `def_td`
+//     where Sleeper books `def_st_td`. None has occurred in weeks 1-12; it is
+//     the same confusion as the gap above, one step further on.
 // Two-point conversions.
 //
 // Nothing in the box score records one: a successful two-point pass shows up in
@@ -313,12 +355,45 @@ function twoPointConversions(d) {
   return byTeam;
 }
 
-// Touchdowns scored on special teams rather than by the defence: a kick or
-// punt return, a blocked punt, a blocked or missed field goal. Sleeper scores
-// these apart from `def_td` (`st_td`, `blk_kick_ret_td`), so they must come
-// off the defensive count - and no genuine defensive score's type text carries
-// any of these words. Matched against `type.text` on a touchdown.
-const ST_TD_TEXT = /\b(?:kickoff|punt|field\s*goal)\b/i;
+// Reading a scoring play takes BOTH of its descriptions, because ESPN
+// mislabels each of them, and differently. Surveyed over every scoring play of
+// weeks 1-12 of 2026:
+//
+//   `type.abbreviation` is not a touchdown test. A genuine defensive score can
+//   be `SFOP` ("Sack Opp Fumble Recovery", 5 of them), and on three plays the
+//   abbreviation is ABSENT entirely.
+//
+//   `type.text` is sometimes simply wrong. `Fumble Recovery (Own)` appeared
+//   twice and meant two different things - in week 3 a plain passing touchdown
+//   ("Eric Saubert 13 Yd pass from Sam Darnold") and in week 9 an interception
+//   return touchdown ("Jaden Dugger 35 Yd Interception Return"). A week-2
+//   safety was typed `Pass Incompletion`.
+//
+//   `text` - the play's own sentence - was right every time one of the other
+//   two was wrong, so it is matched as well, never instead.
+//
+// So a play's point value comes from the running score (the only number that
+// cannot be mislabelled), and what KIND of score it was comes from either
+// description.
+const DEF_TD_TYPE = /\b(?:interception\s+return\s+touchdown|fumble\s+return\s+touchdown|sack\s+opp\s+fumble\s+recovery)\b/i;
+const DEF_TD_PLAY = /\b(?:interception|fumble)\s+return\b|\bfumble\s+recovery\s+in\s+end\s+zone\b/i;
+
+// Deliberately NOT matched by either: a kickoff, punt or blocked-punt return
+// (special teams - Sleeper scores those as `st_td` / `def_st_td`), and
+// "N Yd Fumble Recovery" with no "in end zone", which is how the week-8 Dallas
+// tight end recovering his own offence's fumble reads. The player column vetoes
+// that one anyway.
+
+// A safety. All four real wordings of the play text end with the word:
+// "Team Safety", "Alex Singleton Safety", "Demetrius Knight Jr. Safety",
+// "Bryce Young Sacked by Mike Green For 8 Yd Loss for Safety".
+const SAFETY_TYPE = /^\s*safety\s*$/i;
+const SAFETY_PLAY = /\bsafety\s*\.?\s*$/i;
+
+// A defensive two-point conversion (`D2P`, "Zyon McCollum Defensive PAT
+// Conversion") is none of the above: not a touchdown, not a safety. One
+// occurred in weeks 1-12 and neither pattern above matches it, which is
+// correct - Sleeper scores it as `def_2pt`, a key this league does not set.
 
 export function teamDefence(d) {
   const num = (v) => {
@@ -326,76 +401,100 @@ export function teamDefence(d) {
     return Number.isFinite(x) ? x : 0;
   };
 
-  // Team-level stat lines, by team id.
+  // Team-level stat lines, by team id. Every list here is Array.isArray-tested
+  // rather than truthy-tested: an object where a list was expected would throw
+  // "not iterable", and that kills the whole box score for the game - every
+  // player stat, the win probability and the drives - not the one row it came
+  // from. ESPN is undocumented; a missing field degrades, it never throws.
   const teamStats = new Map();
-  for (const t of d?.boxscore?.teams || []) {
+  for (const t of Array.isArray(d?.boxscore?.teams) ? d.boxscore.teams : []) {
     const m = {};
-    for (const st of t.statistics || []) m[st.name] = st.displayValue;
-    teamStats.set(String(t.team?.id ?? ''), m);
+    for (const st of Array.isArray(t?.statistics) ? t.statistics : []) m[st?.name] = st?.displayValue;
+    teamStats.set(String(t?.team?.id ?? ''), m);
   }
 
   const scores = new Map();
-  for (const c of d?.header?.competitions?.[0]?.competitors || []) {
-    scores.set(String(c.team?.id ?? ''), num(c.score));
+  const competitors = d?.header?.competitions?.[0]?.competitors;
+  for (const c of Array.isArray(competitors) ? competitors : []) {
+    scores.set(String(c?.team?.id ?? ''), num(c?.score));
   }
 
-  // Safeties, and the special-teams touchdowns that have to come off the
-  // defensive count below. Both are only knowable from the play's own type.
+  // Safeties, and the touchdowns the play list says a defender scored. Neither
+  // is in any stat group, so this list is the only source for both.
   const safeties = new Map();
-  const stTds = new Map();
-  for (const p of d?.scoringPlays || []) {
-    const tid = String(p.team?.id ?? '');
-    const abbr = p.type?.abbreviation || '';
-    if (abbr === 'SF') {
+  const textDefTds = new Map();
+  let prevAway = 0, prevHome = 0;
+  for (const p of Array.isArray(d?.scoringPlays) ? d.scoringPlays : []) {
+    const tid = String(p?.team?.id ?? '');
+    const type = p?.type?.text || '';
+    const play = p?.text || '';
+
+    // The play's point value, from the running score. Both labels have been
+    // seen lying; this cannot. If the scores are missing, fall back to the
+    // wording rather than dropping the play.
+    const away = Number(p?.awayScore), home = Number(p?.homeScore);
+    let value = null;
+    if (Number.isFinite(away) && Number.isFinite(home)) {
+      value = (away - prevAway) + (home - prevHome);
+      prevAway = away;
+      prevHome = home;
+    }
+    const isTouchdown = value == null
+      ? /touchdown/i.test(type) || DEF_TD_PLAY.test(play)
+      : value >= 6;
+
+    if (p?.type?.abbreviation === 'SF' || SAFETY_TYPE.test(type) || SAFETY_PLAY.test(play)) {
       safeties.set(tid, (safeties.get(tid) || 0) + 1);
       continue;
     }
-    if (abbr === 'TD' && ST_TD_TEXT.test(p.type?.text || '')) {
-      stTds.set(tid, (stTds.get(tid) || 0) + 1);
+    if (isTouchdown && (DEF_TD_TYPE.test(type) || DEF_TD_PLAY.test(play))) {
+      textDefTds.set(tid, (textDefTds.get(tid) || 0) + 1);
     }
   }
 
-  // Per-player interceptions and defensive touchdowns, summed per team.
-  //
-  // The player-level `defensiveTouchdowns` column is the only source that
-  // tells a defensive score from an offensive one: in week 8 Dallas recovered
-  // its OWN fumble in the end zone through a tight end, which ESPN types
-  // `Fumble Return Touchdown` and any text match therefore counts, while
-  // Sleeper rightly gives the defence nothing. This column reads 0 there.
-  // What it gets wrong is the other direction - it counts return touchdowns
-  // scored on special teams - so `stTds` above comes off it. Measured on 64
-  // team-sides across weeks 8, 11 and 12: the pair agrees with Sleeper on
-  // every one, where each source alone misses two. `tools/defence-audit.mjs`
-  // re-runs that measurement against a live slate.
+  // Per-player interceptions, and the `defensiveTouchdowns` column that says a
+  // DEFENDER scored - the half of the defensive-touchdown rule the type text
+  // cannot supply. Only the `defensive` group is summed for it; adding the
+  // `interceptions` group's `interceptionTouchdowns` would double-count a
+  // pick-six, which appears in both.
   //
   // Sacks are NOT summed here. They are read from the opponent's team stat
-  // below, for the same reason takeaways are: T.J. Watt's strip-sack in week
-  // 12 left his own row reading `sacks: 0` while Denver's team line read
+  // below, for the same reason fumble recoveries are: T.J. Watt's strip-sack in
+  // week 12 left his own row reading `sacks: 0` while Denver's team line read
   // `3-37`, and Sleeper credited Pittsburgh with 3.
   const tally = new Map();
-  for (const group of d?.boxscore?.players || []) {
-    const tid = String(group.team?.id ?? '');
-    const acc = { ints: 0, defTd: 0 };
-    for (const cat of group.statistics || []) {
-      const keys = cat.keys || [];
+  for (const group of Array.isArray(d?.boxscore?.players) ? d.boxscore.players : []) {
+    const tid = String(group?.team?.id ?? '');
+    const acc = { ints: 0, colDefTd: 0 };
+    for (const cat of Array.isArray(group?.statistics) ? group.statistics : []) {
+      const keys = Array.isArray(cat?.keys) ? cat.keys : [];
       const at = (stats, key) => {
         const i = keys.indexOf(key);
-        return i < 0 ? 0 : num(stats?.[i]);
+        return i < 0 ? 0 : num(Array.isArray(stats) ? stats[i] : undefined);
       };
-      for (const a of cat.athletes || []) {
-        if (cat.name === 'defensive') acc.defTd += at(a.stats, 'defensiveTouchdowns');
-        if (cat.name === 'interceptions') acc.ints += at(a.stats, 'interceptions');
+      for (const a of Array.isArray(cat?.athletes) ? cat.athletes : []) {
+        if (cat.name === 'defensive') acc.colDefTd += at(a?.stats, 'defensiveTouchdowns');
+        if (cat.name === 'interceptions') acc.ints += at(a?.stats, 'interceptions');
       }
     }
     tally.set(tid, acc);
   }
+
+  // A team's defensive touchdowns: the two sources' intersection. The text
+  // vetoes a special-teams return (not in DEF_TD_TEXT), the column vetoes a
+  // touchdown the offence scored (it reads 0 for Dallas's tight end). Taking
+  // the smaller cannot invent one and cannot cancel a real one, which an
+  // earlier subtraction of return touchdowns from the column did: 3 of the 7
+  // returns in weeks 1-12 were scored by a man in no defensive group at all,
+  // so the column had never counted them.
+  const defTdOf = (id) => Math.min(textDefTds.get(id) || 0, tally.get(id)?.colDefTd || 0);
 
   const ids = [...tally.keys()];
   const out = new Map();
   for (const tid of ids) {
     const oppId = ids.find((x) => x !== tid);
     const opp = teamStats.get(oppId) || {};
-    const acc = tally.get(tid) || { ints: 0, defTd: 0 };
+    const acc = tally.get(tid) || { ints: 0, colDefTd: 0 };
 
     // A defence is not charged for points its opponent's defence scored.
     // Measured on all 64 team-sides of weeks 8, 11 and 12, Sleeper takes off 6
@@ -404,18 +503,27 @@ export function teamDefence(d) {
     // (Denver read 15 against Pittsburgh's 27, not 13), and a special-teams
     // return touchdown is charged in full (the Jets ate all 38 of Las Vegas's
     // week 8 points, Dylan Laube's 95-yard kickoff return among them).
-    const oppDefTd = Math.max(0, (tally.get(oppId)?.defTd || 0) - (stTds.get(oppId) || 0));
     const oppScore = scores.get(oppId);
-    const conceded = oppScore == null
-      ? null
-      : Math.max(0, oppScore - 6 * oppDefTd - 2 * (safeties.get(oppId) || 0));
+    const deductions = 6 * defTdOf(oppId) + 2 * (safeties.get(oppId) || 0);
+    let conceded = oppScore == null ? null : oppScore - deductions;
+
+    // Going below zero is arithmetically impossible on sound inputs - the
+    // deductions are points that were actually scored - so it means a count
+    // above is wrong. Say so, and charge the raw score: clamping to 0 instead
+    // would quietly award `pts_allow_0`, which is +10 and the largest single
+    // item on the board, turning a parsing fault into a jackpot.
+    if (conceded != null && conceded < 0) {
+      console.warn('[gamezone] defence: deductions exceed the score',
+        { team: tid, oppScore, deductions, defTd: defTdOf(oppId), safeties: safeties.get(oppId) || 0 });
+      conceded = oppScore;
+    }
 
     out.set(tid, {
       // parseFloat stops at the dash, so "3-37" reads as 3 sacks.
       sacks: num(opp.sacksYardsLost),
       ints: acc.ints,
       fumRec: num(opp.fumblesLost),
-      defTd: Math.max(0, acc.defTd - (stTds.get(tid) || 0)),
+      defTd: defTdOf(tid),
       safeties: safeties.get(tid) || 0,
       ptsAllowed: conceded,
       ydsAllowed: num(opp.totalYards),

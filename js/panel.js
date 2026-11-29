@@ -278,12 +278,14 @@ function renderLeaders() {
     }).join('') + `</ol>`;
   }
 
-  // Say what a DEF total cannot see rather than quietly reading low. Empty for
-  // any league that does not score blocked kicks.
+  // Say where a DEF total is known to differ from Sleeper rather than quietly
+  // reading off. Empty for a league that scores neither of the affected keys.
+  // The wording comes from scoring.defenseGaps(), because one gap reads low and
+  // the other reads high.
   const gaps = pos === 'DEF' ? scoring.defenseGaps() : [];
   const note = gaps.length
-    ? `<p class="ld-note">Not counted: ${esc(gaps.join(', '))} - the box score
-       does not report them. Everything else matched Sleeper exactly.</p>`
+    ? `<p class="ld-note">Known gaps against Sleeper: ${esc(gaps.join('; '))}.
+       Every other count matches.</p>`
     : '';
 
   return `<div class="ld-chips">${chips}</div>

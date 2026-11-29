@@ -70,8 +70,12 @@ for (const week of weeks) {
         ['def_td', got.defTd, s.def_td ?? 0],
         ['safe', got.safeties, s.safe ?? 0],
         ['pts_allow', got.ptsAllowed, s.pts_allow ?? 0],
+        ['yds_allow', got.ydsAllowed, s.yds_allow ?? 0],
       ];
-      const bad = pairs.filter(([, a, b]) => Number(a) !== Number(b));
+      // `null` is the value every degradation path produces, and Number(null)
+      // is 0 - which would compare equal to a real shutout and pass silently.
+      // Treat a missing number as a failure, never as zero.
+      const bad = pairs.filter(([, a, b]) => (a == null ? true : Number(a) !== Number(b)));
       const ptsOff = Math.abs(got.pts - want) > 0.005;
       checks += pairs.length + 1;
 
