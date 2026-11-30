@@ -110,7 +110,7 @@ check('team name falls back to display name', s24.teams.find((t) => t.key === 'c
 check('points for joins fpts and fpts_decimal', s24.teams.find((t) => t.key === 'bob').pf, 200.25);
 check('2024 champion and runner-up', [s24.champion, s24.runnerUp], ['ann', 'bob']);
 check('2024 games: 4 regular + 4 bracket', [s24.games.filter((g) => g.kind === 'reg').length, s24.games.filter((g) => g.kind === 'playoff').length], [4, 4]);
-check('a bracket game carries its place', s24.games.find((g) => g.kind === 'playoff' && g.place === 1), { week: 4, kind: 'playoff', place: 1, a: 'ann', b: 'bob', pa: 130, pb: 129 });
+check('a bracket game carries its place and winner', s24.games.find((g) => g.kind === 'playoff' && g.place === 1), { week: 4, kind: 'playoff', place: 1, a: 'ann', b: 'bob', pa: 130, pb: 129, winner: 'ann' });
 check('2024 has no notes', s24.notes, []);
 
 check('renamed team: same key, new name', [s25.teams.find((t) => t.key === 'ann').team, s24.teams.find((t) => t.key === 'ann').team], ['Ann Again', 'Ann Arbor']);
@@ -128,7 +128,7 @@ check('2025 champion is bob by user, not roster 1 by id', s25.champion, 'bob');
   twoWeekFinal.league.settings.playoff_round_type = 1;
   twoWeekFinal.weeks[5] = [mu(1, 1, 10), mu(2, 1, 20), mu(4, 2, 1), mu(3, 2, 1)];
   const s = reduceSeason(twoWeekFinal);
-  check('two-week final sums both weeks', s.games.find((g) => g.place === 1), { week: 4, kind: 'playoff', place: 1, a: 'ann', b: 'bob', pa: 140, pb: 149 });
+  check('two-week final sums both weeks', s.games.find((g) => g.place === 1), { week: 4, kind: 'playoff', place: 1, a: 'ann', b: 'bob', pa: 140, pb: 149, winner: 'ann' });
   check('...and the bracket, not the summed score, names the champion', s.champion, 'ann');
 }
 {
@@ -183,6 +183,13 @@ check('2025 champion is bob by user, not roster 1 by id', s25.champion, 'bob');
   await throws('a roster without wins fails loud', () => reduceSeason(nowl), /no wins\/losses/);
 }
 
+{
+  const zero = structuredClone(L2025);
+  zero.rosters[1].owner_id = '0';
+  const s = reduceSeason(zero);
+  check('owner_id "0" reads as unowned everywhere', [s.teams[1].key, s.teams[1].team, s.notes], ['orphan:L25:2', 'Unowned roster 2', []]);
+}
+
 /* ---------------------------------------------------------- aggregate */
 
 const current = {
@@ -213,6 +220,22 @@ check('dan and eve never met', agg.h2h.get('dan').has('eve'), false);
 check('games counted', agg.gamesCounted, 16);
 check('champions, newest first', agg.champions.map((c) => [c.season, c.champion, c.runnerUp]), [['2025', 'Bob', 'Ann Now'], ['2024', 'Ann Now', 'Bob']]);
 check('champion team as named that season', agg.champions.map((c) => c.championTeam), ['Bobcats', 'Ann Arbor']);
+{
+  // A playoff game level on points is still decided: Sleeper's bracket names
+  // a winner (the higher seed), and head-to-head must agree with the title.
+  const tied = structuredClone(L2024);
+  tied.weeks[4][0].points = 129;
+  const t = aggregate([reduceSeason(tied)]);
+  check('a tied playoff game goes to the bracket winner', [t.h2h.get('ann').get('bob').w, t.h2h.get('ann').get('bob').t], [2, 0]);
+  const reg = structuredClone(L2024);
+  reg.weeks[1][1].points = 110;
+  const r = aggregate([reduceSeason(reg)]);
+  check('a tied regular-season game is a tie', r.h2h.get('ann').get('bob').t, 1);
+}
+{
+  const co = aggregate([s24], { owners: new Set(['bob']), coOwners: new Set(['dan']) });
+  check('a current co-owner has not left', co.managers.find((m) => m.key === 'dan').left, false);
+}
 check('winPct counts a tie as half', winPct({ wins: 1, losses: 1, ties: 2 }), 0.5);
 check('winPct of nothing is 0, not NaN', winPct({ wins: 0, losses: 0, ties: 0 }), 0);
 check('aggregate of no seasons is empty, not an error', [aggregate([]).managers.length, aggregate([]).champions.length], [0, 0]);
@@ -270,6 +293,15 @@ const memCache = () => {
   const r = await loadHistory('L25', { get: api.get, cache });
   check('a transient failure stops the walk and is reported', [r.seasons.length, /L24 failed to load: HTTP 503/.test(r.problems[0])], [1, true]);
   check('...and the failed season is not cached', cache.m.has('hist:v1:L24'), false);
+}
+{
+  const holey = structuredClone(L2024);
+  delete holey.weeks[2];
+  const api = fakeSleeper([holey]);
+  const cache = memCache();
+  const r = await loadHistory('L24', { get: api.get, cache });
+  check('a season with missing data is shown', [r.seasons.length, r.seasons[0].notes.includes('week 2 matchups missing')], [1, true]);
+  check('...but never cached, so the next open refetches it', cache.m.has('hist:v1:L24'), false);
 }
 {
   const loop = structuredClone(L2024);

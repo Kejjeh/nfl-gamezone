@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
 
 // One load per league. `forLeague` guards against a league switch landing
 // while an older walk is still in flight.
-const hist = { forLeague: null, loading: false, data: null, problems: [], error: null, sub: 'records' };
+const hist = { forLeague: null, loading: false, seasons: null, problems: [], error: null, sub: 'records' };
 
 async function get(path) {
   const res = await fetch(`${SLEEPER}${path}`, { cache: 'no-store' });
@@ -33,12 +33,14 @@ const cache = { get: (k) => store.get(k), set: (k, v) => store.set(k, v, KEEP) }
 function load(rerender) {
   const league = state.sleeper.league;
   const id = state.sleeper.leagueId;
-  Object.assign(hist, { forLeague: id, loading: true, data: null, problems: [], error: null });
-  loadHistory(league?.previous_league_id, { get, cache })
+  Object.assign(hist, { forLeague: id, loading: true, seasons: null, problems: [], error: null });
+  // Between the season's end and the league's renewal the connected league
+  // is itself the newest finished season, so it starts the walk.
+  const start = league?.status === 'complete' ? id : league?.previous_league_id;
+  loadHistory(start, { get, cache })
     .then(({ seasons, problems }) => {
       if (hist.forLeague !== id) return;
-      const owners = new Set((state.sleeper.rosters || []).map((r) => r.owner_id).filter(Boolean));
-      hist.data = aggregate(seasons, { owners, users: state.sleeper.usersById });
+      hist.seasons = seasons;
       hist.problems = problems;
     })
     .catch((e) => {
@@ -55,16 +57,30 @@ function load(rerender) {
 
 export function setSub(sub) { hist.sub = sub; }
 
+// Forget the last walk, so the next render starts another. Finished seasons
+// that loaded cleanly come back from the cache; only what failed is refetched.
+export function retry() { hist.forLeague = null; }
+
 export function render(rerender) {
   if (!state.sleeper.leagueId) return `<div class="panel-empty">Connect a league to see its history.</div>`;
   if (hist.forLeague !== state.sleeper.leagueId) load(rerender);
   if (hist.loading) return `<div class="panel-empty">Loading past seasons…</div>`;
-  if (hist.error) return `<div class="panel-empty">League history failed to load.<br>${esc(hist.error)}</div>`;
+  const retryBtn = `<button type="button" class="chip" data-histretry>Retry</button>`;
+  if (hist.error) return `<div class="panel-empty">League history failed to load.<br>${esc(hist.error)}<br>${retryBtn}</div>`;
 
-  const d = hist.data;
+  // Aggregated here rather than when the walk finished: the current owners
+  // decide who has "left", and on a league switch the rosters can arrive
+  // after a walk served entirely from the cache.
+  const owners = new Set(), coOwners = new Set();
+  for (const r of state.sleeper.rosters || []) {
+    if (r.owner_id) owners.add(r.owner_id);
+    for (const c of r.co_owners || []) coOwners.add(c);
+  }
+  const d = aggregate(hist.seasons || [], { owners, coOwners, users: state.sleeper.usersById });
+  const failed = hist.problems.some((p) => /failed to load/.test(p));
   const problems = hist.problems.length
-    ? `<p class="ld-note">${hist.problems.map(esc).join('<br>')}</p>` : '';
-  if (!d || !d.seasons) {
+    ? `<p class="ld-note">${hist.problems.map(esc).join('<br>')}${failed ? `<br>${retryBtn}` : ''}</p>` : '';
+  if (!d.seasons) {
     return `<div class="panel-empty">No finished past seasons.<br>Sleeper links a league to last year's only once it has been renewed.</div>${problems}`;
   }
 

@@ -20,7 +20,7 @@ node tools/season-test.mjs                      # season scoring + compare; offl
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
 node tools/winprob-test.mjs                     # live win probability; offline. expect: 150 passed, 0 failed
-node tools/history-test.mjs                     # league history; offline. expect: 75 passed, 0 failed
+node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
@@ -167,10 +167,15 @@ npm test                                        # runs all six
   round r is week `playoff_week_start + r - 1`; `playoff_round_type: 1` makes
   only the final two weeks. Round type 2 was never seen, so its playoff games
   are left out with a note - do not guess it. Losers-bracket games are not
-  counted.
+  counted. A playoff game is decided by the bracket's `w`, not the points, so
+  a tie on points still goes to the team Sleeper advanced.
 - **A finished season is cached for a year (`hist:v1:<league_id>`), reduced
-  to ~11 KB.** Only `status: complete` seasons are ever cached, and a failed
-  load caches nothing. If the reduced shape changes, bump
+  to ~11 KB.** Only a `status: complete` season with **no notes** is cached:
+  a note can be a transient gap (an empty week), and a year is too long to
+  keep one. A failed load caches nothing. The walk starts at the connected
+  league itself once it is `complete` (January until renewal), else at its
+  `previous_league_id`. The tab aggregates at render time, because who has
+  "left" depends on the current rosters, which a league switch replaces. If the reduced shape changes, bump
   `HISTORY_CACHE_VERSION` in `history.js`, or old entries are read in the new
   shape. First open costs ~21 calls and ~44 KB gzipped per finished season.
 - **A settled bet is frozen onto its record, never recomputed.** `legProgress`

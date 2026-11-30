@@ -667,6 +667,8 @@ league and shows three views:
 - **Champions**: each season's champion and runner-up.
 
 Only finished seasons are counted. The season in progress has its own tabs.
+Once it ends, the connected league counts as the newest finished season
+straight away, without waiting for the league to renew.
 The logic is `js/history.js` and the tab is `js/history-ui.js`.
 
 ### A manager is a Sleeper account, not a team or a roster
@@ -703,7 +705,9 @@ else.
   the bracket says who met whom, and the weeks' matchups give the score. Round
   `r` is played in week `playoff_week_start + r - 1`. With
   `playoff_round_type: 1` the final spans that week and the next, and the two
-  are summed. All 154 bracket games measured paired up this way. Round type 2
+  are summed. All 154 bracket games measured paired up this way. The
+  bracket's winner decides a playoff game, so a tie on points goes to the team
+  Sleeper advanced (the higher seed). A tied regular-season game is a tie. Round type 2
   (every round two weeks) was not seen, so those playoff games are left out
   with a note instead of guessed. Losers-bracket games are not counted.
 - A median league's extra game each week is against no manager, so it is in
@@ -714,7 +718,9 @@ that is not a number, or a missing week, is left out and counted in a note
 under the tab. A user who owns two rosters in one season, or a roster with no
 wins or losses, stops that season with an error. A season that fails to load
 stops the walk, because the link to the season before it lives in the one that
-failed. Nothing that failed is cached.
+failed. Nothing that failed is cached, and neither is a season that loaded
+with a note: an empty week may be a transient fault, and a year is too long to
+keep one. A **Retry** button appears after a failure.
 
 ### What it costs
 
@@ -734,6 +740,7 @@ never stored.
 - A roster whose ownership changed mid-season is credited entirely to its
   owner at the season's end. Sleeper keeps only the final `owner_id`.
 - Co-owners are not credited. The roster's results go to its primary owner.
+  A manager who is now a co-owner in the league is not tagged *left*.
 - A manager is named by their current display name if they are still in the
   league, and otherwise by the name in their most recent season.
 

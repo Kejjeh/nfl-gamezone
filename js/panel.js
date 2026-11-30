@@ -345,6 +345,11 @@ export function wire() {
       render();
       return;
     }
+    if (e.target.closest('[data-histretry]')) {
+      historyUI.retry();
+      render();
+      return;
+    }
     const catBtn = e.target.closest('[data-leadercat]');
     if (catBtn) {
       state.panel.leaderCat = catBtn.dataset.leadercat;

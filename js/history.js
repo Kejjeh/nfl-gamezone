@@ -34,9 +34,10 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 // The key a roster's results are filed under. An owner's user_id, or - for a
 // roster nobody owns - a key no person can ever share.
+const ownerOf = (roster) => (roster.owner_id && roster.owner_id !== '0' ? String(roster.owner_id) : null);
+
 export function managerKey(roster, leagueId) {
-  if (roster.owner_id && roster.owner_id !== '0') return String(roster.owner_id);
-  return `orphan:${leagueId}:${roster.roster_id}`;
+  return ownerOf(roster) ?? `orphan:${leagueId}:${roster.roster_id}`;
 }
 
 export const isOrphanKey = (key) => String(key).startsWith('orphan:');
@@ -95,11 +96,12 @@ export function reduceSeason(raw) {
       // Two rosters filed under one person would add their seasons together.
       throw new Error(`season ${league.season}: user ${key} owns two rosters`);
     }
-    const u = r.owner_id ? usersById.get(r.owner_id) : null;
+    const owner = ownerOf(r);
+    const u = owner ? usersById.get(owner) : null;
     const display = u?.display_name || null;
     const team = r.metadata?.team_name || u?.metadata?.team_name || display
-      || (r.owner_id ? null : `Unowned roster ${r.roster_id}`);
-    if (r.owner_id && !u) notes.push(`roster ${r.roster_id}'s owner is not in the league's user list`);
+      || (owner ? null : `Unowned roster ${r.roster_id}`);
+    if (owner && !u) notes.push(`roster ${r.roster_id}'s owner is not in the league's user list`);
     const s = r.settings || {};
     if (!Number.isInteger(s.wins) || !Number.isInteger(s.losses)) {
       throw new Error(`season ${league.season}: roster ${r.roster_id} has no wins/losses`);
@@ -122,7 +124,9 @@ export function reduceSeason(raw) {
   // rosters with numeric points is counted and named, never guessed at.
   for (const w of regularWeeks(league)) {
     const m = weeks[w];
-    if (!Array.isArray(m)) { notes.push(`week ${w} matchups missing`); continue; }
+    // A finished season's regular week is never empty; an empty list is a
+    // failed read, not a week nobody played.
+    if (!Array.isArray(m) || !m.length) { notes.push(`week ${w} matchups missing`); continue; }
     const groups = new Map();
     for (const e of m) {
       if (e.matchup_id == null) continue;
@@ -163,7 +167,11 @@ export function reduceSeason(raw) {
     };
     const pa = pts(m.t1), pb = pts(m.t2);
     if (pa == null || pb == null || keyOf(m.t1) == null || keyOf(m.t2) == null) { skipped += 1; continue; }
-    games.push({ week: ws[0], kind: 'playoff', place: m.p ?? null, a: keyOf(m.t1), b: keyOf(m.t2), pa, pb });
+    // The bracket's own winner decides the game: a playoff tie on points
+    // still sends someone through (the higher seed), and head-to-head must
+    // agree with the title it led to.
+    const winner = m.w != null ? keyOf(m.w) : null;
+    games.push({ week: ws[0], kind: 'playoff', place: m.p ?? null, a: keyOf(m.t1), b: keyOf(m.t2), pa, pb, winner });
   }
   if (unreadRounds) notes.push(`playoff round type ${type} is not measured; its playoff games are left out of head-to-head`);
   if (skipped) notes.push(`${skipped} matchup${skipped === 1 ? '' : 's'} could not be paired and ${skipped === 1 ? 'is' : 'are'} left out`);
@@ -220,7 +228,9 @@ export async function loadHistory(startId, { get, cache, maxSeasons = 30 } = {})
         const lists = await Promise.all(wk.map((w) => get(`/league/${id}/matchups/${w}`)));
         const weeks = Object.fromEntries(wk.map((w, i) => [w, lists[i]]));
         s = reduceSeason({ league, rosters, users, bracket, weeks });
-        cache?.set(key, s);
+        // Only a clean season is kept. A note may be a transient gap (a week
+        // that came back empty), and a year is too long to keep one.
+        if (!s.notes.length) cache?.set(key, s);
       } catch (e) {
         problems.push(`league ${id} failed to load: ${e.message}`);
         break;
@@ -236,6 +246,7 @@ export async function loadHistory(startId, { get, cache, maxSeasons = 30 } = {})
 //   current = { owners: Set of user_ids in the connected league, users: Map user_id -> user }
 export function aggregate(seasons, current = {}) {
   const owners = current.owners || new Set();
+  const coOwners = current.coOwners || new Set();
   const people = new Map();
   // Newest season first, so a manager is named as they were most recently.
   const ordered = [...seasons].sort((a, b) => Number(b.season) - Number(a.season));
@@ -248,7 +259,7 @@ export function aggregate(seasons, current = {}) {
           key: t.key, orphan: t.orphan,
           name: t.orphan ? `Unowned roster ${t.rosterId} (${s.season})`
             : (cu?.display_name || t.display || `Unknown manager ${String(t.key).slice(-4)}`),
-          teams: [], left: !t.orphan && !owners.has(t.key),
+          teams: [], left: !t.orphan && !owners.has(t.key) && !coOwners.has(t.key),
           seasons: 0, wins: 0, losses: 0, ties: 0, pf: 0, titles: 0, finals: 0,
         };
         people.set(t.key, p);
@@ -280,8 +291,10 @@ export function aggregate(seasons, current = {}) {
       gamesCounted += 1;
       x.pf += g.pa; x.pa += g.pb; y.pf += g.pb; y.pa += g.pa;
       if (g.kind === 'playoff') { x.playoff += 1; y.playoff += 1; }
-      if (g.pa > g.pb) { x.w += 1; y.l += 1; }
-      else if (g.pb > g.pa) { x.l += 1; y.w += 1; }
+      const aWon = g.winner != null ? g.winner === g.a : g.pa > g.pb;
+      const bWon = g.winner != null ? g.winner === g.b : g.pb > g.pa;
+      if (aWon) { x.w += 1; y.l += 1; }
+      else if (bWon) { x.l += 1; y.w += 1; }
       else { x.t += 1; y.t += 1; }
     }
   }
