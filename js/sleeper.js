@@ -130,7 +130,7 @@ export async function refreshMatchups(week) {
   s.oppName = opp ? rosterLabel(opp.roster_id) : null;
 }
 
-function rosterLabel(rosterId) {
+export function rosterLabel(rosterId) {
   const s = state.sleeper;
   const r = s.rosters?.find((x) => x.roster_id === rosterId);
   if (!r) return `Roster ${rosterId}`;

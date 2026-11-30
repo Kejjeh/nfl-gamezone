@@ -254,8 +254,9 @@ function metaText(teams, counts) {
   return bits.join(' · ');
 }
 
-export function render() {
-  const host = $('#pl-dvp');
+// Drawn into the player view's shared tool host, #pl-tool, as the other
+// season tools are. The background load calls this with no host.
+export function render(host = $('#pl-tool')) {
   if (!host || state.players.mode !== 'dvp') return;
 
   if (!dv.loaded || dv.tag !== season.rulesTag()) {
@@ -278,17 +279,18 @@ export function render() {
 
   const allowed = dvp.buildAllowed({ weeks: dv.weeks, schedule: dv.schedule, through: dv.through });
   const ranked = rankedCount(allowed.teams);
-  host.innerHTML = slateHtml(allowed, ranked) + allowedHtml(allowed, ranked);
+  host.innerHTML = `<div class="pl-dvp">${slateHtml(allowed, ranked) + allowedHtml(allowed, ranked)}</div>`;
   $('#pl-meta').textContent = metaText(allowed.teams, allowed.counts)
     + (dv.error ? ` · last refresh failed (${dv.error}); showing the previous load` : '');
 }
 
-export function wire() {
-  $('#pl-dvp')?.addEventListener('click', (e) => {
-    if (e.target.closest('[data-dvpretry]')) { ensureLoaded({ force: true }); return; }
-    const b = e.target.closest('[data-dvsort]');
-    if (!b) return;
-    dv.sort = b.dataset.dvsort;
-    render();
-  });
+// Called from the player view's own click handler, like projacc-view.js's.
+// True when the click was this mode's, so the caller stops there.
+export function onClick(e) {
+  if (e.target.closest('[data-dvpretry]')) { ensureLoaded({ force: true }); return true; }
+  const b = e.target.closest('[data-dvsort]');
+  if (!b) return false;
+  dv.sort = b.dataset.dvsort;
+  render();
+  return true;
 }
