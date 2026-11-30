@@ -198,7 +198,7 @@ files and not in projections, so a projected defence is slightly under.
 
 ### Tests
 
-`tools/winprob-test.mjs` — 211 checks, offline, in CI. Eight held-out
+`tools/winprob-test.mjs` — 274 checks, offline, in CI. Eight held-out
 snapshots from the study, each carrying the probability gridiron's own
 implementation produced, reproduce to within 2×10⁻⁴ against a ±5×10⁻⁴ bar; the
 rest covers the clock, the projection mapping, out tags and the arithmetic the
@@ -213,7 +213,8 @@ eleven more mutations there — a QB allowed in FLEX, an unknown slot guessed
 at, a locked starter swapped out, a locked or Out bench player offered, a slot
 list that does not line up accepted, the ranking reversed, a pre-game swap
 given a number, an Out starter missed, a kicked-off one flagged — were each
-caught.
+caught. The last 63 cover the matchup preview (below) and the pre-game
+share fix that came with it.
 
 ### Start/sit and lineup holes
 
@@ -257,6 +258,40 @@ player cache, so a player Sleeper lists at two positions is offered only at
 his first. Free agents are not considered — that is the Players view's
 Compare mode. Checked in the browser against a synthetic league built from
 real week-12 player ids and projections, at desktop, 375×812 and 812×375; it
+has not been run against a connected league.
+
+### Matchup preview
+
+**Status: in the header, built and tested offline; not yet seen against a real
+league.** The "Lineups" pill beside start/sit (☰ on a phone) opens both
+lineups side by side, slot by slot. It fetches nothing: every number is
+already on the page for the header's forecast.
+
+Each starter shows his projection under the league's rules (the same
+`projectedPoints()` the forecast uses, aliases and all, or "no proj" when
+Sleeper has no row for him), his injury tag, and his game: kickoff time before
+it starts, "playing" or "played" with Sleeper's own points for him so far
+after. The totals at the top are Sleeper's `matchups` points, the same numbers
+as the header; nothing is summed from the starters.
+
+The Out/bye/empty warnings are `lineupHoles()`, the check the header runs on
+your lineup, run on your opponent's too, under the same rule: only while the
+player has not kicked off and some game is still to start. The three starters
+on each side who swing the result most are marked from `swing()`. Before
+kickoff they are a rank and a word ("swings it most", "swings it") and the
+panel says why there is no number; live, whole points of win chance.
+
+Building it turned up a pre-game bug in the header: `shareToCome()` counted an
+Out starter's projection in the total but never as still to come, so two Out
+starters before any kickoff pushed the forecast out of the pre-game bucket and
+the caption read "69% to win". No-game starters, and Out starters who have
+not kicked off, are now outside both sums; one tagged Out after he played
+stays in.
+
+Known limits: slot names are left off (and the panel says so) if the league's
+slot list does not line up with both lineups. The opponent's bench is not
+shown. Checked in the browser against a synthetic league over a pinned week
+with games set pre-game, live and final, at desktop, 375×812 and 812×375; it
 has not been run against a connected league.
 
 ## The season player table
