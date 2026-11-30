@@ -72,14 +72,19 @@ export async function requestNotifyPermission() {
   }
 }
 
+// Returns whether a notification was actually shown, for callers that send
+// each warning only once (matchup.js) and must not record one that never
+// appeared.
 export function notify(title, body) {
-  if (!state.settings.notify || !notifySupported()) return;
-  if (Notification.permission !== 'granted') return;
+  if (!state.settings.notify || !notifySupported()) return false;
+  if (Notification.permission !== 'granted') return false;
   try {
     const n = new Notification(title, { body, tag: title + body, silent: true });
     setTimeout(() => n.close(), 8000);
+    return true;
   } catch (err) {
     /* some browsers require a service worker; fail quietly */
+    return false;
   }
 }
 
