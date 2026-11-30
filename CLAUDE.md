@@ -57,7 +57,7 @@ npm test                                        # runs all five
 | `js/alerts.js` | WebAudio chimes, flash, desktop notifications |
 | `js/bets-core.js`, `js/bets.js`, `js/bets-ui.js` | bet tracking: pure settlement logic incl. the frozen-settlement record (tested by `tools/bets-test.mjs`), state, UI |
 | `js/push.js` | web-push subscription for the Home Screen app (iOS 16.4+) |
-| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call |
+| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only |
 | `ios/gamezone-widget.js` | Scriptable lock/home-screen widget (matchup, not a play feed) |
 | `tools/` | `bets-test.mjs`, `worker-test.mjs`, `vapid-keygen.mjs`, widget preview/scenario harnesses |
 
@@ -290,6 +290,21 @@ npm test                                        # runs all five
   (missing fields degrade, never throw the whole feed).
 - Contrast is measured: all three text steps clear WCAG AA. Re-measure if you touch `--fg-*`.
 - Sleeper's API is free for non-commercial use only. This stays a personal dashboard.
+- **The matchup swing alert reuses the page's model; never fork it.** `worker/src/swing.js`
+  imports `js/winprob.js` and `js/config.js`, so the Worker's dependency graph now
+  reaches `js/season.js` and its imports. Wrangler bundles that itself; the dashboard
+  bundle (`tools/bundle-worker.mjs`) takes only `scoreWith` from `season.js` and
+  refuses if that function ever touches page state. A new import in any of those
+  modules has to resolve in the bundler or it stops - add the module to its
+  `MODULES` list, in dependency order. Thresholds (`SWING_*` in `wrangler.toml`,
+  defaults 30/70/20 points/3 min) are the owner's call, not constants to tune;
+  an unreadable one switches the feature off and `/health` names it. It never
+  alerts in the model's pre-game bucket, and moves are measured from the last
+  push, not the last poll - that is what makes one swing one push. The Worker
+  reads position, team and injury off Sleeper's projection rows, not the player
+  dictionary; `worker-test.mjs` checks the live rows still carry them.
+- `worker/dist/gamezone-push.bundle.js` is generated (`node tools/bundle-worker.mjs`);
+  never hand-edit it, and check a rebuild with `GZ_WORKER=bundle node tools/worker-test.mjs`.
 - Secrets: the push Worker's VAPID private key. `tools/vapid-keygen.mjs` writes it to `worker/.vapid-private.json` (gitignored); it belongs only in the Worker as `wrangler secret` `VAPID_PRIVATE_JWK`, and the local file is deleted afterwards (`worker/README.md`). Never commit, print or paste it. The user's Sleeper username lives in browser localStorage (`gamezone:` prefix); never commit one.
 - `.claude/launch.json` is tracked even though `.gitignore` lists it. Leave it.
 - Don't read `docs/screenshot.jpg` (binary).
@@ -306,7 +321,7 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | Touching the slip parser in `bets-core.js`, or adding a sportsbook format | `sop-parse-real-samples` |
 | Changing what ESPN or Sleeper endpoints are relied on, or the bridge's matching key | `sop-verify-upstream` |
 | Touching `season.js` scoring, the weekly cache key, or the player table's columns, where a wrong number ranks a waiver pickup and looks fine | `sop-fail-loud`, then re-run the per-week check against Sleeper |
-| Anything in `worker/` or `js/push.js`, where only the phone can confirm it worked | `sop-prove-remote-delivery` |
+| Anything in `worker/` or `js/push.js`, where only the phone can confirm it worked | `sop-prove-remote-delivery`; deploy-and-verify steps for the swing alert are in `worker/README.md` ("Deploying the swing alert") |
 | Proving a feed, panel or phone-layout change works in the running page (`gamezone` launch config, `?week=8` when nothing is live) | `run` |
 | Extending tests beyond bets/worker (e.g. `scoring.js` against known Sleeper totals) | `engineering:testing-strategy` |
 | Fixing a scoring or bridge bug once a test harness exists | `tdd` |

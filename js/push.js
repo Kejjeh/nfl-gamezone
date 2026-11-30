@@ -39,6 +39,7 @@ export async function registerWorker() {
   if (!('serviceWorker' in navigator)) return null;
   try {
     registration = await navigator.serviceWorker.register('sw.js');
+    watchMatchup();
     return registration;
   } catch (err) {
     console.warn('[push] service worker registration failed', err);
@@ -104,7 +105,8 @@ export async function enable() {
     applicationServerKey: urlBase64ToUint8Array(config.vapidPublicKey),
   });
 
-  await post('/subscribe', { subscription: sub.toJSON(), bets: state.bets });
+  await post('/subscribe', { subscription: sub.toJSON(), bets: state.bets, matchup: matchupRef() });
+  sentMatchup = JSON.stringify(matchupRef());
   return sub;
 }
 
@@ -134,7 +136,56 @@ export async function sendTest() {
   await loadConfig();
   const sub = await current();
   if (!sub) throw new Error('Turn phone alerts on first.');
+  sentMatchup = undefined;      // always relink: a cron tick may have overwritten it
+  await syncMatchup();
   return post('/test', { endpoint: sub.endpoint });
+}
+
+/* ------------------------------------------------------ matchup swing */
+
+// The sender also pushes when your live chance of winning swings (worker/
+// src/swing.js). To do that it needs to know which Sleeper matchup is yours:
+// the league id and your roster id, nothing else - no username.
+const matchupRef = () => {
+  const s = state.sleeper;
+  return s.leagueId && s.myRosterId ? { leagueId: String(s.leagueId), rosterId: s.myRosterId } : null;
+};
+
+let sentMatchup;          // JSON of the last ref the Worker accepted
+let watching = false;
+
+// Tell the Worker when the connected league or roster changes. Sends only
+// on a change, so this is no traffic at all once it has caught up.
+export async function syncMatchup() {
+  if (!configured()) return;
+  const ref = matchupRef();
+  const key = JSON.stringify(ref);
+  if (key === sentMatchup) return;
+  const sub = await current();
+  if (!sub) return;
+  // Before a league connects there is nothing to say, and saying null would
+  // unlink a device whose league simply has not loaded yet this session.
+  if (!ref) return;
+  try {
+    await post('/matchup', { endpoint: sub.endpoint, matchup: ref });
+    sentMatchup = key;
+  } catch (err) {
+    // A Worker that predates swing alerts answers 404, and one that refuses
+    // the ids answers 400; neither changes by asking again. Do not ask
+    // every 30 s; the next league change or test press will.
+    if (/returned 40[04]/.test(String(err?.message))) sentMatchup = key;
+    console.warn('[push] matchup sync failed', err);
+  }
+}
+
+// The league connects some seconds after boot, and can be switched in
+// Settings, and nothing announces either. A cheap local check every 30 s
+// catches both without touching the page's other modules.
+function watchMatchup() {
+  if (watching) return;
+  watching = true;
+  loadConfig().then(syncMatchup);
+  setInterval(syncMatchup, 30000);
 }
 
 async function post(path, body) {
