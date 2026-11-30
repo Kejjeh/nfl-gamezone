@@ -276,6 +276,64 @@ Both sides are ranked by **season** points per game however the Pts column is
 scoped, because a waiver claim is about the rest of the season rather than the
 week just gone. When a week is selected the meta line says so.
 
+### Bench, Luck and Trade
+
+Three more modes sit beside Table and Compare. All three read only **completed
+weeks**: those before Sleeper's transaction week, capped at `display_week`.
+A week still being played would read as a bad week.
+
+**Bench: points left on the bench.** For each completed week, the lineup you
+started against the best legal lineup your roster *that week* allowed. The
+roster comes from that week's `matchups` entry (`players`), not today's roster.
+The two numbers come from different places, on purpose:
+
+- **Started** is Sleeper's own `points` for your roster that week. It is never
+  a sum of starters.
+- **Best** scores every rostered player with the same weekly dot product as the
+  table, under the league's settings unmerged, and finds the best lineup
+  exactly. A greedy fill goes wrong when two flex kinds overlap without
+  nesting (`WRRB_FLEX` and `REC_FLEX`). So the search is over how many players
+  of each position start, which is a few thousand combinations at most, with
+  Hall's condition deciding whether those counts fit the slots. A slot is left
+  empty only when nobody eligible exists; a negative scorer still fills it,
+  because the comparison is with a lineup you could actually have set.
+
+Starters are summed anyway, as a **check**. If the starters' sum differs from
+Sleeper's `points` by more than a cent (a stat correction since the file was
+cached, say), the two numbers are on different bases. The week then shows
+**?**, explains why, and is left out of the season total. The same happens when
+a player who scored can't be placed in a slot because he has no current
+position, which happens when he is no longer in Sleeper's active-player
+dictionary: the best lineup could have used him, so the figure would only be a
+floor. The season line says how many weeks were left out. Picking a week shows
+that week's best lineup with **BN** on everyone who was on your bench, then the
+starters who lost their places. A week where the best lineup would have beaten
+the opponent's real score says *best lineup wins*.
+
+**Luck: the all-play record.** Each completed regular-season week (before
+`playoff_week_start`), every team's Sleeper score is ranked against every other
+team's. The resulting all-play record and rate sit beside the head-to-head
+record the real schedule gave. **Luck** = actual wins minus the wins the
+all-play rate predicts over the same games, so +1.3 means about one more win
+than the team's scoring earned. Scores are compared in whole cents, so float
+noise cannot split a tie. A week with any missing score is skipped whole and
+named; ranking around the gap would give every other team a free all-play win.
+As a check, the head-to-head record is compared with Sleeper's own standings,
+and the meta line names how many teams differ. Leagues with median games are
+the exception: there, Sleeper's record includes a game a week that pairs
+cannot see, so the check doesn't run and the meta line says the record is
+head-to-head only.
+
+**Trade.** Search any player, rostered or free, and add him to *You give* or
+*You get*. Each side is valued like Compare mode: season points per game,
+because a trade is about the rest of the season. Each side shows games, season
+points and per-game totals. **Minimum games** applies. A player under it is
+listed and greyed and named in the side's total line, but not counted in the
+per-game sum, because a two-game sample doesn't measure the rest of a season.
+In an uneven trade (2-for-1), the line says the per-game sum assumes every
+player starts, so the side with more players reads high. The view doesn't tell
+you whether to accept.
+
 ### Fantasy points are a dot product
 
 Sleeper publishes per-week stat files for every player, and names their fields
@@ -337,6 +395,7 @@ The table's figure is his actual production. Compare per week, not per season.
 | `/stats/nfl/regular/2026/{week}` | 67 KB | once per week of the season, on first open |
 | `/state/nfl` | 0.1 KB | once, cached 5 minutes |
 | `/league/{id}/rosters` | 1.9 KB | already fetched for the dashboard |
+| `/league/{id}/matchups/{week}` | not measured | once per completed week, the first time Bench or Luck opens; slimmed to five fields and cached a week (`mu:` keys) |
 
 About 600 KB on first open, which is why it loads when the view is first opened
 rather than at boot — the live feed never needs any of it. Weeks before the
