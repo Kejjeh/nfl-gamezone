@@ -1,0 +1,80 @@
+// Sleeper's weekly projections, for the live win probability.
+//
+// Endpoint measured 2026-11-29 (week 12): CORS `*`, 3,307 rows, ~236 KB
+// gzipped. The same numbers are on `/v1/projections/nfl/regular/<season>/<week>`
+// (98 KB, every one of the 3,307 rows identical on pts_ppr), but that form
+// carries no injury tag, and `winprob.isOut()` needs one: 7 of week 12's
+// Out/IR players still carried a projection over half a point. This form
+// carries the player's live `injury_status` on every row, so one fetch serves
+// both and the 14.6 MB player dictionary does not have to be refetched for it.
+//
+// Rows are kept raw and scored at render time under the league's own rules,
+// because the rules can arrive after the projections do (a league connecting
+// mid-session) and a pre-scored cache would then be quietly wrong - the same
+// trap the season table's rules tag exists for.
+import { SEASON } from './config.js';
+import { state } from './state.js';
+
+const HOST = 'https://api.sleeper.app/projections/nfl';
+const POSITIONS = ['QB', 'RB', 'WR', 'TE', 'K', 'DEF'];
+
+// Projections and injury tags move during a Sunday (inactives land about 90
+// minutes before kickoff), but slowly. Ten minutes is ~0.4 KB/s, a rounding
+// error against the ~34 KB/s the box-score summaries cost.
+const MAX_AGE = 10 * 60 * 1000;
+
+// Postseason projections live under their own season type, like the stats.
+const SEASON_TYPE = { 2: 'regular', 3: 'post' };
+
+let inflight = null;
+
+// Make sure state.projections holds this week's rows, refetching when they are
+// stale or for another week. Throws on a failed fetch, with the old rows
+// dropped if they were for a different week: a forecast built on last week's
+// projections would look exactly like a real one.
+export async function ensure(week, seasonType = 2) {
+  const p = state.projections;
+  const type = SEASON_TYPE[seasonType];
+  if (!type || !week) {
+    p.week = null; p.rows = null;
+    p.error = type ? null : 'no projections outside the regular season and playoffs';
+    return p;
+  }
+  const key = `${type}:${week}`;
+  if (p.key === key && p.rows && Date.now() - p.at < MAX_AGE) return p;
+  if (inflight?.key === key) return inflight.promise;
+
+  if (p.key !== key) { p.rows = null; p.key = key; p.week = week; }
+  const promise = (async () => {
+    try {
+      const qs = new URLSearchParams({ season_type: type });
+      for (const pos of POSITIONS) qs.append('position[]', pos);
+      const res = await fetch(`${HOST}/${SEASON}/${week}?${qs}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`Sleeper projections HTTP ${res.status}`);
+      const list = await res.json();
+      if (!Array.isArray(list)) throw new Error('Sleeper projections: not a list');
+      const rows = new Map();
+      for (const r of list) {
+        if (!r?.player_id || !r.stats) continue;
+        rows.set(String(r.player_id), {
+          stats: r.stats,
+          injury: r.player?.injury_status ?? null,
+        });
+      }
+      // An empty list is a week Sleeper has not projected, not a week where
+      // every player is projected at zero. Say so rather than forecasting.
+      if (!rows.size) throw new Error(`Sleeper has no projections for week ${week}`);
+      if (p.key === key) { p.rows = rows; p.at = Date.now(); p.error = null; }
+      return p;
+    } catch (err) {
+      if (p.key === key) p.error = err.message;
+      throw err;
+    } finally {
+      if (inflight?.key === key) inflight = null;
+    }
+  })();
+  inflight = { key, promise };
+  return promise;
+}
+
+export const row = (pid) => state.projections.rows?.get(String(pid)) || null;

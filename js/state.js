@@ -21,6 +21,12 @@ export const state = {
     error: null,
   },
 
+  // Sleeper's weekly projections for the live win probability (projections.js).
+  // `rows` is sleeperPlayerId -> { stats, injury }, kept raw and scored at
+  // render time under the league's rules. null until loaded; `error` says why
+  // the header has no forecast rather than letting it read 50%.
+  projections: { key: null, week: null, rows: null, at: 0, error: null },
+
   bridge: { athleteToSleeper: new Map(), ready: false, unresolved: [] },
 
   // Tracked bets, loaded from localStorage by bets.js. Legs hold an ESPN

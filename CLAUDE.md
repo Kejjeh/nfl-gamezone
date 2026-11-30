@@ -19,7 +19,7 @@ node tools/bets-test.mjs                        # bet settlement; offline. expec
 node tools/season-test.mjs                      # season scoring + compare; offline. expect: 104 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
-node tools/winprob-test.mjs                     # live win probability; offline. expect: 109 passed, 0 failed
+node tools/winprob-test.mjs                     # live win probability; offline. expect: 150 passed, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
 npm test                                        # runs all five
@@ -49,7 +49,8 @@ npm test                                        # runs all five
 | `tools/defence-audit.mjs` | the same checks against a whole live slate; needs the network, so not in CI. The harness that found the Week 12 bug |
 | `tools/defence-fixtures-gen.mjs` | rebuilds `defence-fixtures.mjs` from the live endpoints. The fixtures are the only frozen real data in the repo with no other way back; `--drives` adds the play-by-play a fumble recovery or a blocked kick is counted from |
 | `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, or Compare mode pairing your lineup against each slot's free agents (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
-| `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. **Nothing imports it yet** - the page is unchanged until the UI step (README, "Status"), so do not read its absence from the screen as a bug |
+| `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. Also the pure pieces the header needs: `buildSide()` (lineup ids -> starters, reporting unprojected ones), `shareToCome()`, `phaseOf()` and `describe()` (the words). Drawn by `matchup.js` |
+| `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
 | `js/poller.js`, `js/state.js`, `js/store.js` | backoff scheduler, one state object + pub/sub, localStorage with TTL |
 | `js/alerts.js` | WebAudio chimes, flash, desktop notifications |
@@ -236,7 +237,20 @@ npm test                                        # runs all five
 - **Before kickoff the win probability is barely better than a coin flip**
   (held-out log loss 0.663 against 0.693). Sleeper's pre-game projections are
   weak in this league and a wider spread was tried and did not help. Say so in
-  words in the UI; do not dress it up with decimals.
+  words in the UI; do not dress it up with decimals. `describe()` shows no
+  number at all while more than 90% of both lineups' projected points are
+  still to come (the study's "pre" bucket), and `winprob-test.mjs` asserts
+  that pre-game text carries no digit.
+- **The header bar is P(win) when there is a forecast**, and the old
+  points-share split only when there is not. A forecast that cannot be built
+  (projections failed, no player cache, no scoreboard yet) says why in the
+  caption and never reads 50%: with no player cache every starter has no game,
+  every `f` is 0 and the week would read as already decided.
+- **Projections come from `api.sleeper.app/projections/nfl/<season>/<week>`**,
+  not `/v1/projections/...`. Same numbers (3,307 of 3,307 rows identical on
+  `pts_ppr`, week 12), but only this form carries `injury_status`, which
+  `isOut()` needs: 7 week-12 Out/IR players still had over half a point
+  projected. ~236 KB gzipped per fetch, so at ten minutes it is ~0.4 KB/s.
 - **The phone media query lives in two places** (`app.css` twice and `PHONE` in `js/main.js`);
   all copies must stay identical. Specificity bit once: `body.panel-closed main` outranked the
   phone rule. Check a phone change at 375x812 and sideways (812x375).

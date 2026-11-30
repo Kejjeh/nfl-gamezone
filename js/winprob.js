@@ -240,3 +240,100 @@ export function leaderboard(side, other, consts = CONSTS) {
     .map((s, i) => ({ index: i, pos: s.pos, swing: swing(side, other, i, consts) }))
     .sort((x, y) => y.swing - x.swing);
 }
+
+/* ------------------------------------------------- assembling a side */
+
+// One side of a matchup, from Sleeper's lineup ids, ready for pWin(). Every
+// lookup is passed in, so the test runs it offline:
+//
+//   rowFor(pid)  -> { stats, injury } | null   (projections.js)
+//   posFor(pid)  -> 'QB' | 'RB' | ... | ''     (Sleeper player cache)
+//   gameFor(pid) -> normalized ESPN game | null
+//
+// `now` is Sleeper's own matchup total and is passed through untouched.
+//
+// What could not be filled is returned rather than quietly zeroed, so the
+// header can say the forecast is missing something:
+//   unprojected  starters with game still to play and no projection row
+//   unknownPos   starters with game still to play whose position the model
+//                has no constants for (they add mean but no spread)
+export function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts = CONSTS }) {
+  const starters = [], unprojected = [], unknownPos = [];
+  for (const raw of ids || []) {
+    const pid = raw == null ? '' : String(raw);
+    // Sleeper writes an empty lineup slot as "0". It scores nothing.
+    if (!pid || pid === '0') {
+      starters.push({ pid, pos: '', proj: 0, f: 0, out: false });
+      continue;
+    }
+    const row = rowFor(pid);
+    const pos = posFor(pid) || '';
+    const out = !!row && isOut(row.injury);
+    const f = out ? 0 : remainingFraction(gameFor(pid));
+    const proj = row ? projectedPoints(row.stats, scoring) : 0;
+    if (f > 0 && !row) unprojected.push(pid);
+    if (f > 0 && !(pos in consts.a)) unknownPos.push(pid);
+    starters.push({ pid, pos, proj, f, out });
+  }
+  return { now: Number(now) || 0, starters, unprojected, unknownPos };
+}
+
+// Share of both lineups' projected points still to come, 0..1. This is the
+// axis the study bucketed its log loss on, so it is also what decides when
+// the forecast is still a pre-game one.
+export function shareToCome(...sides) {
+  let left = 0, all = 0;
+  for (const side of sides) {
+    for (const s of side?.starters || []) {
+      const proj = Math.max(Number(s.proj) || 0, 0);
+      all += proj;
+      left += proj * Math.min(1, Math.max(0, Number(s.f) || 0));
+    }
+  }
+  return all > 0 ? left / all : 0;
+}
+
+// The study's "pre" bucket: more than 90% of projected points still to come.
+// Held-out log loss there is 0.663 against a coin flip's 0.693.
+export const PRE_GAME_SHARE = 0.9;
+
+export function phaseOf(result, share) {
+  if (result?.settled) return 'settled';
+  return share > PRE_GAME_SHARE ? 'pre' : 'live';
+}
+
+// What the header says. Pre-game it is words only, no number at all: the
+// forecast is barely better than a coin flip there and a percentage would
+// claim a precision it does not have. Live it is a whole percent, kept off 0
+// and 100 while anything is still to play - "100%" with a game running is a
+// promise the model cannot make.
+export function describe(result, phase, names = {}) {
+  const me = names.me || 'You';
+  const them = names.them || 'Opponent';
+  const p = Number(result?.p);
+  if (!Number.isFinite(p)) return { text: '', title: '' };
+
+  if (phase === 'settled') {
+    const m = Number(result.margin) || 0;
+    return {
+      text: m > 0 ? 'Won' : m < 0 ? 'Lost' : 'Tied',
+      title: 'Every starter on both sides is finished. Sleeper can still correct a stat for a few days.',
+    };
+  }
+  if (phase === 'pre') {
+    const close = Math.abs(p - 0.5) < 0.05;
+    return {
+      text: close ? 'Pre-game: a coin flip'
+        : `Pre-game: near a coin flip, leaning ${p > 0.5 ? me : them}`,
+      title: 'Before kickoff this forecast is barely better than a coin flip: '
+        + "Sleeper's pre-game projections are weak in this league. "
+        + 'It sharpens as games are played.',
+    };
+  }
+  const pct = Math.min(99, Math.max(1, Math.round(p * 100)));
+  return {
+    text: `${pct}% to win`,
+    title: `${me}'s chance to win, from Sleeper's live totals plus the share `
+      + "of each starter's projection still to come.",
+  };
+}
