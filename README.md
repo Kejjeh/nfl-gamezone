@@ -117,11 +117,29 @@ being displayed is.
 
 ## Win probability
 
-**Status: the model and its tests are in; nothing is wired to the screen yet.**
-This section is the record of what the number is worth, so the UI that lands
-next can say it honestly.
+**Status: live in the header.** The bar between the two scores is now P(win),
+with a caption under it: a whole percent once games are under way, words only
+before kickoff, and "Won" / "Lost" once every starter on both sides is
+finished. A second line names the starter with the most still riding on him,
+on either side (`swing()`; hidden on a phone held sideways, where the header
+is one row). This section is the record of what the number is worth.
 
-The header's bar today splits the two totals by share of points scored. As a
+How the pieces arrive, with no new ESPN fetch:
+
+- **Totals** are Sleeper's own matchup `points`, as before.
+- **Clock share** `f` per starter comes from the scoreboard the feed already
+  polls: his team's game state, period and clock. No game, an empty slot, or
+  an Out/IR/Doubtful tag is `f = 0`.
+- **Projections** are one Sleeper fetch per week, refreshed at most every ten
+  minutes (`js/projections.js`), scored under the league's own settings with
+  the two aliases below. A starter with game left and no projection row is
+  counted as zero *and* named in the caption's tooltip and the console, not
+  silently zeroed.
+
+"Pre-game" means more than 90% of both lineups' projected points are still to
+come, which is the study's own "pre" bucket below.
+
+The header's bar used to split the two totals by share of points scored. As a
 forecast that is bad — worse than a coin flip. `js/winprob.js` replaces it with
 a model fitted in [`Kejjeh/gridiron`](https://github.com/Kejjeh/gridiron) on
 this league's 2023–24 seasons and tested on 2025–26, which the fit never saw.
@@ -144,7 +162,7 @@ the matchup strip has always followed. The model only ever adds what is left.
 Held-out 2025–26, 1,884 matchup × checkpoint states. Log loss, lower better,
 a coin flip is 0.693:
 
-| share of projected points still to come | live | pre-game, frozen at kickoff | the bar shown today |
+| share of projected points still to come | live | pre-game, frozen at kickoff | the old points-share bar |
 |---|---|---|---|
 | all | **0.424** | 0.680 | 1.153 |
 | late (<25%) | **0.215** | 0.675 | 0.594 |
@@ -180,14 +198,17 @@ files and not in projections, so a projected defence is slightly under.
 
 ### Tests
 
-`tools/winprob-test.mjs` — 109 checks, offline, in CI. Eight held-out
+`tools/winprob-test.mjs` — 150 checks, offline, in CI. Eight held-out
 snapshots from the study, each carrying the probability gridiron's own
 implementation produced, reproduce to within 2×10⁻⁴ against a ±5×10⁻⁴ bar; the
 rest covers the clock, the projection mapping, out tags and the arithmetic the
 fixtures cannot reach. Ten deliberate mutations — dropping either alias,
 treating a bye as a full game, reading the clock as minutes, letting a settled
 week read 50%, removing the `f` shrink, nudging `k` to the training argmin —
-were each caught.
+were each caught. The other 41 cover the header's side of it: a lineup
+with an empty slot, a bye, an Out tag, a live clock and an unprojected starter
+becomes the right `f` and points for each, and the pre-game caption carries no
+digit at any probability.
 
 ## The season player table
 
@@ -352,6 +373,7 @@ js/season.js    Sleeper's weekly stat files, scored under the league's settings
 js/players.js   the full-window season player table and the lineup-vs-free-agents compare
 js/winprob.js   live win probability: the model, pure and testable
 js/winprob-consts.js  its fitted constants, copied from the gridiron study
+js/projections.js  Sleeper's weekly projections and injury tags, for the forecast
 js/panel.js     the stats panel: My Team, leaders board, per-game box score + drives
 js/rail.js      the game rail, with per-game starter counts
 js/matchup.js   the header score strip

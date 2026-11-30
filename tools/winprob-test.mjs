@@ -317,6 +317,90 @@ near('Phi(1) is the textbook 0.8413', wp.phi(1), 0.8413447, 1e-6);
 check('Phi is monotonic', wp.phi(0.5) < wp.phi(0.6), true);
 check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, true);
 
+/* ------------------------------------------ assembling a side for the UI */
+
+{
+  // A real week-12 shape: Sleeper lineup ids, an empty slot written "0", a
+  // bye, an Out tag, a live game and a starter Sleeper never projected.
+  const ROWS = {
+    qb: { stats: { pass_yd: 250, pass_td: 2 }, injury: null },
+    out: { stats: { rec: 5, rec_yd: 60 }, injury: 'Out' },
+    q: { stats: { rec: 4, rec_yd: 50 }, injury: 'Questionable' },
+    k: { stats: KICKER, injury: null },
+  };
+  const GAMES = {
+    qb: game('in', 3, '7:30'),
+    out: game('pre'),
+    q: game('pre'),
+    k: game('post'),
+    np: game('pre'),
+    // 'bye' has no game at all
+  };
+  const POS = { qb: 'QB', out: 'WR', q: 'WR', k: 'K', np: 'RB', bye: 'TE', odd: 'LB' };
+  GAMES.odd = game('pre');
+  const RULES = { ...LEAGUE, pass_yd: 0.04, pass_td: 4, rec_yd: 0.1 };
+  const side = wp.buildSide({
+    ids: ['qb', '0', 'bye', 'out', 'q', 'k', 'np', 'odd'],
+    now: 31.4,
+    scoring: RULES,
+    rowFor: (pid) => ROWS[pid] || null,
+    posFor: (pid) => POS[pid] || '',
+    gameFor: (pid) => GAMES[pid] || null,
+  });
+  const by = Object.fromEntries(side.starters.map((s) => [s.pid, s]));
+
+  check('now is Sleeper\'s total, passed through untouched', side.now, 31.4);
+  check('every lineup slot becomes a starter, in order', side.starters.map((s) => s.pid),
+    ['qb', '0', 'bye', 'out', 'q', 'k', 'np', 'odd']);
+  check('an empty slot ("0") has nothing to play', by['0'].f, 0);
+  check('a starter with no game on the board has nothing to play', by.bye.f, 0);
+  check('an Out tag zeroes what is left even before kickoff', by.out.f, 0);
+  check('and is flagged', by.out.out, true);
+  check('Questionable plays', by.q.f, 1);
+  check('a finished game has nothing left', by.k.f, 0);
+  near('a live game carries its clock share', by.qb.f, (900 + 450) / 3600, 1e-9);
+  near('a projection is scored under the league rules', by.qb.proj, 18, 1e-9);
+  near('a kicker goes through the aliases', by.k.proj, 8.38, 0.005);
+  check('a starter with game left and no projection is reported, not hidden',
+    side.unprojected, ['np', 'odd']);
+  check('and so is a position the model has no constants for', side.unknownPos, ['odd']);
+  check('a bye with no projection is not reported - he has nothing to play', side.unprojected.includes('bye'), false);
+}
+
+{
+  const S = (proj, f) => ({ pos: 'RB', proj, f });
+  near('share to come: all of it before kickoff',
+    wp.shareToCome({ starters: [S(10, 1)] }, { starters: [S(20, 1)] }), 1, 1e-12);
+  near('share to come is weighted by projection',
+    wp.shareToCome({ starters: [S(10, 0), S(30, 1)] }), 0.75, 1e-12);
+  check('share to come with nothing projected is 0, not NaN', wp.shareToCome({ starters: [] }), 0);
+
+  check('over 90% to come is pre-game', wp.phaseOf({ settled: false }, 0.95), 'pre');
+  check('90% exactly is live (the study bucket is >90%)', wp.phaseOf({ settled: false }, 0.9), 'live');
+  check('settled beats any share', wp.phaseOf({ settled: true }, 1), 'settled');
+
+  const names = { me: 'Mine', them: 'Theirs' };
+  for (const p of [0.5, 0.52, 0.58, 0.61, 0.3, 0.9]) {
+    const d = wp.describe({ p, margin: 0, settled: false }, 'pre', names);
+    check(`pre-game at ${p} shows no number at all`, /\d/.test(d.text), false);
+    check(`pre-game at ${p} says coin flip`, /coin flip/.test(d.text), true);
+  }
+  check('pre-game leans the right way',
+    wp.describe({ p: 0.6 }, 'pre', names).text, 'Pre-game: near a coin flip, leaning Mine');
+  check('and the other way',
+    wp.describe({ p: 0.4 }, 'pre', names).text, 'Pre-game: near a coin flip, leaning Theirs');
+  check('pre-game says why in its tooltip',
+    /barely better than a coin flip/.test(wp.describe({ p: 0.6 }, 'pre', names).title), true);
+  check('live is a whole percent', wp.describe({ p: 0.6437 }, 'live', names).text, '64% to win');
+  check('live never claims 100% while games remain',
+    wp.describe({ p: 0.9996 }, 'live', names).text, '99% to win');
+  check('or 0%', wp.describe({ p: 0.0001 }, 'live', names).text, '1% to win');
+  check('a settled week says who won', wp.describe({ p: 1, margin: 3 }, 'settled', names).text, 'Won');
+  check('or lost', wp.describe({ p: 0, margin: -3 }, 'settled', names).text, 'Lost');
+  check('a missing probability says nothing rather than 50%',
+    wp.describe({ p: NaN }, 'live', names).text, '');
+}
+
 /* ----------------------------------------------------------- the module */
 
 // This path must not touch app state: everything above ran without a league

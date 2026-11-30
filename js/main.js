@@ -4,6 +4,7 @@ import { state, emit, subscribe } from './state.js';
 import * as store from './store.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
+import * as projections from './projections.js';
 import * as bridge from './bridge.js';
 import * as feed from './feed.js';
 import * as rail from './rail.js';
@@ -119,6 +120,14 @@ async function pollMatchups() {
     state.sleeper.error = null;
   } catch (err) {
     state.sleeper.error = err.message;
+  }
+  // Projections for the win probability. Refetched at most every ten minutes
+  // (projections.js); a failure leaves the header saying there is no
+  // forecast and why, and never takes the matchup totals down with it.
+  try {
+    await projections.ensure(week, state.seasonType);
+  } catch (err) {
+    console.warn('[projections] failed', err);
   }
   matchup.render();
   rail.render();                            // starter counts per game
