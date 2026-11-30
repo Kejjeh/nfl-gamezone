@@ -136,6 +136,7 @@ export async function sendTest() {
   await loadConfig();
   const sub = await current();
   if (!sub) throw new Error('Turn phone alerts on first.');
+  sentMatchup = undefined;      // always relink: a cron tick may have overwritten it
   await syncMatchup();
   return post('/test', { endpoint: sub.endpoint });
 }
