@@ -1061,6 +1061,26 @@ body.panel-closed #panel { display: none; }
 .bt-actions { display: flex; gap: var(--s2); margin-bottom: var(--s3); }
 .bt-actions button { flex: 1 1 auto; }
 
+/* --- league history (history-ui.js) --- */
+/* The head-to-head grid is one column per manager, wider than the panel in
+   any league over six teams; it scrolls sideways rather than crushing names. */
+.hs-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.hs-grid td, .hs-grid th { padding-inline: 4px; white-space: nowrap; }
+.hs-grid td.hs-n { color: var(--fg-3); text-align: right; }
+.hs-grid td.hs-up { color: var(--fg); font-weight: 600; }
+.hs-grid td.hs-down { color: var(--fg-3); }
+.hs-grid td.hs-self, .hs-grid td.hs-none { color: var(--fg-3); text-align: center; }
+.bx-table td.hs-me { color: var(--mine); font-weight: 600; }
+.hs-tag {
+  font-size: 9.5px;
+  color: var(--fg-3);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 3px;
+  margin-left: 2px;
+  letter-spacing: 0.03em;
+}
+
 /* What a team-defence total cannot see, said out loud rather than read low. */
 .ld-note {
   margin: var(--s3) var(--s3) 0;
