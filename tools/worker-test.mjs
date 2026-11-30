@@ -24,6 +24,7 @@ const worker = mod.default;
 const { tick, normalizeGames } = mod;
 const { authHeaders } = BUNDLE ? mod : await import('../worker/src/vapid.js');
 const sw = BUNDLE ? mod : await import('../worker/src/swing.js');
+const ln = BUNDLE ? mod : await import('../worker/src/lineup.js');
 console.log(`target: ${BUNDLE ? 'worker/dist/gamezone-push.bundle.js' : 'worker/src/index.js'}`);
 
 globalThis.crypto ??= crypto;
@@ -753,6 +754,319 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
   globalThis.fetch = prevFetch;
 }
 
+/* ------------------------------------------- lineup lock: the decisions */
+
+// Pure: windows, the lead time, who counts as a problem, and the words.
+{
+  const { lockConfig, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage } = ln;
+
+  check('lock: the lead time defaults to 60 minutes', lockConfig({}).cfg, { leadMin: 60 });
+  check('lock: the lead time is read from LOCK_LEAD_MIN', lockConfig({ LOCK_LEAD_MIN: '45' }).cfg, { leadMin: 45 });
+  check('lock: "off" switches reminders off without calling it an error',
+    lockConfig({ LOCK_LEAD_MIN: 'off' }), { cfg: null, invalid: [] });
+  for (const bad of ['an hour', '2', '1000', '30.5']) {
+    const c = lockConfig({ LOCK_LEAD_MIN: bad });
+    ok(`lock: LOCK_LEAD_MIN=${bad} switches reminders off and is named`,
+      c.cfg === null && /LOCK_LEAD_MIN/.test(c.invalid.join()), JSON.stringify(c));
+  }
+
+  // Week 13 of 2026 as ESPN listed it (2026-11-30): Thursday night, Sunday
+  // 1:00, Sunday 4:05 and 4:25, Sunday night, Monday night.
+  const at = (iso, id, home, away, state = 'pre') => ({
+    id, date: iso, state, period: 0, clock: '0:00', home: { abbr: home, score: 0 }, away: { abbr: away, score: 0 },
+  });
+  const WEEK = [
+    at('2026-12-04T01:15Z', 'thu', 'DET', 'GB'),
+    at('2026-12-06T18:00Z', 'e1', 'KC', 'BUF'),
+    at('2026-12-06T18:00Z', 'e2', 'WSH', 'NYG'),
+    at('2026-12-06T21:05Z', 'l1', 'SF', 'SEA'),
+    at('2026-12-06T21:25Z', 'l2', 'DAL', 'PHI'),
+    at('2026-12-07T01:20Z', 'snf', 'MIN', 'CHI'),
+    at('2026-12-08T01:15Z', 'mnf', 'MIA', 'NE'),
+    { id: 'tbd', date: 'TBD', state: 'pre', home: { abbr: 'TB', score: 0 }, away: { abbr: 'NO', score: 0 } },
+  ];
+  const wins = kickoffWindows(WEEK);
+  check('lock: a week groups into Thursday, Sunday early/late/night and Monday',
+    wins.map((w) => w.games.join('+')), ['thu', 'e1+e2', 'l1+l2', 'snf', 'mnf']);
+  check('lock: a window is keyed by its first kickoff', wins[2].key, '2026-12-06T21:05:00.000Z');
+
+  const T = (iso) => Date.parse(iso);
+  check('lock: 61 minutes before the early window nothing is due',
+    dueWindow(wins, T('2026-12-06T16:59Z'), 60), null);
+  check('lock: 60 minutes before it, the early window is due',
+    dueWindow(wins, T('2026-12-06T17:00Z'), 60)?.key, '2026-12-06T18:00:00.000Z');
+  check('lock: 1 minute before it, still due',
+    dueWindow(wins, T('2026-12-06T17:59Z'), 60)?.key, '2026-12-06T18:00:00.000Z');
+  check('lock: at kickoff it is too late, so nothing is due',
+    dueWindow(wins, T('2026-12-06T18:00Z'), 60), null);
+  check('lock: the 4:25 game does not get a reminder of its own after 4:05 kicks off',
+    dueWindow(wins, T('2026-12-06T21:10Z'), 60), null);
+  check('lock: the next window, for the test route', nextWindow(wins, T('2026-12-06T18:30Z'))?.key,
+    '2026-12-06T21:05:00.000Z');
+
+  const prow = (pid, first, last, pos, team, injury = null, stats = { adp_dd_ppr: 1000 }) => ({
+    player_id: pid, team, stats, player: { first_name: first, last_name: last, position: pos, team, injury_status: injury },
+  });
+  const PROJ = [
+    prow('11', 'Pat', 'Early', 'QB', 'KC'),
+    prow('12', 'Ollie', 'Out', 'WR', 'BUF', 'Out'),
+    prow('13', 'Iris', 'Reserve', 'RB', 'DAL', 'IR'),
+    prow('14', 'Quinn', 'Maybe', 'TE', 'SF', 'Questionable'),
+    prow('15', 'Bea', 'Bye', 'WR', 'BAL'),           // no BAL game: bye
+    prow('16', 'Fran', 'Agent', 'RB', null),          // on no team
+    prow('17', 'Thad', 'Thursday', 'WR', 'GB', 'Out'), // locked by Sunday
+    prow('99', 'Not', 'Wanted', 'QB', 'KC', 'Out'),
+  ];
+  const rows = lineupRows(PROJ, new Set(['11', '12', '13', '14', '15', '16', '17']));
+  check('lock: rows carry the name, and a row with no real stats is kept (bye players arrive that way)',
+    [rows['15'].name, rows['15'].team, Object.keys(rows).length], ['Bea Bye', 'BAL', 7]);
+  let threw = false;
+  try { lineupRows([], new Set(['1'])); } catch (e) { threw = true; }
+  ok('lock: an empty projections list is an error, not a clean lineup', threw);
+  threw = false;
+  try { lineupRows({ error: 'down' }, new Set(['1'])); } catch (e) { threw = true; }
+  ok('lock: a projections reply that is not a list is an error', threw);
+
+  const early = wins[1];
+  const starters = ['11', '12', '13', '14', '15', '16', '17', '0', 'WAS', 'BAL', '7777'];
+  const res = checkLineup({ starters, rows, games: WEEK, window: early });
+  const kinds = Object.fromEntries(res.issues.map((i) => [i.pid === '0' ? 'slot' : i.pid, i.kind]));
+  check('lock: Out and IR are named; Questionable is not; the Thursday player is already locked',
+    [kinds['12'], kinds['13'], kinds['14'], kinds['17']], ['out', 'out', undefined, undefined]);
+  check('lock: a bye, no team, an empty slot and an unreadable starter are all named',
+    [kinds['15'], kinds['16'], kinds.slot, kinds['7777']], ['bye', 'no team', 'empty', 'unknown']);
+  check('lock: a defence is read from its id - WAS is ESPN\'s WSH and plays; BAL has no game and no row',
+    [kinds.WAS, kinds.BAL, res.issues.find((i) => i.pid === 'BAL')?.name], [undefined, 'bye', 'BAL defence']);
+  check('lock: a later window does not remind about a player locked in an earlier one',
+    checkLineup({ starters: ['11', '12'], rows, games: WEEK, window: wins[2] }).issues.length, 0);
+
+  const started = WEEK.map((g) => (g.id === 'e1' ? { ...g, state: 'in' } : g));
+  check('lock: a game already under way is locked whatever its date says',
+    checkLineup({ starters: ['12'], rows, games: started, window: null }).issues, []);
+  check('lock: a clean lineup has no issues', checkLineup({ starters: ['11', '14'], rows, games: WEEK, window: early }).issues, []);
+
+  const msg = lockMessage(res.issues, 59.6);
+  check('lock: the push names every player and the tag, and counts the empty slot', msg, {
+    title: 'Lineup: 7 starters to fix',
+    body: 'Ollie Out (Out), Iris Reserve (IR), Bea Bye (bye), Fran Agent (no team), BAL defence (bye), '
+      + '7777 (could not check), 1 empty slot. Kickoff in 60 min.',
+    tag: 'gz-lock',
+  });
+  check('lock: one problem reads in the singular', lockMessage([res.issues[0]], 30).title, 'Lineup: 1 starter to fix');
+  check('lock: nothing to say is null, never an all-clear', lockMessage([], 30), null);
+}
+
+/* ------------------------------------------ lineup lock: through the Worker */
+
+// The cron path with ESPN and Sleeper stubbed: a window comes due, one push
+// names the players, the next minute says nothing, and a failure sends
+// nothing and shows up on /health.
+{
+  const prevFetch = globalThis.fetch;
+  const secrets = { VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY, VAPID_SUBJECT: 'mailto:test@example.com' };
+  const LEAGUE = '223456789012345678';
+  const ENDPOINT = 'https://fake.push.test/lock-1';
+  const pushes = [];
+  const calls = { matchups: 0, projections: 0 };
+  // The early window kicks off 50 minutes from now; the late one 4 hours on.
+  const kick = Date.now() + 50 * 60000;
+  const world = {
+    starters: ['1001', '3003', '0'],
+    projFail: false,
+    sbFail: false,
+    games: () => [
+      { id: '501', at: kick, home: 'KC', away: 'BUF' },
+      { id: '502', at: kick + 4 * 3600000, home: 'SF', away: 'SEA' },
+    ],
+  };
+  const PROJ = [
+    { player_id: '1001', team: 'KC', stats: { pass_yd: 250 },
+      player: { first_name: 'Kay', last_name: 'Cee', position: 'QB', team: 'KC', injury_status: null } },
+    { player_id: '3003', team: 'KC', stats: { rush_yd: 50 },
+      player: { first_name: 'Ruth', last_name: 'Out', position: 'RB', team: 'KC', injury_status: 'Out' } },
+    { player_id: '4004', team: 'SF', stats: { rec_yd: 60 },
+      player: { first_name: 'Sam', last_name: 'Late', position: 'WR', team: 'SF', injury_status: 'IR' } },
+  ];
+
+  globalThis.fetch = async (url) => {
+    const u = String(url?.url || url);
+    if (u.includes('/scoreboard')) {
+      if (world.sbFail) return new Response('down', { status: 503 });
+      return new Response(JSON.stringify({
+        week: { number: 13 }, season: { year: 2026, type: 2 },
+        events: world.games().map((g) => ({
+          id: g.id, date: new Date(g.at).toISOString(),
+          status: { type: { state: 'pre' }, period: 0, displayClock: '0:00' },
+          competitions: [{ competitors: [
+            { homeAway: 'home', team: { abbreviation: g.home }, score: '0' },
+            { homeAway: 'away', team: { abbreviation: g.away }, score: '0' },
+          ] }],
+        })),
+      }));
+    }
+    if (u.includes(`/league/${LEAGUE}/matchups/13`)) {
+      calls.matchups += 1;
+      return new Response(JSON.stringify([
+        { roster_id: 1, matchup_id: 4, starters: world.starters, points: 0 },
+        { roster_id: 2, matchup_id: 4, starters: ['4004'], points: 0 },
+      ]));
+    }
+    if (u.endsWith(`/league/${LEAGUE}`)) return new Response(JSON.stringify({ scoring_settings: { pass_yd: 0.04 } }));
+    if (u.startsWith('https://api.sleeper.app/projections/nfl/2026/13?')) {
+      calls.projections += 1;
+      if (world.projFail) return new Response('busy', { status: 503 });
+      return new Response(JSON.stringify(PROJ));
+    }
+    if (u.startsWith('https://fake.push.test/')) { pushes.push(u); return new Response('', { status: 201 }); }
+    throw new Error(`unexpected fetch ${u}`);
+  };
+
+  const post = (env, path, body) => worker.fetch(new Request(`https://w${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }), env);
+  const health = async (env) => (await (await worker.fetch(new Request('https://w/health'), env)).json()).lock;
+  const subscribe = async (env) => {
+    await post(env, '/subscribe', { subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
+    await post(env, '/matchup', { endpoint: ENDPOINT, matchup: { leagueId: LEAGUE, rosterId: 1 } });
+  };
+
+  // 1. Outside the lead time: no KV at all, as before.
+  {
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets, LOCK_LEAD_MIN: '30' };
+    await subscribe(env);
+    KV.reset();
+    const out = await tick(env);
+    check('lock tick: 50 minutes out with a 30-minute lead, the tick skips', out.skipped, 'no live games');
+    check('lock tick: and costs no KV operations', KV.ops, { get: 0, put: 0, delete: 0, list: 0 });
+  }
+
+  // 2. Inside it: one push naming the problems, then silence for the window.
+  {
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets };
+    await subscribe(env);
+    pushes.length = 0;
+    const t1 = await tick(env);
+    check('lock tick: a due window with an Out starter and an empty slot pushes once',
+      [pushes.length, t1.lock?.status?.outcome], [1, 'sent']);
+    const msg = await (await post(env, '/pending', { endpoint: ENDPOINT })).json();
+    ok('lock tick: the push names the player, his tag and the empty slot',
+      msg.title === 'Lineup: 2 starters to fix' && /^Ruth Out \(Out\), 1 empty slot\. Kickoff in (49|50) min\.$/.test(msg.body)
+      && msg.tag === 'gz-lock', JSON.stringify(msg));
+    ok('lock tick: only my starters are named, never my opponent\'s',
+      !/Sam Late/.test(msg.body), msg.body);
+
+    KV.reset();
+    const before = calls.matchups + calls.projections;
+    await tick(env); await tick(env);
+    check('lock tick: the same window never pushes twice', pushes.length, 1);
+    check('lock tick: once checked, later minutes fetch nothing from Sleeper', calls.matchups + calls.projections, before);
+    check('lock tick: and write nothing', KV.ops.put, 0);
+
+    const h = await health(env);
+    check('health: the lock check reports its lead time and the last outcome',
+      [h.on, h.leadMin, h.last?.outcome, h.last?.pushed], [true, 60, 'sent', 1]);
+
+    // Relinking the matchup re-arms this window's reminder.
+    await post(env, '/matchup', { endpoint: ENDPOINT, matchup: { leagueId: LEAGUE, rosterId: 2 } });
+    pushes.length = 0;
+    await tick(env);
+    const m2 = await (await post(env, '/pending', { endpoint: ENDPOINT })).json();
+    ok('lock tick: a newly linked roster gets the window\'s check too (its IR starter is in a later, unlocked game)',
+      pushes.length === 1 && /Sam Late \(IR\)/.test(m2.body), JSON.stringify(m2));
+  }
+
+  // 3. A clean lineup: no push, but the window is done.
+  {
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets };
+    world.starters = ['1001'];
+    await subscribe(env);
+    pushes.length = 0;
+    const t = await tick(env);
+    check('lock tick: a clean lineup sends nothing', [pushes.length, t.lock?.status?.outcome], [0, 'clean']);
+    const n = calls.projections;
+    await tick(env);
+    check('lock tick: and is not re-checked every minute', calls.projections, n);
+    world.starters = ['1001', '3003', '0'];
+  }
+
+  // 4. Projections fail: nothing is sent, nothing is marked, /health says so,
+  //    and the next minute tries again and succeeds.
+  {
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets };
+    await subscribe(env);
+    pushes.length = 0;
+    world.projFail = true;
+    const t = await tick(env);
+    check('lock tick: projections down sends nothing', [pushes.length, t.lock?.status?.outcome], [0, 'failed']);
+    check('lock tick: and marks nothing done', onlySub(KV).rec.lock, null);
+    const h = await health(env);
+    ok('health: names the failure', h.last?.outcome === 'failed' && /503/.test(h.last.detail), JSON.stringify(h.last));
+    KV.reset();
+    await tick(env);
+    check('lock tick: the same failure a minute later is not written again', KV.ops.put, 0);
+    world.projFail = false;
+    await tick(env);
+    check('lock tick: once projections are back the reminder goes', pushes.length, 1);
+    check('health: and the outcome moves on to sent', (await health(env)).last?.outcome, 'sent');
+  }
+
+  // 5. Scoreboard down: no push, the tick fails, /health shows it - once.
+  {
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets };
+    await subscribe(env);
+    pushes.length = 0;
+    world.sbFail = true;
+    let threw = false;
+    try { await tick(env); } catch (e) { threw = true; }
+    KV.reset();
+    try { await tick(env); } catch (e) { /* same again */ }
+    ok('lock tick: a scoreboard that will not load fails the tick and sends nothing', threw && pushes.length === 0);
+    check('lock tick: the repeated scoreboard failure costs no second write', KV.ops.put, 0);
+    world.sbFail = false;
+    ok('health: names the scoreboard failure', /503/.test((await health(env)).lastScoreboardFailure?.error || ''));
+  }
+
+  // 6. Config: off, and unreadable.
+  {
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets };
+    await subscribe(env);
+    pushes.length = 0;
+    const off = await tick({ ...env, LOCK_LEAD_MIN: 'off' });
+    check('lock tick: "off" means no check and no KV', [off.skipped, pushes.length], ['no live games', 0]);
+    const bad = await health({ ...env, LOCK_LEAD_MIN: 'soon' });
+    ok('health: an unreadable lead time reads off and is named', bad.on === false && /LOCK_LEAD_MIN/.test(bad.invalid.join()),
+      JSON.stringify(bad));
+  }
+
+  // 7. The test route runs the real check on demand and never marks a window.
+  {
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets };
+    await subscribe(env);
+    pushes.length = 0;
+    const r = await (await post(env, '/test', { endpoint: ENDPOINT })).json();
+    ok('test route: reports the lineup check with the names',
+      r.lineup?.linked && r.lineup.issues?.some((i) => i.name === 'Ruth Out' && i.kind === 'out'), JSON.stringify(r.lineup));
+    const tmsg = await (await post(env, '/pending', { endpoint: ENDPOINT })).json();
+    ok('test route: the test notification carries the lineup line', /Lineup: Lineup: 2 starters to fix\. Ruth Out \(Out\)/.test(tmsg.body),
+      tmsg.body);
+    check('test route: pressing it marks no window, so the real reminder still goes', onlySub(KV).rec.lock, null);
+    world.projFail = true;
+    const f = await (await post(env, '/test', { endpoint: ENDPOINT })).json();
+    ok('test route: a failed check says it failed, never "nothing to fix"', /check failed/.test(f.lineup?.text || ''),
+      JSON.stringify(f.lineup));
+    world.projFail = false;
+  }
+
+  globalThis.fetch = prevFetch;
+}
+
 /* ------------------------------------ matchup swing: the real upstream */
 
 // The Worker takes position, team and injury tag off Sleeper's projection
@@ -772,6 +1086,18 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
       teamed.length > 500 && teamed.every((r) => r.player?.position), `${teamed.length} rows with a team`);
     ok('upstream: rows carry an injury_status field',
       teamed.every((r) => r.player && 'injury_status' in r.player));
+    // The lineup-lock reminder names players from these rows, and finds a
+    // bye from the row's team being on no game - so a bye player must still
+    // have a row with his team on it.
+    ok('upstream: rows carry the player name',
+      teamed.every((r) => r.player?.first_name && r.player?.last_name), 'a row with a team has no name');
+    const wkGames = normalizeGames(await (await fetch(
+      `${ESPN}/scoreboard?week=${wk.week}&seasontype=${{ regular: 2, post: 3 }[wk.type]}&dates=${wk.season}`)).json());
+    const byeTeams = [...new Set(teamed.map((r) => r.team))].filter((t) => !wkGames.some((g) =>
+      sw.sameTeam(g.home.abbr, t) || sw.sameTeam(g.away.abbr, t)));
+    ok('upstream: a team on a bye still has rows for its players (offseason or no byes: vacuous)',
+      byeTeams.every((t) => teamed.filter((r) => r.team === t && r.player?.position !== 'DEF').length > 5),
+      `bye teams ${byeTeams.join(',')}`);
     ok('upstream: every defence not on a bye is projected by team abbreviation',
       teamed.filter((r) => r.player?.position === 'DEF').length >= 26,
       `${teamed.filter((r) => r.player?.position === 'DEF').length} DEF rows (byes excluded)`);

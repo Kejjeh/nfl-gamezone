@@ -61,6 +61,7 @@ const MODULES = [
   { file: 'js/winprob.js' },
   { file: 'worker/src/vapid.js' },
   { file: 'worker/src/swing.js' },
+  { file: 'worker/src/lineup.js' },
   { file: 'worker/src/index.js' },
 ];
 
