@@ -401,6 +401,155 @@ check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, t
     wp.describe({ p: NaN }, 'live', names).text, '');
 }
 
+/* ------------------------------------------------- lineup slot eligibility */
+
+// Sleeper's roster_positions vocabulary. FLEX is RB/WR/TE and nothing else: a
+// QB in a FLEX is not a legal lineup in a standard league.
+{
+  for (const pos of ['RB', 'WR', 'TE']) check(`FLEX takes a ${pos}`, wp.eligible('FLEX', pos), true);
+  for (const pos of ['QB', 'K', 'DEF']) check(`FLEX refuses a ${pos}`, wp.eligible('FLEX', pos), false);
+  check('SUPER_FLEX takes a QB', wp.eligible('SUPER_FLEX', 'QB'), true);
+  check('SUPER_FLEX refuses a K', wp.eligible('SUPER_FLEX', 'K'), false);
+  check('WRRB_FLEX takes an RB', wp.eligible('WRRB_FLEX', 'RB'), true);
+  check('WRRB_FLEX refuses a TE', wp.eligible('WRRB_FLEX', 'TE'), false);
+  check('REC_FLEX takes a TE', wp.eligible('REC_FLEX', 'TE'), true);
+  check('REC_FLEX refuses an RB', wp.eligible('REC_FLEX', 'RB'), false);
+  check('a named slot takes its own position', wp.eligible('QB', 'QB'), true);
+  check('and nothing else', wp.eligible('QB', 'RB'), false);
+  check('DEF takes a DEF', wp.eligible('DEF', 'DEF'), true);
+  // A slot this module has never seen is matched exactly rather than guessed
+  // at: suggesting an illegal swap is worse than suggesting none.
+  check('an unknown slot only takes its own name', wp.eligible('MYSTERY_FLEX', 'RB'), false);
+  check('no position is eligible nowhere', wp.eligible('FLEX', ''), false);
+  check('no slot takes nobody', wp.eligible('', 'RB'), false);
+  check('bench slots are never lineup slots', wp.eligible('BN', 'RB'), false);
+}
+
+/* --------------------------------------------- holes in the lineup (Out) */
+
+{
+  const ROWS = {
+    out: { stats: { rec: 5 }, injury: 'Out' },
+    ir: { stats: { rec: 5 }, injury: 'IR' },
+    q: { stats: { rec: 4 }, injury: 'Questionable' },
+    liveout: { stats: { rec: 4 }, injury: 'Out' },
+    doneout: { stats: { rec: 4 }, injury: 'Out' },
+  };
+  const GAMES = { out: game('pre'), ir: game('pre'), q: game('pre'),
+    liveout: game('in', 2, '5:00'), doneout: game('post') };
+  const POS = { out: 'WR', ir: 'RB', q: 'WR', bye: 'TE', liveout: 'WR', doneout: 'WR' };
+  const side = wp.buildSide({
+    ids: ['out', '0', 'bye', 'q', 'ir', 'liveout', 'doneout'],
+    now: 0,
+    scoring: { rec: 1 },
+    rowFor: (pid) => ROWS[pid] || null,
+    posFor: (pid) => POS[pid] || '',
+    gameFor: (pid) => GAMES[pid] || null,
+  });
+  const by = Object.fromEntries(side.starters.map((s) => [s.pid, s]));
+  check('a pre-game starter has not started', by.out.started, false);
+  check('a live one has', by.liveout.started, true);
+  check('a finished one has', by.doneout.started, true);
+  check('a bye has not started - there is nothing to start', by.bye.started, false);
+  check('the injury tag is carried for the words', by.ir.tag, 'IR');
+
+  const holes = wp.lineupHoles(side, ['WR', 'FLEX', 'TE', 'WR', 'RB', 'WR', 'WR']);
+  check('the holes are the Out, the empty slot, the bye and the IR, in lineup order',
+    holes.map((h) => [h.pid, h.why]),
+    [['out', 'out'], ['0', 'empty'], ['bye', 'no-game'], ['ir', 'out']]);
+  check('a hole carries its slot', holes[1].slot, 'FLEX');
+  check('and its tag', holes[3].tag, 'IR');
+  check('Questionable is not a hole', holes.some((h) => h.pid === 'q'), false);
+  // Once his game has kicked off he is locked in Sleeper: warning about him
+  // then is noise the manager can do nothing about.
+  check('an Out starter whose game is live is not a hole', holes.some((h) => h.pid === 'liveout'), false);
+  check('nor one whose game is over', holes.some((h) => h.pid === 'doneout'), false);
+  check('no side, no holes', wp.lineupHoles(null, []), []);
+}
+
+/* ---------------------------------------------------------- start / sit */
+
+{
+  // A bench player is a buildSide() starter like any other, so the same
+  // fields mean the same thing.
+  const P = (pid, pos, proj, extra = {}) =>
+    ({ pid, pos, proj, f: 1, out: false, started: false, tag: null, ...extra });
+  const mine = {
+    now: 0,
+    starters: [
+      P('qb', 'QB', 18),
+      P('rb', 'RB', 6),
+      P('wr', 'WR', 14),
+      P('flex', 'TE', 7),
+      P('lock', 'WR', 9, { f: 0.5, started: true }),
+      { pid: '0', pos: '', proj: 0, f: 0, out: false, started: false, tag: null },
+    ],
+  };
+  const slots = ['QB', 'RB', 'WR', 'FLEX', 'WR', 'FLEX'];
+  const theirs = { now: 0, starters: [P('o1', 'QB', 20), P('o2', 'RB', 15), P('o3', 'WR', 15),
+    P('o4', 'WR', 12), P('o5', 'TE', 8), P('o6', 'RB', 10)] };
+  const bench = [
+    P('rb2', 'RB', 12),
+    P('qb2', 'QB', 25),
+    P('k2', 'K', 30),
+    P('busy', 'WR', 20, { f: 0.4, started: true }),
+    P('hurt', 'WR', 20, { f: 0, out: true, tag: 'Out' }),
+    P('byeb', 'RB', 0, { f: 0 }),
+    P('wr3', 'WR', 3),
+  ];
+  const res = wp.startSit({ mine, theirs, slots, bench });
+  const keys = res.swaps.map((s) => `${s.pid}>${s.replaces}@${s.index}`);
+
+  check('a bench RB is offered for RB and both FLEX slots',
+    keys.filter((k) => k.startsWith('rb2>')).sort(),
+    ['rb2>0@5', 'rb2>flex@3', 'rb2>rb@1']);
+  check('a bench QB only for the QB slot (FLEX is RB/WR/TE)',
+    keys.filter((k) => k.startsWith('qb2>')), ['qb2>qb@0']);
+  check('a kicker with no K slot is offered nowhere', keys.some((k) => k.startsWith('k2>')), false);
+  check('a bench player whose game has kicked off is locked', keys.some((k) => k.startsWith('busy>')), false);
+  check('an Out bench player is never offered', keys.some((k) => k.startsWith('hurt>')), false);
+  check('a bench player with no game is never offered', keys.some((k) => k.startsWith('byeb>')), false);
+  check('a starter whose game has kicked off is never swapped out',
+    keys.some((k) => k.endsWith('@4')), false);
+
+  check('swaps are ranked by the change in P(win), biggest first',
+    res.swaps.every((s, i) => i === 0 || res.swaps[i - 1].delta >= s.delta), true);
+  // Filling an empty slot is the biggest gain on the board: twelve points
+  // against nothing.
+  check('filling the empty slot ranks first', keys[0], 'rb2>0@5');
+  check('each delta is the swap\'s P minus the base', res.swaps.every((s) =>
+    Math.abs(s.p - res.base - s.delta) < 1e-12), true);
+  near('the base is the lineup as set', res.base, wp.pWin(mine, theirs).p, 1e-12);
+  {
+    const s = res.swaps.find((x) => x.pid === 'rb2' && x.index === 1);
+    const starters = mine.starters.map((x, i) => (i === 1 ? bench[0] : x));
+    near('a swap is the same model with one starter replaced',
+      s.p, wp.pWin({ ...mine, starters }, theirs).p, 1e-12);
+  }
+  check('a worse player is offered too, with a negative change',
+    res.swaps.find((x) => x.pid === 'wr3' && x.index === 2).delta < 0, true);
+
+  check('slots that do not line up with the lineup are refused, not guessed',
+    wp.startSit({ mine, theirs, slots: slots.slice(1), bench }).error.length > 0, true);
+  check('and offer no swaps', wp.startSit({ mine, theirs, slots: slots.slice(1), bench }).swaps, []);
+  check('an empty bench offers nothing', wp.startSit({ mine, theirs, slots, bench: [] }).swaps, []);
+
+  // The words. Pre-game the model is barely better than a coin flip, so a
+  // swap gets an order and a direction, never a number.
+  for (const d of [0.2, 0.031, 0.004, -0.01, -0.3, 0]) {
+    const t = wp.describeSwap({ delta: d }, 'pre');
+    check(`pre-game swap ${d} shows no digit`, /\d/.test(t), false);
+  }
+  check('pre-game a gain is said in words', wp.describeSwap({ delta: 0.08 }, 'pre'), 'helps');
+  check('pre-game a loss is said in words', wp.describeSwap({ delta: -0.08 }, 'pre'), 'hurts');
+  check('pre-game nothing is nothing', wp.describeSwap({ delta: 0.0001 }, 'pre'), 'no change');
+  check('live a gain is whole points of win chance', wp.describeSwap({ delta: 0.0749 }, 'live'), '+7 pts');
+  check('live a loss too', wp.describeSwap({ delta: -0.126 }, 'live'), '−13 pts');
+  check('live one point is singular', wp.describeSwap({ delta: 0.012 }, 'live'), '+1 pt');
+  check('live a sliver says so rather than +0', wp.describeSwap({ delta: 0.003 }, 'live'), 'under 1 pt');
+  check('live a negative sliver too', wp.describeSwap({ delta: -0.003 }, 'live'), 'under 1 pt');
+}
+
 /* ----------------------------------------------------------- the module */
 
 // This path must not touch app state: everything above ran without a league

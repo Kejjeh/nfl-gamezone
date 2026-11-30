@@ -198,7 +198,7 @@ files and not in projections, so a projected defence is slightly under.
 
 ### Tests
 
-`tools/winprob-test.mjs` — 150 checks, offline, in CI. Eight held-out
+`tools/winprob-test.mjs` — 211 checks, offline, in CI. Eight held-out
 snapshots from the study, each carrying the probability gridiron's own
 implementation produced, reproduce to within 2×10⁻⁴ against a ±5×10⁻⁴ bar; the
 rest covers the clock, the projection mapping, out tags and the arithmetic the
@@ -208,7 +208,56 @@ week read 50%, removing the `f` shrink, nudging `k` to the training argmin —
 were each caught. The other 41 cover the header's side of it: a lineup
 with an empty slot, a bye, an Out tag, a live clock and an unprojected starter
 becomes the right `f` and points for each, and the pre-game caption carries no
-digit at any probability.
+digit at any probability. The last 61 cover start/sit and lineup holes (below);
+eleven more mutations there — a QB allowed in FLEX, an unknown slot guessed
+at, a locked starter swapped out, a locked or Out bench player offered, a slot
+list that does not line up accepted, the ranking reversed, a pre-game swap
+given a number, an Out starter missed, a kicked-off one flagged — were each
+caught.
+
+### Start/sit and lineup holes
+
+**Status: in the header, built and tested offline; not yet seen against a real
+league.** Both reuse the model above and fetch nothing new.
+
+**Lineup holes.** A starter who will score nothing this week while there is
+still time to act: an empty slot (`"0"`), a player with no game (a bye, or a
+team the scoreboard does not carry), or one Sleeper tags Out, IR, Doubtful or
+Inactive (`isOut()`, from the `injury_status` the projections fetch already
+carries). Once his game has kicked off Sleeper has locked him, so he stops
+being flagged; and a week with no game left to kick off flags nothing. The
+header shows a warning button naming the hole (or the count), and one desktop
+notification goes out per player — or per empty slot — per week, remembered
+in localStorage across reloads. It is only marked sent once a notification was
+actually shown (`alerts.notify()` now says whether it was), so turning
+notifications on later still delivers it once, and a browser that allows
+notifications only from a service worker records nothing it never showed.
+Doubtful counts as out here because it does in the model (`isOut()`); the
+notification names the tag rather than claiming he will not play.
+
+**Start/sit.** The same button (it reads "Start/sit" when nothing is wrong)
+opens a list of every legal single swap: a bench player whose game has not
+kicked off and who is not out, into any lineup slot that has not locked and
+whose `roster_positions` label accepts his position. FLEX is RB/WR/TE,
+SUPER_FLEX adds QB, WRRB_FLEX is RB/WR, REC_FLEX is WR/TE, IDP_FLEX is
+DL/LB/DB; any other label takes only its own position, and a label the table
+has never seen is matched exactly rather than guessed. The bench is the
+week's matchup `players` minus the starters, IR (`reserve`) and taxi. Each
+swap is P(win) with that one starter's terms replaced; the list is the swaps
+that help, biggest first, with a count of the ones that would not.
+
+Pre-game the list is **order only**: each row says "helps" and the panel says
+why there is no number — the same rule as the caption. Live it is whole
+percentage points of win chance ("+7 pts", "under 1 pt"). If the slot labels
+do not line up one-to-one with the lineup, it refuses and says so instead of
+ranking swaps against someone else's slots.
+
+Known limits: eligibility uses each player's primary position from the slim
+player cache, so a player Sleeper lists at two positions is offered only at
+his first. Free agents are not considered — that is the Players view's
+Compare mode. Checked in the browser against a synthetic league built from
+real week-12 player ids and projections, at desktop, 375×812 and 812×375; it
+has not been run against a connected league.
 
 ## The season player table
 

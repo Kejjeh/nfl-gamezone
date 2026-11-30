@@ -263,19 +263,115 @@ export function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts =
     const pid = raw == null ? '' : String(raw);
     // Sleeper writes an empty lineup slot as "0". It scores nothing.
     if (!pid || pid === '0') {
-      starters.push({ pid, pos: '', proj: 0, f: 0, out: false });
+      starters.push({ pid, pos: '', proj: 0, f: 0, out: false, started: false, tag: null, noGame: true });
       continue;
     }
     const row = rowFor(pid);
     const pos = posFor(pid) || '';
-    const out = !!row && isOut(row.injury);
-    const f = out ? 0 : remainingFraction(gameFor(pid));
+    const tag = row?.injury ?? null;
+    const out = !!row && isOut(tag);
+    const game = gameFor(pid);
+    const f = out ? 0 : remainingFraction(game);
     const proj = row ? projectedPoints(row.stats, scoring) : 0;
+    // Sleeper locks a player at his own kickoff, so `started` is what decides
+    // whether he can still be moved in or out of the lineup. No game at all
+    // is not started: a bye can still be benched.
+    const started = !!game && game.state !== 'pre';
     if (f > 0 && !row) unprojected.push(pid);
     if (f > 0 && !(pos in consts.a)) unknownPos.push(pid);
-    starters.push({ pid, pos, proj, f, out });
+    starters.push({ pid, pos, proj, f, out, started, tag, noGame: !game });
   }
   return { now: Number(now) || 0, starters, unprojected, unknownPos };
+}
+
+/* --------------------------------------------- holes and start/sit swaps */
+
+// Which positions each of Sleeper's flex slots (league.roster_positions)
+// accepts. Any other slot - QB, RB, WR, TE, K, DEF, DL, LB, DB - takes only
+// its own position. A slot this table has never seen is matched exactly
+// rather than guessed at, because suggesting an illegal swap is worse than
+// suggesting none.
+const FLEX_SLOTS = {
+  FLEX: ['RB', 'WR', 'TE'],
+  WRRB_FLEX: ['RB', 'WR'],
+  REC_FLEX: ['WR', 'TE'],
+  SUPER_FLEX: ['QB', 'RB', 'WR', 'TE'],
+  IDP_FLEX: ['DL', 'LB', 'DB'],
+};
+const NOT_A_LINEUP_SLOT = new Set(['BN', 'IR', 'TAXI']);
+
+export function eligible(slot, pos) {
+  if (!slot || !pos || NOT_A_LINEUP_SLOT.has(slot)) return false;
+  const list = FLEX_SLOTS[slot];
+  return list ? list.includes(pos) : slot === pos;
+}
+
+// Starters who will score nothing this week while there is still time to do
+// something about it: an empty slot, a player with no game (bye, or a team the
+// scoreboard does not carry), or one tagged out (isOut: Out, IR, Doubtful,
+// Inactive). Once his game has kicked off he is locked in Sleeper, so he is no
+// longer a hole worth shouting about. `side` is a buildSide() result.
+export function lineupHoles(side, slots = []) {
+  const out = [];
+  (side?.starters || []).forEach((s, index) => {
+    if (s.started) return;
+    const why = !s.pid || s.pid === '0' ? 'empty'
+      : s.out ? 'out'
+      : s.noGame ? 'no-game'
+      : null;
+    if (why) out.push({ index, pid: s.pid, slot: slots[index] || '', why, tag: s.tag ?? null });
+  });
+  return out;
+}
+
+// Every legal single swap of a bench player into a lineup slot, with what it
+// does to P(win), biggest gain first.
+//
+// A swap is legal when the bench player's game has not kicked off (and he is
+// not out, and has a game at all - f > 0), the starter he replaces is not yet
+// locked, and the slot accepts his position. Both players are pre-game, so
+// neither has anything in Sleeper's `now`: swapping them is replacing one
+// starter's terms with the other's and nothing else.
+//
+// `slots` must line up one-to-one with `mine.starters`. If it does not the
+// labels are someone else's lineup, and every eligibility answer would be
+// wrong while looking right, so it refuses instead.
+export function startSit({ mine, theirs, slots, bench, consts = CONSTS }) {
+  const starters = mine?.starters || [];
+  if (!Array.isArray(slots) || slots.length !== starters.length) {
+    return {
+      base: null, swaps: [],
+      error: `${slots?.length ?? 0} lineup slots for ${starters.length} starters`,
+    };
+  }
+  const base = pWin(mine, theirs, consts).p;
+  const swaps = [];
+  for (const b of bench || []) {
+    if (b.started || b.out || !(Number(b.f) > 0)) continue;
+    starters.forEach((cur, index) => {
+      if (cur.started || !eligible(slots[index], b.pos)) return;
+      const next = starters.map((x, i) => (i === index ? b : x));
+      const p = pWin({ ...mine, starters: next }, theirs, consts).p;
+      swaps.push({ pid: b.pid, index, slot: slots[index], replaces: cur.pid, p, delta: p - base });
+    });
+  }
+  swaps.sort((x, y) => y.delta - x.delta);
+  return { base, swaps, error: null };
+}
+
+// What a swap's change says. Pre-game the forecast is barely better than a
+// coin flip, so a swap gets a direction and its place in the list, never a
+// number; live it is whole percentage points of win chance.
+const NO_CHANGE = 0.0005;
+export function describeSwap(swap, phase) {
+  const d = Number(swap?.delta) || 0;
+  if (phase === 'pre') {
+    if (Math.abs(d) < NO_CHANGE) return 'no change';
+    return d > 0 ? 'helps' : 'hurts';
+  }
+  const pts = Math.round(Math.abs(d) * 100);
+  if (pts < 1) return 'under 1 pt';
+  return `${d > 0 ? '+' : '−'}${pts} pt${pts === 1 ? '' : 's'}`;
 }
 
 // Share of both lineups' projected points still to come, 0..1. This is the
