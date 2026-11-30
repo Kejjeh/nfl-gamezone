@@ -72,14 +72,22 @@ export async function requestNotifyPermission() {
   }
 }
 
+// Whether notify() would actually show anything. Callers that record "this
+// was announced" check it first, or a muted alert would count as delivered.
+export function notifyEnabled() {
+  return !!state.settings.notify && notifySupported() && Notification.permission === 'granted';
+}
+
 export function notify(title, body) {
-  if (!state.settings.notify || !notifySupported()) return;
-  if (Notification.permission !== 'granted') return;
+  if (!state.settings.notify || !notifySupported()) return false;
+  if (Notification.permission !== 'granted') return false;
   try {
     const n = new Notification(title, { body, tag: title + body, silent: true });
     setTimeout(() => n.close(), 8000);
+    return true;
   } catch (err) {
     /* some browsers require a service worker; fail quietly */
+    return false;
   }
 }
 

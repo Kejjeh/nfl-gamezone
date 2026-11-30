@@ -9,6 +9,8 @@
 // the ways the live leaders board can be.
 import { state } from './state.js';
 import * as season from './season.js';
+import * as store from './store.js';
+import * as alerts from './alerts.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -105,13 +107,22 @@ function ownerCell(r) {
   return `<span class="pl-taken">${esc(r.owner.label)}</span>`;
 }
 
+// Sleeper-wide adds over the last 24 hours. Context only: it says what other
+// leagues are doing, not what the player will score in this one.
+function trendTag(id) {
+  const t = state.players.trending?.get(String(id));
+  if (!t) return '';
+  return ` <span class="pl-trend" title="#${t.rank} most-added on Sleeper in the last 24 hours (${
+    t.count.toLocaleString()} adds across all leagues)">▲${t.rank}</span>`;
+}
+
 function body(list) {
   if (!list.length) {
     return `<tr><td colspan="${COLS.length}" class="pl-none">
         No players match those filters.</td></tr>`;
   }
   return list.slice(0, TABLE_CAP).map((r) => `<tr${r.owner?.mine ? ' class="is-mine"' : ''}>
-      <td class="pl-c-name">${esc(r.name)}</td>
+      <td class="pl-c-name">${esc(r.name)}${trendTag(r.id)}</td>
       <td class="pl-c-pos"><span class="pl-pos">${esc(r.pos)}</span></td>
       <td class="pl-c-team">${esc(r.team)}</td>
       <td class="pl-c-own">${ownerCell(r)}</td>
@@ -261,7 +272,7 @@ function renderCompare() {
         const d = mineRow ? Math.round((c.ppg - (mineRow.ppg ?? 0)) * 100) / 100 : null;
         return `<li><span class="cm-row is-static">
             <span class="cm-slot num">${c.games}g</span>
-            <span class="cm-who"><span class="cm-name">${esc(c.name)}</span>
+            <span class="cm-who"><span class="cm-name">${esc(c.name)}${trendTag(c.id)}</span>
               <span class="cm-sub">${esc(c.pos)} ${esc(c.team)}</span></span>
             <span class="cm-n num">${n1(c.shown)}</span>
             <span class="cm-n num">${n1(c.ppg)}</span>
@@ -294,6 +305,107 @@ function renderCompare() {
       ? `${state.sleeper.league?.name || 'your league'} scoring`
       : 'full-PPR defaults',
   ].join(' · ');
+}
+
+/* ---------- waiver alerts ---------- */
+
+const ALERTS_SHOWN = 3;
+
+// Free agents who beat your weakest starter at a slot they could fill, on
+// Compare mode's own basis (season.waiverAlerts). null when it cannot be
+// worked out yet - no season, no league, no lineup - which must not read as
+// "no upgrades", so the badge and the strip stay hidden rather than say 0.
+function currentAlerts() {
+  const s = state.sleeper;
+  if (!state.season.loaded || !s.myRosterId || !s.league) return null;
+  const roster = myRoster();
+  if (!roster) return null;
+  const { starters } = season.lineupFor({ roster, slots: slotsOfLeague(), byId: rowsById() });
+  if (!starters.length) return null;
+  return season.waiverAlerts({
+    rows: rows(), starters, minGames: state.players.minGames, trending: state.players.trending,
+  });
+}
+
+function beatenName(b) {
+  if (b.row) return b.row.name;
+  if (!b.id) return `your empty ${slotName(b.slot)} slot`;
+  return state.sleeper.players?.[b.id]?.[0] || 'a starter with no points';
+}
+
+function renderAlerts(list) {
+  const n = list?.length || 0;
+
+  // The count rides on whatever opens this view, so it is seen from the feed.
+  const badge = $('#btn-view-badge');
+  if (badge) {
+    badge.hidden = !n;
+    badge.textContent = n > 9 ? '9+' : String(n);
+  }
+  $('#btn-view')?.setAttribute('aria-label',
+    n ? `Players table, ${n} waiver alert${n === 1 ? '' : 's'}` : 'Players table');
+
+  const host = $('#pl-alerts');
+  if (!host) return;
+  if (!n) { host.hidden = true; host.innerHTML = ''; return; }
+  host.hidden = false;
+
+  const minG = state.players.minGames;
+  const items = list.slice(0, ALERTS_SHOWN).map((a) => `<li>
+      <button type="button" class="wa-item" data-alert-slot="${a.beats.index}"
+              title="Open Compare at ${esc(slotName(a.beats.slot))}">
+        <span class="wa-who"><span class="cm-name">${esc(a.fa.name)}</span>${trendTag(a.fa.id)}
+          <span class="cm-sub">${esc(a.fa.pos)} ${esc(a.fa.team)} · ${n1(a.fa.ppg)} a game over ${a.fa.games}
+            · vs ${esc(beatenName(a.beats))} (${esc(slotName(a.beats.slot))}) ${n1(a.beats.ppg)}</span></span>
+        <span class="cm-gap is-up">+${a.gap.toFixed(1)}</span>
+      </button>
+    </li>`).join('');
+  const more = n > ALERTS_SHOWN ? ` · ${n - ALERTS_SHOWN} more in Compare` : '';
+  const trend = state.players.trendingError ? ' · Sleeper trending unavailable' : '';
+
+  host.innerHTML = `<div class="wa-head"><strong>Waiver alert${n === 1 ? '' : 's'}</strong>
+      <span>${n} free agent${n === 1 ? '' : 's'} beat${n === 1 ? 's' : ''} a starter on season points
+      per game, ${minG}+ game${minG === 1 ? '' : 's'}${more}${trend}</span></div>
+    <ol class="wa-list">${items}</ol>`;
+}
+
+// A desktop notification once per player per waiver week (Sleeper's
+// transaction week), and only when one would actually show: a muted alert
+// recorded as sent would never be sent.
+function notifyAlerts(list) {
+  const lid = state.sleeper.leagueId;
+  const wk = state.season.nflWeek;
+  if (!list?.length || !lid || !wk || !alerts.notifyEnabled()) return;
+  const key = season.waiverSeenKey(lid, wk);
+  const seen = store.get(key) || [];
+  const fresh = season.unnotified(list, seen);
+  if (!fresh.length) return;
+  const top = fresh.slice(0, 3).map((a) => `${a.fa.name} +${a.gap.toFixed(1)}`).join(', ');
+  const shown = alerts.notify(
+    `${fresh.length} waiver upgrade${fresh.length === 1 ? '' : 's'}`,
+    `${top}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''} (points per game over your weakest starter)`,
+  );
+  // Android Chrome and a Home Screen app throw on `new Notification()`;
+  // recording those as sent would silence them for the week.
+  if (!shown) return;
+  store.set(key, [...seen, ...fresh.map((a) => String(a.fa.id))], 8 * 864e5);
+}
+
+let trendingLoading = false;
+
+async function ensureTrending() {
+  if (trendingLoading) return;
+  trendingLoading = true;
+  try {
+    state.players.trending = await season.loadTrending();
+    state.players.trendingError = null;
+  } catch (e) {
+    console.warn('[players] trending adds failed', e);
+    state.players.trendingError = e.message || String(e);
+  } finally {
+    trendingLoading = false;
+    render();
+  }
 }
 
 /* ---------- season tools: bench, luck, trade ---------- */
@@ -720,6 +832,12 @@ export function render() {
 
   syncControls();
 
+  // Before any early return: the badge is read from the feed, whatever this
+  // view is doing.
+  const wa = currentAlerts();
+  renderAlerts(wa);
+  notifyAlerts(wa);
+
   // Every arrangement reads the same rows; only the layout differs, so the
   // loading and error states below are shared and land in whichever
   // container is on screen.
@@ -815,8 +933,9 @@ function syncControls() {
 
 /* ---------- loading ---------- */
 
-// Called on first open rather than at boot: the live feed never needs these
-// files, and nine of them is ~600 KB.
+// Called on first open rather than at boot - the live feed never needs these
+// files, and nine of them is ~600 KB - except that a connected league loads
+// them in the background for the waiver badge (onSleeperChange).
 export async function ensureLoaded() {
   const s = state.season;
   if (s.loaded || s.loading) return;
@@ -832,8 +951,19 @@ export async function ensureLoaded() {
   } finally {
     s.loading = false;
     invalidate();
-    render();
   }
+  // A league with other rules connected while this was loading: onSleeperChange
+  // could not reset a load that had not finished, so these points are scored
+  // under the old rules. Now that the load is over, throw them away and go
+  // again. (The background load for the waiver badge makes this race likely.)
+  if (s.loaded && s.rulesTag !== season.rulesTag()) {
+    s.weeks = new Map();
+    s.loaded = false;
+    s.through = 0;
+    ensureLoaded();
+    return;
+  }
+  render();
 }
 
 /* ---------- wiring ---------- */
@@ -851,6 +981,20 @@ export function wire() {
       // direction that column is interesting in.
       if (p.sort === key) p.dir = p.dir === 'desc' ? 'asc' : 'desc';
       else { p.sort = key; p.dir = (key === 'name' || key === 'pos' || key === 'owner') ? 'asc' : 'desc'; }
+      render();
+      return;
+    }
+
+    // An alert opens Compare on the starter it beats, where the free agent
+    // sits in the right-hand list on the same basis.
+    const alert = e.target.closest('[data-alert-slot]');
+    if (alert) {
+      state.players.mode = 'compare';
+      // Alerts are season-wide; Compare's free-agent list drops anyone with
+      // no row in a selected week, so a week scope would hide the very
+      // player the alert names.
+      state.players.week = null;
+      state.players.slot = Number(alert.dataset.alertSlot);
       render();
       return;
     }
@@ -963,5 +1107,21 @@ export function onSleeperChange() {
   season.pruneCache(tag);
 
   if (state.view === 'players') ensureLoaded();
+  else if (state.sleeper.leagueId && state.sleeper.myRosterId) {
+    // The waiver badge has to be right before the view is ever opened, so a
+    // connected league loads the season in the background, after the feed's
+    // first polls. Scored weeks are cached, so after the first load this is
+    // the current week's file (~70 KB gzipped) and the trending list.
+    setTimeout(() => { if (state.sleeper.leagueId) ensureLoaded(); }, 4000);
+  }
+  if (state.sleeper.leagueId) ensureTrending();
   render();
+}
+
+// The league poller refreshes rosters every ten minutes: a claim, a drop or a
+// lineup change moves both ownership and the alerts.
+export function onRostersChange() {
+  invalidate();
+  if (state.sleeper.leagueId) ensureTrending();
+  else render();
 }

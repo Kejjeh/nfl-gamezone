@@ -16,7 +16,7 @@ Read the relevant README section before changing the behaviour it describes.
 python -m http.server 8765              # serve; open http://localhost:8765 (file:// does NOT work: ES modules)
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 102 passed, 0 failed
-node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 158 passed, 0 failed
+node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 179 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
 node tools/winprob-test.mjs                     # live win probability; offline. expect: 150 passed, 0 failed
@@ -48,7 +48,7 @@ npm test                                        # runs all five
 | `tools/defence-test.mjs` | team-defence counting, against frozen real summaries paired with Sleeper's own counts (`tools/defence-fixtures.mjs`) |
 | `tools/defence-audit.mjs` | the same checks against a whole live slate; needs the network, so not in CI. The harness that found the Week 12 bug |
 | `tools/defence-fixtures-gen.mjs` | rebuilds `defence-fixtures.mjs` from the live endpoints. The fixtures are the only frozen real data in the repo with no other way back; `--drives` adds the play-by-play a fumble recovery or a blocked kick is counted from |
-| `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, Compare mode pairing your lineup against each slot's free agents, Bench (started vs best legal lineup per week), Luck (all-play vs actual record) and Trade (two sides on season per-game) (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
+| `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, Compare mode pairing your lineup against each slot's free agents, waiver alerts (strip + header badge, Sleeper trending adds as context), Bench (started vs best legal lineup per week), Luck (all-play vs actual record) and Trade (two sides on season per-game) (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
 | `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. Also the pure pieces the header needs: `buildSide()` (lineup ids -> starters, reporting unprojected ones), `shareToCome()`, `phaseOf()` and `describe()` (the words). Drawn by `matchup.js` |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
@@ -208,6 +208,23 @@ npm test                                        # runs all five
   scoped to**, because a waiver claim is about the rest of the season. The meta
   line says so when a week is selected; keep them in step. Trade mode uses the
   same basis and the same `minGames`.
+- **Waiver alerts are Compare mode, summarised** - `season.waiverAlerts()`:
+  season per-game against the weakest starter in any slot that takes the free
+  agent, `minGames` on the free agent only, empty slot or statless starter = 0,
+  a tie is not an upgrade. Do **not** give them a threshold or window of their
+  own; an alert that disagrees with Compare for the same slot is a bug.
+  `null` (nothing to compute yet) hides the badge; it must never read as 0.
+- **Sleeper trending adds are context, never a ranking input.** They count
+  adds across every Sleeper league. `limit` is capped at 100 upstream and
+  `lookback_hours` silently ignores a non-number (measured 2026-11-30);
+  `parseTrending()` throws on any other shape rather than returning an empty
+  map that reads as "nobody is trending".
+- **A connected league loads the season in the background** (`onSleeperChange`,
+  4 s after boot), because the waiver badge must be right before the view is
+  opened. Without a league it still loads on first open only.
+- **A waiver notification is recorded only when it is shown**
+  (`alerts.notifyEnabled()`), once per player per Sleeper transaction week,
+  under `waiverSeen:<season>:<league>:<week>`.
 - **Bench, Luck and Trade read completed weeks only** - `completedWeeks()`:
   before Sleeper's transaction week, capped at `display_week`. A week in play
   reads as a bad week.

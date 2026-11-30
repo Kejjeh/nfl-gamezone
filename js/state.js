@@ -50,8 +50,9 @@ export const state = {
 
   // Season-long fantasy numbers, summed from Sleeper's weekly stat files.
   // `weeks` is week number -> { sleeperPlayerId: leaguePoints }; `through` is
-  // the last week it holds. Loaded on first open of the Players view, not at
-  // boot - the live feed does not need it and it is ~600 KB.
+  // the last week it holds. Loaded on first open of the Players view, or in
+  // the background once a league is connected (the waiver badge needs it) -
+  // not at boot otherwise: the live feed does not need it and it is ~600 KB.
   // `rulesTag` records which scoring settings these points were computed
   // under, so a league connecting mid-session can tell that what is already
   // loaded is now wrong.
@@ -79,6 +80,11 @@ export const state = {
     // 'bench', 'luck' and 'trade' are the other three modes. `benchWeek` is
     // the week whose best lineup is shown; `trade` holds Sleeper ids per side.
     benchWeek: null, trade: { give: [], get: [] },
+    // Sleeper's trending adds (season.parseTrending): Map(id -> { rank,
+    // count }), context for the waiver alerts and the table. null until
+    // loaded; `trendingError` says why it is missing rather than reading as
+    // "nobody is trending".
+    trending: null, trendingError: null,
   },
 
   // 'feed' (the live three-column dashboard) or 'players'.

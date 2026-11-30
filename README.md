@@ -276,6 +276,43 @@ Both sides are ranked by **season** points per game however the Pts column is
 scoped, because a waiver claim is about the rest of the season rather than the
 week just gone. When a week is selected the meta line says so.
 
+### Waiver alerts
+
+A free agent is flagged when his **season points per game** beat the weakest
+starter in any slot that could take him - Compare mode's basis exactly, with
+Compare's **Min games** applied to the free agent and nothing new to set. An
+empty slot, or a starter with no stats row, counts as zero, as it does in
+Compare; a tie is not an upgrade. Each free agent is flagged once, against his
+weakest eligible starter, biggest gap first. The top three sit in a short list
+above the meta line in every mode, and tapping one opens Compare on the
+starter it beats. The count rides on the table button in the header (`9+`
+above nine), so it is seen from the feed. With no league, no lineup or no
+season loaded yet, there is no badge rather than a 0.
+
+So that the badge is right before the view is ever opened, **a connected
+league now loads the season in the background**, four seconds after the feed's
+first polls. Scored weeks are cached, so after the first load that is the
+current week's file and the trending list. Without a league nothing loads
+until the view opens, as before.
+
+With desktop notifications on (Settings), new alerts are announced once per
+player per waiver week (Sleeper's transaction week), recorded per league and
+week in `localStorage` (`waiverSeen:` keys). Nothing is recorded while
+notifications are off, so turning them on later still announces.
+
+**Trending** is Sleeper's free
+`/players/nfl/trending/add?lookback_hours=24&limit=100`, shown as a muted
+`▲rank` beside the player in the table, in Compare's free-agent list and in
+the alerts. It is adds across *every* Sleeper league, so it is context and
+never changes who is flagged or the order. Measured 2026-11-30: CORS open;
+`[{ player_id, count }]` most-added first, team defences as bare abbreviations
+(6 of the top 100); `limit` defaults to 25 and is **capped at 100** (200 and
+1000 both return 100); `lookback_hours` defaults to 24 (identical list to
+`=24`), and a non-number is silently ignored; 100 rows are 3.5 KB, 0.8 KB
+gzipped; the CDN serves it with `s-maxage=600`, so it is cached ten minutes
+here too. A payload in any other shape throws and the strip says trending is
+unavailable, rather than reading as "nobody is trending".
+
 ### Bench, Luck and Trade
 
 Three more modes sit beside Table and Compare. All three read only **completed
@@ -401,13 +438,16 @@ The table's figure is his actual production. Compare per week, not per season.
 
 | Call | Gzipped | When |
 |---|---|---|
-| `/stats/nfl/regular/2026/{week}` | 67 KB | once per week of the season, on first open |
+| `/stats/nfl/regular/2026/{week}` | 67-70 KB | once per week of the season, on first open - or in the background once a league is connected (waiver badge) |
+| `/players/nfl/trending/add?lookback_hours=24&limit=100` | 0.8 KB | with a league connected; cached ten minutes, re-asked on the ten-minute roster poll |
 | `/state/nfl` | 0.1 KB | once, cached 5 minutes |
 | `/league/{id}/rosters` | 1.9 KB | already fetched for the dashboard |
 | `/league/{id}/matchups/{week}` | not measured | once per completed week, the first time Bench or Luck opens; slimmed to five fields and cached a week, the newest finished week six hours (`mu:` keys) |
 
 About 600 KB on first open, which is why it loads when the view is first opened
-rather than at boot — the live feed never needs any of it. Weeks before the
+rather than at boot — the live feed never needs any of it. The exception is a
+connected league, where the waiver badge needs it: then it loads in the
+background a few seconds after boot. Weeks before the
 current one are final and cached for a week; the current one gets two minutes.
 
 The raw payloads are never stored. Nine of them is 4.8 MB against a ~5 MB

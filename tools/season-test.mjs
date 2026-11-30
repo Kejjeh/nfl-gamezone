@@ -536,6 +536,101 @@ check('and the league rules reproduce a real week',
     season.tradeSide([], byId, 3), { rows: [], pts: 0, ppg: 0, counted: 0, short: [], missing: [] });
 }
 
+/* --------------------------------------------------- waiver alerts */
+
+// A free agent is flagged when his season points per game beat the weakest
+// starter whose slot could take him - Compare mode's basis and Compare mode's
+// minGames, nothing new. Rows here are hand-built in buildRows' shape.
+{
+  const R = (id, pos, ppg, games, owner = null) => ({ id, name: `P${id}`, pos, team: 'X', ppg, games, owner });
+  const mine = { label: 'You', mine: true };
+  const rival = { label: 'Rival', mine: false };
+  const pool = [
+    R('qb1', 'QB', 18, 9, mine),
+    R('rb1', 'RB', 14, 9, mine),
+    R('wr1', 'WR', 12, 9, mine),
+    R('wr2', 'WR', 7, 9, mine),       // weakest WR-eligible starter (sits at FLEX)
+    R('te1', 'TE', 9, 9, mine),
+    R('k1', 'K', 8, 9, mine),
+    R('faWR', 'WR', 9.5, 5),          // beats wr2 by 2.5
+    R('faTE', 'TE', 10, 4),           // beats te1 by 1, and wr2 at FLEX by 3
+    R('faRB', 'RB', 20, 1),           // one big week: under minGames 3
+    R('faQB', 'QB', 17, 9),           // does not beat qb1
+    R('faK', 'K', 8, 9),              // ties k1: a tie is not an upgrade
+    R('taken', 'WR', 30, 9, rival),   // rostered elsewhere, never offered
+    R('faNull', 'WR', null, 0),       // no per-game at all
+  ];
+  const byIdW = new Map(pool.map((r) => [r.id, r]));
+  const slotsW = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'K'];
+  const rosterW = { starters: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', 'k1'], players: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', 'k1'] };
+  const { starters: st } = season.lineupFor({ roster: rosterW, slots: slotsW, byId: byIdW });
+  const alerts = season.waiverAlerts({ rows: pool, starters: st, minGames: 3 });
+  const brief = (list) => list.map((a) => [a.fa.id, a.beats.id, a.gap]);
+
+  check('free agents who beat the weakest eligible starter, biggest gap first',
+    brief(alerts), [['faTE', 'wr2', 3], ['faWR', 'wr2', 2.5]]);
+  check('the beaten starter carries his slot and lineup index, which Compare selects by',
+    [alerts[0].beats.slot, alerts[0].beats.index], ['FLEX', 4]);
+  check('a lower minimum lets the one-week wonder in, against the weakest RB-eligible starter',
+    brief(season.waiverAlerts({ rows: pool, starters: st, minGames: 1 }))[0], ['faRB', 'wr2', 13]);
+  check('nobody beats a strong lineup',
+    season.waiverAlerts({ rows: pool.filter((r) => r.owner || r.id === 'faQB'), starters: st, minGames: 1 }), []);
+
+  // An empty slot is worth zero, as in Compare: anyone who can fill it gains
+  // his whole score.
+  const holey = season.lineupFor({ roster: { ...rosterW, starters: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', '0'] }, slots: slotsW, byId: byIdW }).starters;
+  const k = season.waiverAlerts({ rows: pool, starters: holey, minGames: 3 }).find((a) => a.fa.id === 'faK');
+  check('an empty slot is beaten by anyone eligible', [k?.beats.id, k?.beats.ppg, k?.gap], [null, 0, 8]);
+
+  // A starter with no stats row (out all season) is also worth zero.
+  const ghost = season.lineupFor({ roster: { ...rosterW, starters: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', 'gone'] }, slots: slotsW, byId: byIdW }).starters;
+  const g = season.waiverAlerts({ rows: pool, starters: ghost, minGames: 3 }).find((a) => a.fa.id === 'faK');
+  check('a starter with no stats reads as zero, and is named', [g?.beats.id, g?.gap], ['gone', 8]);
+
+  check('no starters means no alerts', season.waiverAlerts({ rows: pool, starters: [], minGames: 1 }), []);
+  check('a free agent no starting slot takes is never flagged',
+    season.waiverAlerts({ rows: [R('d', 'DEF', 40, 9)], starters: st, minGames: 1 }), []);
+}
+
+/* --------------------------------------------------- trending adds */
+
+// Sleeper's /players/nfl/trending/add, in the shape measured 2026-11-30:
+// [{ player_id, count }], most-added first, defences as team abbreviations.
+{
+  const real = [{ count: 469404, player_id: '2505' }, { count: 385884, player_id: '9482' }, { count: 7974, player_id: 'WAS' }];
+  const t = season.parseTrending(real);
+  check('trending keeps each player\'s rank and count', t.get('9482'), { rank: 2, count: 385884 });
+  check('a defence trends under its abbreviation', t.get('WAS')?.rank, 3);
+  check('an untrending player is absent', t.has('1'), false);
+  check('an empty list is an empty index, not an error', season.parseTrending([]).size, 0);
+  // A changed payload must not read as "nobody is trending".
+  const throws = (v) => { try { season.parseTrending(v); return false; } catch { return true; } };
+  check('a non-list payload fails loud', throws({ error: 'x' }), true);
+  check('a row without a player id fails loud', throws([{ count: 3 }]), true);
+  check('a row with a non-numeric count fails loud', throws([{ player_id: '1', count: '3' }]), true);
+
+  const R = (id, pos, ppg) => ({ id, name: id, pos, team: 'X', ppg, games: 9, owner: null });
+  const st = [{ slot: 'WR', id: 'w', row: { ppg: 5 } }];
+  const a = season.waiverAlerts({ rows: [R('9482', 'WR', 8), R('x', 'WR', 7)], starters: st, minGames: 1, trending: t });
+  check('an alert carries the trending rank, or null',
+    a.map((x) => [x.fa.id, x.trending]), [['9482', 2], ['x', null]]);
+  // Context only: trending never changes who is flagged or the order.
+  check('trending does not reorder alerts',
+    season.waiverAlerts({ rows: [R('x', 'WR', 9), R('9482', 'WR', 8)], starters: st, minGames: 1, trending: t }).map((x) => x.fa.id),
+    ['x', '9482']);
+}
+
+/* --------------------------------------- waiver alerts: notify once a week */
+
+{
+  const A = (id) => ({ fa: { id } });
+  check('every alert is new to an empty record', season.unnotified([A('1'), A('2')], []).map((a) => a.fa.id), ['1', '2']);
+  check('a player already notified is not again', season.unnotified([A('1'), A('2')], ['1']).map((a) => a.fa.id), ['2']);
+  check('nothing new, nothing to send', season.unnotified([A('1')], ['1', '9']), []);
+  check('the record key is per league and week',
+    season.waiverSeenKey('L1', 12), `waiverSeen:${2026}:L1:12`);
+}
+
 /* ----------------------------------------------------------------- report */
 
 console.log(`${pass} passed, ${failures.length} failed`);
