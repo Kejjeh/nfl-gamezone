@@ -11,6 +11,7 @@ import { state } from './state.js';
 import * as season from './season.js';
 import * as store from './store.js';
 import * as alerts from './alerts.js';
+import * as projView from './projacc-view.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -410,7 +411,7 @@ async function ensureTrending() {
 
 /* ---------- season tools: bench, luck, trade ---------- */
 
-const TOOLS = new Set(['bench', 'luck', 'trade']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'proj']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -823,6 +824,7 @@ function renderTool(host) {
   $('#pl-meta').textContent = '';
   if (m === 'bench') renderBench(host);
   else if (m === 'luck') renderLuck(host);
+  else if (m === 'proj') { projView.render(host); projView.ensure(); }
   else renderTrade(host);
 }
 
@@ -902,11 +904,14 @@ function syncControls() {
   // trade ranks on season per-game whatever the scope chip says.
   const tool = TOOLS.has(p.mode);
   const show = (sel, on) => { const el = $(sel); if (el) el.hidden = !on; };
-  show('#pl-pos', !compare && !tool);
+  // Projection accuracy is a tool that still filters by position and search,
+  // and judges a player only on the minimum sample, like Compare and Trade.
+  const proj = p.mode === 'proj';
+  show('#pl-pos', !compare && (!tool || proj));
   show('#pl-own', !compare && !tool);
   show('#pl-scope', !tool);
   show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck');
-  show('#pl-min', compare || p.mode === 'trade');
+  show('#pl-min', compare || p.mode === 'trade' || proj);
 
   const min = $('#pl-min-n');
   if (min && min.value !== String(p.minGames)) min.value = String(p.minGames);
@@ -973,6 +978,7 @@ export function wire() {
   if (!root) return;
 
   root.addEventListener('click', (e) => {
+    if (projView.onClick(e)) return;
     const sortBtn = e.target.closest('[data-sort]');
     if (sortBtn) {
       const key = sortBtn.dataset.sort;

@@ -636,6 +636,98 @@ rules means a change misses the cache and refetches. This was a real bug —
 week 9 served points scored under the full-PPR defaults after the league had
 connected — and the key is what fixed it.
 
+### Projection accuracy
+
+The **Proj** arrangement puts Sleeper's pre-game projection for each
+player-week beside the points he actually scored, both under the league's own
+rules: bias (actual minus projected, so + means Sleeper projected too low),
+mean absolute error and the share who beat the projection, by position and by
+player (at least *Min games* weeks). With a league connected it defaults to
+**league starters** - every roster's actual lineup each week, from the
+matchups endpoint - and says what share of them, and of yours, beat their
+projection. Without one it shows **everyone projected at least 1 point**
+(`MIN_PROJ`), because Sleeper projects a long tail of 0.1-point depth players
+whose pairs would pull every error towards zero. Pure logic in
+`js/projacc.js` (tested offline by `tools/projacc-test.mjs`), drawing in
+`js/projacc-view.js`.
+
+Actuals are the season table's own weekly maps, the numbers already checked
+1390/1390 against Sleeper. Projections are scored by `winprob.projectedPoints`,
+so they get the same `fgm_50p` / `fgmiss` aliases the live forecast uses. Only
+**finished weeks** count - those before Sleeper's transaction `week`, which
+flips the Tuesday after Monday night. `display_week` is not enough: on a
+Sunday it is the week in progress, and every Monday-night player would read as
+scoring zero.
+
+**Does a finished week still serve the pre-game projection?** Measured
+2026-11-30 on `api.sleeper.app/projections/nfl/2026/<week>`:
+
+- The timestamps cannot say. Every row of a finished week carries the same
+  `updated_at`, about 05:00 UTC on the Tuesday after Monday night (week 9:
+  2026-11-10T05:00:48-49Z, all 3,305 rows, including the Thursday game's).
+  Week 12's rows were all rewritten at 08:50 UTC on the Monday, Thursday and
+  Sunday games included, and were byte-identical on a refetch ten minutes
+  later.
+- The numbers can, and they have not seen the game. Over players projected
+  at least 5 PPR points:
+
+  | Week | Pairs | Bias | MAE | Correlation |
+  |---|---|---|---|---|
+  | 9 | 237 | -0.46 | 5.09 | 0.51 |
+  | 10 | 239 | +0.16 | 5.50 | 0.61 |
+  | 11 | 211 | -0.43 | 4.72 | 0.60 |
+
+  Christian McCaffrey was projected 22.55 and scored 46.3; Josh Jacobs played
+  ten snaps (projected 15.03, scored 0.5) and J.K. Dobbins one (8.33, 0.0),
+  and both still carry the full projection. A revised row would not.
+
+That rules out revision by outcome, not every tweak between kickoff and
+Tuesday. So the view keeps a guard: a week whose projections land within
+**1 point of the results on average** (`REVISED_MAE`, over at least 50
+players) is withheld and named rather than shown, because a revised
+projection would read as a superb forecaster. Weeks 1-11 all pass. The
+direct proof is a diff: save a week's projections before its first kickoff and
+compare them with the same week once it is final. A week-13 snapshot was taken
+on 2026-11-30 for that, outside the repo; the diff is still to be run.
+
+What it showed on 2026-11-30, weeks 1-11, everyone projected at least 1
+point, full-PPR defaults (no league connected):
+
+| Pos | Pairs | Bias | MAE | Beat |
+|---|---|---|---|---|
+| QB | 324 | 0.0 | 5.9 | 46% |
+| RB | 773 | -0.3 | 4.7 | 39% |
+| WR | 1268 | 0.0 | 4.7 | 40% |
+| TE | 763 | -0.2 | 3.8 | 37% |
+| K | 324 | +0.9 | 3.8 | 54% |
+| DEF | 326 | -0.1 | 3.9 | 44% |
+
+Nearly unbiased on average, yet fewer than half beat their projection at
+every skill position: the points are skewed, so the median player falls short
+and a few big games carry the mean. Kickers are the one position projected
+consistently low.
+
+Three things it does on purpose:
+
+- **A projected player with a game and no points scored nothing**, and that
+  counts as a miss: the league paid him zero. Rows with no `game_id` are the
+  filler Sleeper serves for byes (2,886 of week 9's 3,305 rows, all projected
+  at nothing) and are dropped, so a bye is never a projection of zero that
+  came true.
+- **The row's `injury_status` is ignored.** It is the player's status today,
+  not on game day.
+- **Keys the league scores and no projection carries are named, not
+  absorbed.** Week 9's 419 projection rows with a game carry no `st_ff`,
+  `st_fum_rec`, `def_st_td`, `def_st_ff`, `def_st_fum_rec` or `fum_rec_td`,
+  so a position that earns them reads low by construction. A defence is
+  projected into the single points-allowed band its expected score falls in,
+  so `pts_allow_*` is treated as one family.
+
+Cost: one projections file per finished week, ~236 KB gzipped each, fetched
+only when the mode is opened and stored scored (~13 KB a week) under a key
+that carries the rules fingerprint, like the weekly stats. One small
+`/league/{id}/matchups/{week}` call per week for the starters, held in memory.
+
 ## Layout
 
 ```
@@ -652,6 +744,8 @@ js/boxscore.js  slate-wide player stat table and leader ranking
 js/scoring.js   fantasy points from stat lines, under league settings
 js/season.js    Sleeper's weekly stat files, scored under the league's settings
 js/players.js   the full-window season player table and the lineup-vs-free-agents compare
+js/projacc.js   projection accuracy: pre-game projection against points scored, pure
+js/projacc-view.js  its Proj mode in the player view: fetch, cache, draw
 js/winprob.js   live win probability: the model, pure and testable
 js/winprob-consts.js  its fitted constants, copied from the gridiron study
 js/projections.js  Sleeper's weekly projections and injury tags, for the forecast
