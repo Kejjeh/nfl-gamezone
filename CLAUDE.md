@@ -19,7 +19,7 @@ node tools/bets-test.mjs                        # bet settlement; offline. expec
 node tools/season-test.mjs                      # season scoring + compare; offline. expect: 104 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
-node tools/winprob-test.mjs                     # live win probability; offline. expect: 211 passed, 0 failed
+node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 274 passed, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
 npm test                                        # runs all five
@@ -50,6 +50,7 @@ npm test                                        # runs all five
 | `tools/defence-fixtures-gen.mjs` | rebuilds `defence-fixtures.mjs` from the live endpoints. The fixtures are the only frozen real data in the repo with no other way back; `--drives` adds the play-by-play a fumble recovery or a blocked kick is counted from |
 | `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, or Compare mode pairing your lineup against each slot's free agents (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
 | `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. Also the pure pieces the header needs: `buildSide()` (lineup ids -> starters, reporting unprojected ones), `shareToCome()`, `phaseOf()` and `describe()` (the words), plus `eligible()` (roster slot -> positions), `lineupHoles()`, `startSit()` and `describeSwap()` for the header's start/sit popover. Drawn by `matchup.js` |
+| `js/preview.js` | the matchup preview's rows: both lineups slot by slot from two `buildSide()` results - projection, injury tag, game status with Sleeper's per-player points, `lineupHoles()` on both sides, the top `swing()` starters per side. Pure, tested in `tools/winprob-test.mjs`; drawn by `matchup.js` (the "Lineups" pill in the header) |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
 | `js/poller.js`, `js/state.js`, `js/store.js` | backoff scheduler, one state object + pub/sub, localStorage with TTL |
@@ -250,6 +251,22 @@ npm test                                        # runs all five
   position. An unknown label is matched exactly, never guessed - an illegal
   suggestion is worse than none. `startSit()` refuses when the slot labels do
   not line up one-to-one with the lineup.
+- **The matchup preview never computes a total.** `buildPreview()` hands each
+  side's `now` (Sleeper's `matchups` points) back untouched, and the per-player
+  numbers are Sleeper's `players_points`, shown per player only;
+  `winprob-test.mjs` asserts the totals are not the per-player sum. A starter
+  Sleeper has no number for reads a dash, never `0.0`, and one with no
+  projection row reads "no proj", never `proj 0.0`. The opponent's
+  Out/bye/empty warnings are the same `lineupHoles()` run on their side, under
+  the same "only while it can still be fixed" rule. Swing markers are
+  `leaderboard()`'s top three per side above 0.01, a rank and a word pre-game
+  ("swings it most"), whole points live. Slot names appear only when
+  `slotLabels` lines up with *both* lineups.
+- **A no-game starter, or one tagged Out before his kickoff, is outside
+  `shareToCome()`**, in both sums: his projection is neither played nor to
+  come. One tagged Out after he played stays in (his points are banked); counted in the total alone, two Out starters before any kickoff
+  dropped the share under 90% and the header showed "69% to win" pre-game
+  (seen in a synthetic league while building the preview; asserted now).
 - **A lineup hole is only flagged while it can still be fixed**: not after
   that player's kickoff, and nothing at all once no game in the slate is left
   to kick off (a pinned finished week would otherwise flag its empty slots).

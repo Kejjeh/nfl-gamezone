@@ -263,7 +263,8 @@ export function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts =
     const pid = raw == null ? '' : String(raw);
     // Sleeper writes an empty lineup slot as "0". It scores nothing.
     if (!pid || pid === '0') {
-      starters.push({ pid, pos: '', proj: 0, f: 0, out: false, started: false, tag: null, noGame: true });
+      starters.push({ pid, pos: '', proj: 0, f: 0, out: false, started: false, tag: null, noGame: true,
+        projected: false, gameState: null, kickoff: null });
       continue;
     }
     const row = rowFor(pid);
@@ -279,7 +280,10 @@ export function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts =
     const started = !!game && game.state !== 'pre';
     if (f > 0 && !row) unprojected.push(pid);
     if (f > 0 && !(pos in consts.a)) unknownPos.push(pid);
-    starters.push({ pid, pos, proj, f, out, started, tag, noGame: !game });
+    // `projected` keeps "no projection row" apart from "projected at zero",
+    // and gameState/kickoff are what the matchup preview says about his game.
+    starters.push({ pid, pos, proj, f, out, started, tag, noGame: !game,
+      projected: !!row, gameState: game ? game.state : null, kickoff: game?.date ?? null });
   }
   return { now: Number(now) || 0, starters, unprojected, unknownPos };
 }
@@ -377,10 +381,17 @@ export function describeSwap(swap, phase) {
 // Share of both lineups' projected points still to come, 0..1. This is the
 // axis the study bucketed its log loss on, so it is also what decides when
 // the forecast is still a pre-game one.
+//
+// A starter with no game, or tagged out before his kickoff, is left out of
+// both sums: his projection is neither played nor still to come. Counted in
+// the total alone, two Out starters before any kickoff read as a game under
+// way and the header showed a percentage. One tagged out after he has played
+// (hurt Thursday, tagged Friday) stays in: his game was played.
 export function shareToCome(...sides) {
   let left = 0, all = 0;
   for (const side of sides) {
     for (const s of side?.starters || []) {
+      if ((s.out && !s.started) || s.noGame) continue;
       const proj = Math.max(Number(s.proj) || 0, 0);
       all += proj;
       left += proj * Math.min(1, Math.max(0, Number(s.f) || 0));
