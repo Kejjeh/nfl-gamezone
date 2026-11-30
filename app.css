@@ -2034,6 +2034,73 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
 }
 .cm-gap.is-up { color: var(--mine); font-weight: 600; }
 
+/* --- season tools: bench, luck, trade ---
+
+   One container for all three. Bench and trade reuse the compare grid (two
+   sides, stacking on a phone); luck is a plain table. The colour budget is
+   the same as compare's: green for the one number that favours you, the red
+   zone's red for the one that does not, and the opponent amber only for a
+   week whose figure was left out because it could not be trusted. */
+
+.pl-tool {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.pl-tool[hidden], .pl-search[hidden] { display: none; }
+
+.pl-note {
+  padding: var(--s3) var(--s4);
+  font-size: var(--t-sm);
+  color: var(--fg-3);
+}
+.cm-total { color: var(--fg-2); line-height: 1.5; }
+.cm-total strong { color: var(--fg); }
+
+/* Points left on the bench are a cost, not an upgrade, so not the green. */
+.cm-gap.is-lost { color: var(--fg); font-weight: 600; }
+.cm-gap.is-warn { color: var(--opp); font-weight: 600; }
+
+/* Two headed lists share one scroller on the trade side; two sticky heads
+   would stack on top of each other, so these scroll with their lists. */
+.cm-head.is-flat { position: static; }
+
+.pl-up { color: var(--mine); font-weight: 600; }
+.pl-down { color: var(--rz); }
+
+/* Trade: a player under the minimum is listed but not counted, and reads so. */
+.cm-row.is-short .cm-n, .cm-row.is-short .cm-name { color: var(--fg-3); }
+.cm-row.tr-pick { grid-template-columns: 38px minmax(0, 1fr) 42px auto; }
+
+.tr-add { display: flex; gap: 4px; }
+.tr-add button, .tr-clear, .tr-x {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--fg-2);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  transition: color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.tr-add button:hover, .tr-clear:hover, .tr-x:hover { color: var(--fg); border-color: var(--line-strong); }
+.tr-x { justify-self: end; padding: 2px 8px; font-size: var(--t-base); line-height: 1; }
+
+.tr-verdict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  font-size: var(--t-md);
+  color: var(--fg-2);
+  border-bottom: 1px solid var(--line);
+}
+.tr-verdict.is-up { color: var(--mine); }
+.tr-verdict.is-down { color: var(--rz); }
+
 /* --- week navigation, in the header --- */
 
 #weeknav {
@@ -2105,6 +2172,13 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
   }
   .cm-head, .cm-sep { padding-inline: var(--s3); }
   .cm-cols span { width: 40px; }
+
+  /* The luck table keeps its Luck column, the sixth, which the player table's
+     rule above hides; Win% goes instead - the record beside it says it. */
+  .pl-table.pl-luck :is(th, td):nth-child(6) { display: table-cell; }
+  .pl-table.pl-luck :is(th, td):nth-child(3) { display: none; }
+  .cm-row.tr-pick { grid-template-columns: 34px minmax(0, 1fr) 40px auto; }
+  .pl-note, .tr-verdict { padding-inline: var(--s3); }
 
   #weeknav button { width: 30px; height: 30px; }
   #wk-label { min-width: 38px; }

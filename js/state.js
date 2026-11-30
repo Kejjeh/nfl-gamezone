@@ -58,6 +58,12 @@ export const state = {
   season: {
     weeks: new Map(), through: 0, loaded: false, loading: false,
     error: null, rulesTag: null,
+    // Sleeper's transaction week: weeks before it are finished (season.js
+    // completedWeeks). The bench and luck tools read only those.
+    nflWeek: 0,
+    // Every completed week's league matchups, for the bench and luck tools.
+    // `key` is league:weeks, so a new league or a new week refetches.
+    matchups: { key: null, loadingKey: null, weeks: new Map(), loading: false, error: null },
   },
 
   // The Players view: a full-window sortable table of every fantasy-relevant
@@ -70,6 +76,9 @@ export const state = {
   players: {
     mode: 'table', week: null, pos: 'all', own: 'all', q: '',
     sort: 'pts', dir: 'desc', slot: 0, minGames: 3,
+    // 'bench', 'luck' and 'trade' are the other three modes. `benchWeek` is
+    // the week whose best lineup is shown; `trade` holds Sleeper ids per side.
+    benchWeek: null, trade: { give: [], get: [] },
   },
 
   // 'feed' (the live three-column dashboard) or 'players'.

@@ -296,21 +296,444 @@ function renderCompare() {
   ].join(' · ');
 }
 
+/* ---------- season tools: bench, luck, trade ---------- */
+
+const TOOLS = new Set(['bench', 'luck', 'trade']);
+
+const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
+  .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
+
+// Same fallbacks as ownerIndex() and sleeper.js, so a team reads the same
+// name in every view.
+function teamLabel(rid) {
+  const s = state.sleeper;
+  if (rid === s.myRosterId) return 'You';
+  const r = (s.rosters || []).find((x) => x.roster_id === rid);
+  if (!r) return `Roster ${rid}`;
+  const u = s.usersById?.get(r.owner_id);
+  return r.metadata?.team_name || u?.metadata?.team_name || u?.display_name || `Roster ${rid}`;
+}
+
+const scoringNote = () => (season.usingLeagueRules()
+  ? `${state.sleeper.league?.name || 'your league'} scoring`
+  : 'full-PPR defaults');
+
+// Every completed week's league matchups, fetched the first time a tool that
+// needs them is opened. Keyed on the league and the list of weeks, so a new
+// league or a reloaded season with a newly finished week refetches and
+// nothing else does. (The week list moves only when the season reloads.)
+function wantedKey() {
+  const s = state.season;
+  const lid = state.sleeper.leagueId;
+  if (!lid || !s.loaded) return null;
+  const weeks = season.completedWeeks({ through: s.through, nflWeek: s.nflWeek, weeks: s.weeks });
+  return { key: `${lid}:${weeks.join(',')}`, lid, weeks };
+}
+
+async function ensureMatchups() {
+  const want = wantedKey();
+  const mu = state.season.matchups;
+  if (!want || mu.key === want.key || mu.loadingKey === want.key) return;
+
+  // Whatever is in flight for another key is abandoned rather than awaited:
+  // its result is discarded below when it lands.
+  mu.loadingKey = want.key;
+  mu.loading = true;
+  mu.error = null;
+  render();
+  let weeks = new Map();
+  let error = null;
+  try {
+    weeks = await season.loadMatchups(want.lid, want.weeks);
+  } catch (e) {
+    console.error('[players] matchups load failed', e);
+    error = e.message || String(e);
+  }
+  // A league switched while this was loading: these are the old league's
+  // matchups, and drawing them against the new league's roster ids and
+  // slots would print another league's weeks as yours.
+  if (state.season.matchups !== mu || mu.loadingKey !== want.key) return;
+  mu.weeks = weeks;
+  mu.error = error;            // shown, not retried on every render
+  mu.key = want.key;
+  mu.loadingKey = null;
+  mu.loading = false;
+  render();
+}
+
+// The shared preamble of the two tools that read league matchups. Returns the
+// HTML to show instead, or null when the tool can draw.
+function matchupGate(what) {
+  if (!state.sleeper.leagueId || !state.sleeper.myRosterId) {
+    return `<p class="pl-msg">Connect Sleeper to see ${what}.
+      <span class="pl-sub">It is built from your league's weekly matchups.</span></p>`;
+  }
+  const mu = state.season.matchups;
+  if (mu.loading || mu.key !== wantedKey()?.key) {
+    ensureMatchups();
+    return `<p class="pl-msg">Loading your league's matchups…
+      <span class="pl-sub">one request per completed week</span></p>`;
+  }
+  if (mu.error) {
+    return `<p class="pl-msg">Could not load the league's matchups.
+      <span class="pl-sub">${esc(mu.error)}</span></p>`;
+  }
+  if (!mu.weeks.size) {
+    return `<p class="pl-msg">No completed weeks yet.
+      <span class="pl-sub">The week being played is left out until it is over.</span></p>`;
+  }
+  return null;
+}
+
+/* bench: points left on the bench */
+
+function benchWeeks() {
+  const players = state.sleeper.players;
+  const posOf = (id) => (season.isTeamId(id) ? 'DEF' : players?.[id]?.[1] || '');
+  const slots = slotsOfLeague();
+  const me = state.sleeper.myRosterId;
+  const out = [];
+  for (const [w, entries] of state.season.matchups.weeks) {
+    const entry = entries.find((e) => e.roster_id === me);
+    const opp = entry?.matchup_id != null
+      ? entries.find((e) => e.matchup_id === entry.matchup_id && e.roster_id !== me)
+      : null;
+    out.push({
+      week: w,
+      opp,
+      res: season.benchWeek({ entry, slots, weekPts: state.season.weeks.get(w), posOf }),
+    });
+  }
+  return out;
+}
+
+const playerLabel = (id) => {
+  if (season.isTeamId(id)) return { name: season.teamDefName(id), sub: `DEF ${id}` };
+  const p = state.sleeper.players?.[id];
+  return p ? { name: p[0], sub: `${p[1]} ${p[2] || 'FA'}` } : { name: `Player ${id}`, sub: 'not on an NFL team now' };
+};
+
+function flagText(res) {
+  const bits = [];
+  if (Math.abs(res.drift) > 0.01) {
+    bits.push(`Your starters score ${(res.actual + res.drift).toFixed(2)} under the
+      weekly stat file but Sleeper awarded ${res.actual.toFixed(2)}, most likely a stat
+      correction since the file was cached.`);
+  }
+  if (res.ineligible.length) {
+    bits.push(`${res.ineligible.map((id) => playerLabel(id).name).join(', ')} started at a
+      position no slot here accepts, so this view has his position wrong (a second
+      eligibility, or a slot kind it does not know).`);
+  }
+  const scoring = res.unplaced.filter((id) => (state.season.weeks.get(res.week)?.[id] ?? 0) !== 0);
+  if (scoring.length || (res.lost == null && !res.ineligible.length)) {
+    const who = (scoring.length ? scoring : res.unplaced).map((id) => playerLabel(id).name).join(', ');
+    bits.push(`${who || 'A player'} could not be placed in a slot (no current position),
+      so the best lineup may read low.`);
+  }
+  return bits.join(' ');
+}
+
+function renderBench(host) {
+  const gate = matchupGate('points left on the bench');
+  if (gate) { host.innerHTML = gate; return; }
+  if (!state.sleeper.players) {
+    host.innerHTML = `<p class="pl-msg">Waiting for the player list…
+      <span class="pl-sub">Positions decide which slot a player can fill.</span></p>`;
+    return;
+  }
+
+  const weeks = benchWeeks();
+  for (const x of weeks) if (x.res) x.res.week = x.week;
+  const totals = season.benchTotals(weeks.map((x) => x.res));
+  const shown = weeks.filter((x) => x.res);
+  if (!shown.length) {
+    host.innerHTML = `<p class="pl-msg">You have no matchup in the completed weeks.</p>`;
+    return;
+  }
+
+  let sel = shown.find((x) => x.week === state.players.benchWeek);
+  if (!sel) sel = shown[shown.length - 1];
+
+  const weekRow = (x) => {
+    const r = x.res;
+    const opp = x.opp ? `vs ${teamLabel(x.opp.roster_id)}` : 'no opponent';
+    const result = x.opp && typeof x.opp.points === 'number'
+      ? `${r.actual > x.opp.points ? 'W' : r.actual < x.opp.points ? 'L' : 'T'} ${r.actual.toFixed(1)}–${x.opp.points.toFixed(1)}`
+      : '';
+    // Would the best lineup have flipped the result? The one fact here that
+    // is about the matchup rather than the roster.
+    const flips = x.opp && !r.flagged && r.actual < x.opp.points && r.optimal > x.opp.points;
+    const gap = r.flagged
+      ? `<span class="cm-gap is-warn" title="Left out of the season total">?</span>`
+      : `<span class="cm-gap${r.lost > 0 ? ' is-lost' : ''}">${r.lost.toFixed(1)}</span>`;
+    return `<li>
+        <button type="button" class="cm-row${x === sel ? ' is-on' : ''}" data-bweek="${x.week}"
+                aria-pressed="${x === sel}">
+          <span class="cm-slot">W${x.week}</span>
+          <span class="cm-who"><span class="cm-name">${esc(opp)}</span>
+            <span class="cm-sub">${esc(result)}${flips ? ' · best lineup wins' : ''}</span></span>
+          <span class="cm-n num">${n1(r.actual)}</span>
+          <span class="cm-n num">${n1(r.optimal)}</span>
+          ${gap}
+        </button>
+      </li>`;
+  };
+
+  const r = sel.res;
+  const wkPts = state.season.weeks.get(sel.week) || {};
+  const inBest = new Set(r.lineup.map((e) => e.id).filter(Boolean));
+  // A matchup's `players` is the whole roster that week, IR and taxi
+  // included, and Sleeper keeps no record of who was on IR in which week -
+  // only who is there now. So a bench pick who is on IR or taxi today is
+  // marked rather than dropped: he may not have been startable that week.
+  const mine = myRoster();
+  const parked = new Set([...(mine?.reserve || []), ...(mine?.taxi || [])].map(String));
+  const bestRows = r.lineup.map((e) => {
+    const who = e.id ? playerLabel(e.id) : { name: 'Empty', sub: 'nobody eligible' };
+    const benched = e.id && !r.started.has(e.id);
+    const sub = benched && parked.has(e.id) ? `${who.sub} · on IR/taxi now; may not have been startable` : who.sub;
+    return `<li><span class="cm-row is-static">
+        <span class="cm-slot">${esc(slotName(e.slot))}</span>
+        <span class="cm-who"><span class="cm-name">${esc(who.name)}</span>
+          <span class="cm-sub">${esc(sub)}</span></span>
+        <span class="cm-n num">${e.id ? n1(e.pts) : '·'}</span>
+        <span class="cm-n num"></span>
+        <span class="cm-gap${benched ? ' is-lost' : ''}">${benched ? 'BN' : ''}</span>
+      </span></li>`;
+  }).join('');
+  const instead = [...r.started].filter((id) => !inBest.has(id)).map((id) => {
+    const who = playerLabel(id);
+    return `<li><span class="cm-row is-static">
+        <span class="cm-slot">—</span>
+        <span class="cm-who"><span class="cm-name">${esc(who.name)}</span>
+          <span class="cm-sub">${esc(who.sub)}</span></span>
+        <span class="cm-n num">${n1(wkPts[id] ?? 0)}</span>
+        <span class="cm-n num"></span><span class="cm-gap"></span>
+      </span></li>`;
+  }).join('');
+
+  host.innerHTML = `<div class="pl-compare">
+      <div class="cm-side">
+        <div class="cm-head"><h3>Your weeks</h3>
+          <span class="cm-cols num"><span>Start</span><span>Best</span><span>Bench</span></span></div>
+        <ol class="cm-list">${shown.map(weekRow).join('')}</ol>
+        <div class="cm-sep cm-total">Season: started ${totals.actual.toFixed(1)},
+          best ${totals.optimal.toFixed(1)}, <strong>${totals.lost.toFixed(1)}</strong> left on the bench
+          over ${totals.weeks} week${totals.weeks === 1 ? '' : 's'}${totals.flagged
+            ? ` · ${totals.flagged} week${totals.flagged === 1 ? '' : 's'} left out (marked ?)` : ''}</div>
+      </div>
+      <div class="cm-side">
+        <div class="cm-head"><h3>Best lineup · week ${sel.week}</h3>
+          <span class="cm-cols num"><span>Pts</span><span></span><span></span></span></div>
+        ${r.flagged ? `<p class="pl-note">${esc(flagText(r))}</p>` : ''}
+        <ol class="cm-list">${bestRows}</ol>
+        ${instead ? `<div class="cm-sep">Started instead</div><ol class="cm-list">${instead}</ol>` : ''}
+      </div>
+    </div>`;
+
+  $('#pl-meta').textContent = [
+    `Completed weeks ${shown[0].week}–${shown[shown.length - 1].week}`,
+    'started total is Sleeper\'s own; best lineup scored from the weekly stat files',
+    'BN = was on your bench',
+    scoringNote(),
+  ].join(' · ');
+}
+
+/* luck: the all-play record */
+
+function renderLuck(host) {
+  const gate = matchupGate('the luck index');
+  if (gate) { host.innerHTML = gate; return; }
+
+  // Regular season only: playoff weeks pair only some teams, and the
+  // standings this is read against stop at the playoffs.
+  const lg = state.sleeper.league;
+  const pws = Number(lg?.settings?.playoff_week_start) || 0;
+  const weeks = new Map([...state.season.matchups.weeks].filter(([w]) => !pws || w < pws));
+  const { teams, weeks: n, skipped } = season.allPlay(weeks);
+
+  if (!n) {
+    host.innerHTML = `<p class="pl-msg">No completed regular-season weeks to rank.</p>`;
+    return;
+  }
+
+  const list = [...teams.values()].sort((a, b) => (b.apPct ?? -1) - (a.apPct ?? -1) || (b.luck ?? 0) - (a.luck ?? 0));
+  const pct = (v) => (v == null ? '·' : v.toFixed(3).replace(/^0/, ''));
+  const rec = (w, l, t) => `${w}-${l}${t ? `-${t}` : ''}`;
+  // Luck in wins: actual wins against what the all-play rate says a team
+  // scoring like that would have won over the same games.
+  const luckWins = (r) => {
+    const g = r.w + r.l + r.t;
+    return g && r.apPct != null ? Math.round(((r.w + r.t / 2) - r.apPct * g) * 10) / 10 : null;
+  };
+
+  // Sleeper's own standings, as a check on the pairing. A median league adds
+  // a game a week against the league median, which head-to-head pairs cannot
+  // see, so the check only runs where it can be equal.
+  const median = Number(lg?.settings?.league_average_match) === 1;
+  let disagree = 0;
+  if (!median) {
+    for (const r of list) {
+      const st = (state.sleeper.rosters || []).find((x) => x.roster_id === r.id)?.settings;
+      if (st && (st.wins !== r.w || st.losses !== r.l || (st.ties || 0) !== r.t)) disagree += 1;
+    }
+  }
+
+  host.innerHTML = `<div class="pl-wrap"><table class="pl-table pl-luck">
+      <thead><tr>
+        <th class="pl-c-name">Team</th>
+        <th class="pl-c-num num">Record</th>
+        <th class="pl-c-num num">Win%</th>
+        <th class="pl-c-num num" title="Every team's score ranked against every other team's, every week">All-play</th>
+        <th class="pl-c-num num">AP%</th>
+        <th class="pl-c-num num" title="Actual wins minus the wins the all-play rate predicts over the same games">Luck</th>
+      </tr></thead>
+      <tbody>${list.map((r) => {
+        const lk = luckWins(r);
+        return `<tr${r.id === state.sleeper.myRosterId ? ' class="is-mine"' : ''}>
+          <td class="pl-c-name">${esc(teamLabel(r.id))}</td>
+          <td class="pl-c-num num">${rec(r.w, r.l, r.t)}</td>
+          <td class="pl-c-num num">${pct(r.pct)}</td>
+          <td class="pl-c-num num">${rec(r.apW, r.apL, r.apT)}</td>
+          <td class="pl-c-num num pl-pts">${pct(r.apPct)}</td>
+          <td class="pl-c-num num${lk > 0 ? ' pl-up' : lk < 0 ? ' pl-down' : ''}">${
+            lk == null ? '·' : `${lk > 0 ? '+' : ''}${lk.toFixed(1)}`}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>`;
+
+  $('#pl-meta').textContent = [
+    `All-play over ${n} completed regular-season week${n === 1 ? '' : 's'}`,
+    'Sleeper\'s matchup scores only',
+    'Luck = actual wins minus all-play expected wins',
+    skipped.length ? `week${skipped.length === 1 ? '' : 's'} ${skipped.join(', ')} skipped (a score was missing)` : null,
+    median ? 'record is head-to-head only; the league\'s median games are not in it' : null,
+    disagree ? `Sleeper's own standings differ for ${disagree} team${disagree === 1 ? '' : 's'} — it may not have processed the latest week yet` : null,
+  ].filter(Boolean).join(' · ');
+}
+
+/* trade: two sides on season points per game */
+
+const PICK_CAP = 40;
+
+function renderTrade(host) {
+  const byId = rowsById();
+  const all = rows();
+  const { give, get } = state.players.trade;
+  const minG = state.players.minGames;
+  const picked = new Set([...give, ...get]);
+  const sideOf = (which) => season.tradeSide(state.players.trade[which], byId, minG);
+  const A = sideOf('give');
+  const B = sideOf('get');
+
+  const ownerTxt = (r) => (r.owner ? (r.owner.mine ? 'yours' : r.owner.label) : 'free agent');
+
+  const sideRows = (which, side) => side.rows.map((r) => {
+    const short = side.short.includes(r.id);
+    return `<li><span class="cm-row is-static${short ? ' is-short' : ''}">
+        <span class="cm-slot num">${r.games}g</span>
+        <span class="cm-who"><span class="cm-name">${esc(r.name)}</span>
+          <span class="cm-sub">${esc(r.pos)} ${esc(r.team)} · ${esc(ownerTxt(r))}${
+            short ? ` · under ${minG} games, not counted` : ''}</span></span>
+        <span class="cm-n num">${n1(r.pts)}</span>
+        <span class="cm-n num">${n1(r.ppg)}</span>
+        <button type="button" class="tr-x" data-trade-del="${which}" data-id="${esc(r.id)}"
+                aria-label="Remove ${esc(r.name)}">×</button>
+      </span></li>`;
+  }).join('');
+
+  const sideBlock = (which, title, side) => `
+      <div class="cm-head is-flat"><h3>${title}</h3>
+        <span class="cm-cols num"><span>Pts</span><span>PPG</span><span></span></span></div>
+      ${side.rows.length ? `<ol class="cm-list">${sideRows(which, side)}</ol>`
+        : `<p class="pl-note">Add players from the list with ${which === 'give' ? 'Give' : 'Get'}.</p>`}
+      <div class="cm-sep cm-total">PPG ${side.ppg.toFixed(1)} over ${side.counted} player${side.counted === 1 ? '' : 's'}${
+        side.short.length ? ` · ${side.short.length} under ${minG} games not counted` : ''} · season ${side.pts.toFixed(1)} pts${
+        side.missing.length ? ` · ${side.missing.length} with no stats this season, not counted` : ''}</div>`;
+
+  // The comparison is between counted players only, and says so whenever
+  // anyone was left out: a side reading 0.0 because its only player is under
+  // the minimum is not a side worth nothing, and a green "+10" over it would
+  // be the confident wrong answer this view exists to avoid.
+  const delta = Math.round((B.ppg - A.ppg) * 10) / 10;
+  const short = A.short.length + B.short.length;
+  const comparable = A.counted && B.counted;
+  const verdict = !A.rows.length || !B.rows.length
+    ? 'Put players on both sides to compare.'
+    : !comparable
+    ? `Nothing to compare yet: ${A.counted ? 'the get' : 'the give'} side has no player with ${minG}+ games. Lower Min games to count them.`
+    : `You get ${delta > 0 ? '+' : ''}${delta.toFixed(1)} points per game${
+      A.counted !== B.counted
+        ? ` in a ${A.counted}-for-${B.counted}; per-game sums assume every player starts, so the side with more players reads high`
+        : ''}${short ? `, leaving out ${short} player${short === 1 ? '' : 's'} under ${minG} games` : ''}.`;
+  const tone = !comparable || short ? '' : delta > 0 ? ' is-up' : delta < 0 ? ' is-down' : '';
+
+  const pool = season.sortRows(season.filterRows(all, { q: state.players.q }), 'ppg', 'desc')
+    .filter((r) => !picked.has(r.id));
+  const poolRows = pool.slice(0, PICK_CAP).map((r) => `<li><span class="cm-row tr-pick is-static${
+      r.games < minG ? ' is-short' : ''}">
+      <span class="cm-slot num">${r.games}g</span>
+      <span class="cm-who"><span class="cm-name">${esc(r.name)}</span>
+        <span class="cm-sub">${esc(r.pos)} ${esc(r.team)} · ${esc(ownerTxt(r))}</span></span>
+      <span class="cm-n num">${n1(r.ppg)}</span>
+      <span class="tr-add">
+        <button type="button" data-trade-add="give" data-id="${esc(r.id)}" aria-label="Give ${esc(r.name)}">Give</button>
+        <button type="button" data-trade-add="get" data-id="${esc(r.id)}" aria-label="Get ${esc(r.name)}">Get</button>
+      </span>
+    </span></li>`).join('');
+
+  host.innerHTML = `<div class="pl-compare">
+      <div class="cm-side">
+        <p class="tr-verdict${tone}">${esc(verdict)}
+          ${picked.size ? '<button type="button" class="tr-clear" data-trade-clear>Clear</button>' : ''}</p>
+        ${sideBlock('give', 'You give', A)}
+        ${sideBlock('get', 'You get', B)}
+      </div>
+      <div class="cm-side">
+        <div class="cm-head"><h3>Players · by season points per game</h3></div>
+        ${poolRows ? `<ol class="cm-list">${poolRows}</ol>` : '<p class="pl-note">No player matches that search.</p>'}
+        ${pool.length > PICK_CAP ? `<p class="pl-note">${pool.length - PICK_CAP} more — search to narrow.</p>` : ''}
+      </div>
+    </div>`;
+
+  $('#pl-meta').textContent = [
+    `Season through week ${state.season.through}, points per game`,
+    `players under ${minG} game${minG === 1 ? '' : 's'} listed but not counted`,
+    scoringNote(),
+  ].join(' · ');
+}
+
+function renderTool(host) {
+  const m = state.players.mode;
+  // Each tool writes its own meta line only once it can draw; until then the
+  // previous mode's would otherwise describe numbers that are not on screen.
+  $('#pl-meta').textContent = '';
+  if (m === 'bench') renderBench(host);
+  else if (m === 'luck') renderLuck(host);
+  else renderTrade(host);
+}
+
 export function render() {
   const host = $('#pl-table');
   if (!host) return;
 
   syncControls();
 
-  // Both halves of the view read the same rows; only the arrangement differs,
-  // so the loading and error states below are shared and land in whichever
+  // Every arrangement reads the same rows; only the layout differs, so the
+  // loading and error states below are shared and land in whichever
   // container is on screen.
-  const compare = state.players.mode === 'compare';
+  const mode = state.players.mode;
+  const compare = mode === 'compare';
+  const tool = TOOLS.has(mode);
   const cmp = $('#pl-compare');
-  host.hidden = compare;                     // #pl-table is itself the .pl-wrap
+  const toolEl = $('#pl-tool');
+  host.hidden = compare || tool;             // #pl-table is itself the .pl-wrap
   if (cmp) cmp.hidden = !compare;
+  if (toolEl) toolEl.hidden = !tool;
   const place = (html) => {
-    if (compare && cmp) cmp.innerHTML = html;
+    if (tool && toolEl) toolEl.innerHTML = html;
+    else if (compare && cmp) cmp.innerHTML = html;
     else host.innerHTML = html;
     $('#pl-meta').textContent = '';
   };
@@ -329,6 +752,7 @@ export function render() {
   }
 
   if (compare) { renderCompare(); return; }
+  if (tool) { if (toolEl) renderTool(toolEl); return; }
 
   const all = scoped();
   const filtered = season.filterRows(all, state.players);
@@ -355,10 +779,16 @@ function syncControls() {
   // ownership from the two columns, so those two controls would be controls
   // that control nothing. The minimum-games control is the opposite: it only
   // means anything once a free agent is being judged as a replacement.
+  // The season tools say what they read in their own meta line: bench and luck
+  // are whole-league, completed-weeks views with no filter that applies, and
+  // trade ranks on season per-game whatever the scope chip says.
+  const tool = TOOLS.has(p.mode);
   const show = (sel, on) => { const el = $(sel); if (el) el.hidden = !on; };
-  show('#pl-pos', !compare);
-  show('#pl-own', !compare);
-  show('#pl-min', compare);
+  show('#pl-pos', !compare && !tool);
+  show('#pl-own', !compare && !tool);
+  show('#pl-scope', !tool);
+  show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck');
+  show('#pl-min', compare || p.mode === 'trade');
 
   const min = $('#pl-min-n');
   if (min && min.value !== String(p.minGames)) min.value = String(p.minGames);
@@ -428,6 +858,44 @@ export function wire() {
     const mode = e.target.closest('[data-mode]');
     if (mode) { state.players.mode = mode.dataset.mode; render(); return; }
 
+    const bweek = e.target.closest('[data-bweek]');
+    if (bweek) {
+      state.players.benchWeek = Number(bweek.dataset.bweek);
+      render();
+      // Stacked (a phone), the lineup is under all the weeks and the tap
+      // would change nothing on screen. Read from the layout itself rather
+      // than a third copy of the phone media query.
+      const sides = document.querySelectorAll('#pl-tool .cm-side');
+      if (sides.length === 2 && sides[1].offsetTop > sides[0].offsetTop) {
+        sides[1].scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+      return;
+    }
+
+    const add = e.target.closest('[data-trade-add]');
+    if (add) {
+      const t = state.players.trade;
+      const id = add.dataset.id;
+      // One player on one side: adding him to the other moves him.
+      t.give = t.give.filter((x) => x !== id);
+      t.get = t.get.filter((x) => x !== id);
+      t[add.dataset.tradeAdd].push(id);
+      render();
+      return;
+    }
+    const del = e.target.closest('[data-trade-del]');
+    if (del) {
+      const t = state.players.trade;
+      t[del.dataset.tradeDel] = t[del.dataset.tradeDel].filter((x) => x !== del.dataset.id);
+      render();
+      return;
+    }
+    if (e.target.closest('[data-trade-clear]')) {
+      state.players.trade = { give: [], get: [] };
+      render();
+      return;
+    }
+
     const slot = e.target.closest('[data-slot]');
     if (slot) { state.players.slot = Number(slot.dataset.slot); render(); return; }
 
@@ -478,6 +946,13 @@ export function wire() {
 // cannot see a race it was never told about.
 export function onSleeperChange() {
   invalidate();                               // ownership, at minimum
+  // A different league has different matchups. A fresh object also orphans
+  // any load in flight for the old league, which then discards its result.
+  const mu = state.season.matchups;
+  const held = mu.loadingKey || mu.key;
+  if (held && !held.startsWith(`${state.sleeper.leagueId}:`)) {
+    state.season.matchups = { key: null, loadingKey: null, weeks: new Map(), loading: false, error: null };
+  }
 
   const tag = season.rulesTag();
   if (state.season.loaded && state.season.rulesTag !== tag) {

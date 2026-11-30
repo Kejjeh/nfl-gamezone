@@ -111,6 +111,13 @@
     <div class="pl-chips" id="pl-mode" role="group" aria-label="Arrangement">
       <button type="button" data-mode="table" aria-pressed="true">Table</button>
       <button type="button" data-mode="compare" aria-pressed="false">Compare</button>
+      <!-- Season tools. Bench: the lineup started against the best one the
+           roster allowed, per week. Luck: every team's score ranked against
+           the whole league each week, beside its real record. Trade: two
+           sides compared on season points per game. -->
+      <button type="button" data-mode="bench" aria-pressed="false">Bench</button>
+      <button type="button" data-mode="luck" aria-pressed="false">Luck</button>
+      <button type="button" data-mode="trade" aria-pressed="false">Trade</button>
     </div>
 
     <div class="pl-chips" id="pl-scope" role="group" aria-label="Scope">
@@ -152,6 +159,7 @@
   <div class="pl-meta" id="pl-meta" role="status"></div>
   <div class="pl-wrap" id="pl-table"></div>
   <div class="pl-compare" id="pl-compare" hidden></div>
+  <div class="pl-tool" id="pl-tool" hidden></div>
 </section>
 
 <!-- Phone navigation. A phone cannot show three panes at once, so it shows
