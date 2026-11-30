@@ -96,16 +96,14 @@ async function loadStarters(weeks) {
   return { all, mine };
 }
 
-// The weeks that are over: before Sleeper's transaction week, which flips on
-// the Tuesday after Monday night. `display_week` is not enough - on a Sunday
-// it is the week in progress, and its Monday night players have no stats row
-// yet, which pairs() would read as a zero they scored. The week the season's
-// files were READ counts too: a map loaded on Monday night is still missing
-// those players on Tuesday, whatever Sleeper says the week is now.
-async function finishedWeeks() {
-  const { week } = await season.nflWeeks();
-  const limit = Math.min(week, state.season.txWeek || 0);
-  return [...state.season.weeks.keys()].filter((w) => w < limit).sort((a, b) => a - b);
+// The weeks that are over, by the same rule the Bench and Luck tools use
+// (season.completedWeeks): before Sleeper's transaction week as it stood when
+// the season's files were READ, and no later than display_week. A map loaded
+// on a Monday night has no row for the Monday-night players, whatever Sleeper
+// says the week is now, and pairs() would read each of them as a zero.
+function finishedWeeks() {
+  const s = state.season;
+  return season.completedWeeks({ through: s.through, nflWeek: s.nflWeek, weeks: s.weeks });
 }
 
 // Projections and actuals must be scored under one set of rules. The season
@@ -118,7 +116,7 @@ export async function ensure() {
   // A new key (rules, league or weeks changed) restarts the load; the old
   // loop sees st.key move and stops writing.
   if (!state.season.loaded || !rulesAgree()) return;
-  const weeks = await finishedWeeks();
+  const weeks = finishedWeeks();
   const set = season.settings();
   const tag = season.rulesTag();
   const key = `${tag}:${state.sleeper.leagueId || '-'}:${state.sleeper.myRosterId ?? '-'}:${weeks.join(',')}`;

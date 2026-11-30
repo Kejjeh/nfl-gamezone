@@ -59,6 +59,8 @@
         <line x1="3" y1="14" x2="21" y2="14"></line>
         <line x1="10" y1="9" x2="10" y2="20"></line>
       </svg>
+      <!-- Waiver alerts: free agents who beat a starter (players.js). -->
+      <span class="view-badge" id="btn-view-badge" hidden></span>
     </button>
 
     <button type="button" class="icon-btn" id="btn-panel" aria-label="Toggle stats panel"
@@ -111,6 +113,13 @@
     <div class="pl-chips" id="pl-mode" role="group" aria-label="Arrangement">
       <button type="button" data-mode="table" aria-pressed="true">Table</button>
       <button type="button" data-mode="compare" aria-pressed="false">Compare</button>
+      <!-- Season tools. Bench: the lineup started against the best one the
+           roster allowed, per week. Luck: every team's score ranked against
+           the whole league each week, beside its real record. Trade: two
+           sides compared on season points per game. -->
+      <button type="button" data-mode="bench" aria-pressed="false">Bench</button>
+      <button type="button" data-mode="luck" aria-pressed="false">Luck</button>
+      <button type="button" data-mode="trade" aria-pressed="false">Trade</button>
       <!-- How far Sleeper's pre-game projections were from the points scored
            (js/projacc.js, js/projacc-view.js). -->
       <button type="button" data-mode="proj" aria-pressed="false">Proj</button>
@@ -152,10 +161,11 @@
     </label>
   </div>
 
+  <div class="pl-alerts" id="pl-alerts" hidden></div>
   <div class="pl-meta" id="pl-meta" role="status"></div>
   <div class="pl-wrap" id="pl-table"></div>
   <div class="pl-compare" id="pl-compare" hidden></div>
-  <div class="pl-wrap" id="pl-proj" hidden></div>
+  <div class="pl-tool" id="pl-tool" hidden></div>
 </section>
 
 <!-- Phone navigation. A phone cannot show three panes at once, so it shows

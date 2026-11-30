@@ -198,7 +198,7 @@ files and not in projections, so a projected defence is slightly under.
 
 ### Tests
 
-`tools/winprob-test.mjs` — 150 checks, offline, in CI. Eight held-out
+`tools/winprob-test.mjs` — 274 checks, offline, in CI. Eight held-out
 snapshots from the study, each carrying the probability gridiron's own
 implementation produced, reproduce to within 2×10⁻⁴ against a ±5×10⁻⁴ bar; the
 rest covers the clock, the projection mapping, out tags and the arithmetic the
@@ -208,7 +208,180 @@ week read 50%, removing the `f` shrink, nudging `k` to the training argmin —
 were each caught. The other 41 cover the header's side of it: a lineup
 with an empty slot, a bye, an Out tag, a live clock and an unprojected starter
 becomes the right `f` and points for each, and the pre-game caption carries no
-digit at any probability.
+digit at any probability. The last 61 cover start/sit and lineup holes (below);
+eleven more mutations there — a QB allowed in FLEX, an unknown slot guessed
+at, a locked starter swapped out, a locked or Out bench player offered, a slot
+list that does not line up accepted, the ranking reversed, a pre-game swap
+given a number, an Out starter missed, a kicked-off one flagged — were each
+caught. The last 63 cover the matchup preview (below) and the pre-game
+share fix that came with it.
+
+### Start/sit and lineup holes
+
+**Status: in the header, built and tested offline; not yet seen against a real
+league.** Both reuse the model above and fetch nothing new.
+
+**Lineup holes.** A starter who will score nothing this week while there is
+still time to act: an empty slot (`"0"`), a player with no game (a bye, or a
+team the scoreboard does not carry), or one Sleeper tags Out, IR, Doubtful or
+Inactive (`isOut()`, from the `injury_status` the projections fetch already
+carries). Once his game has kicked off Sleeper has locked him, so he stops
+being flagged; and a week with no game left to kick off flags nothing. The
+header shows a warning button naming the hole (or the count), and one desktop
+notification goes out per player — or per empty slot — per week, remembered
+in localStorage across reloads. It is only marked sent once a notification was
+actually shown (`alerts.notify()` now says whether it was), so turning
+notifications on later still delivers it once, and a browser that allows
+notifications only from a service worker records nothing it never showed.
+Doubtful counts as out here because it does in the model (`isOut()`); the
+notification names the tag rather than claiming he will not play.
+
+**Start/sit.** The same button (it reads "Start/sit" when nothing is wrong)
+opens a list of every legal single swap: a bench player whose game has not
+kicked off and who is not out, into any lineup slot that has not locked and
+whose `roster_positions` label accepts his position. FLEX is RB/WR/TE,
+SUPER_FLEX adds QB, WRRB_FLEX is RB/WR, REC_FLEX is WR/TE, IDP_FLEX is
+DL/LB/DB; any other label takes only its own position, and a label the table
+has never seen is matched exactly rather than guessed. The bench is the
+week's matchup `players` minus the starters, IR (`reserve`) and taxi. Each
+swap is P(win) with that one starter's terms replaced; the list is the swaps
+that help, biggest first, with a count of the ones that would not.
+
+Pre-game the list is **order only**: each row says "helps" and the panel says
+why there is no number — the same rule as the caption. Live it is whole
+percentage points of win chance ("+7 pts", "under 1 pt"). If the slot labels
+do not line up one-to-one with the lineup, it refuses and says so instead of
+ranking swaps against someone else's slots.
+
+Known limits: eligibility uses each player's primary position from the slim
+player cache, so a player Sleeper lists at two positions is offered only at
+his first. Free agents are not considered — that is the Players view's
+Compare mode. Checked in the browser against a synthetic league built from
+real week-12 player ids and projections, at desktop, 375×812 and 812×375; it
+has not been run against a connected league.
+
+### Matchup preview
+
+**Status: in the header, built and tested offline; not yet seen against a real
+league.** The "Lineups" pill beside start/sit (☰ on a phone) opens both
+lineups side by side, slot by slot. It fetches nothing: every number is
+already on the page for the header's forecast.
+
+Each starter shows his projection under the league's rules (the same
+`projectedPoints()` the forecast uses, aliases and all, or "no proj" when
+Sleeper has no row for him), his injury tag, and his game: kickoff time before
+it starts, "playing" or "played" with Sleeper's own points for him so far
+after. The totals at the top are Sleeper's `matchups` points, the same numbers
+as the header; nothing is summed from the starters.
+
+The Out/bye/empty warnings are `lineupHoles()`, the check the header runs on
+your lineup, run on your opponent's too, under the same rule: only while the
+player has not kicked off and some game is still to start. The three starters
+on each side who swing the result most are marked from `swing()`. Before
+kickoff they are a rank and a word ("swings it most", "swings it") and the
+panel says why there is no number; live, whole points of win chance.
+
+Building it turned up a pre-game bug in the header: `shareToCome()` counted an
+Out starter's projection in the total but never as still to come, so two Out
+starters before any kickoff pushed the forecast out of the pre-game bucket and
+the caption read "69% to win". No-game starters, and Out starters who have
+not kicked off, are now outside both sums; one tagged Out after he played
+stays in.
+
+Known limits: slot names are left off (and the panel says so) if the league's
+slot list does not line up with both lineups. The opponent's bench is not
+shown. Checked in the browser against a synthetic league over a pinned week
+with games set pre-game, live and final, at desktop, 375×812 and 812×375; it
+has not been run against a connected league.
+
+## Playoff odds
+
+The stats panel's **Playoffs** tab appears once a league is connected. It shows
+the standings with three numbers beside each team: P(makes the playoffs),
+P(first-round bye) and P(finishes first). It is a Monte Carlo of the rest of
+the regular season, built in `js/playoffs.js` and drawn by `js/playoffs-ui.js`.
+
+**Method (the owner's choice).** Each team's score in each remaining week is
+drawn from its own season so far. Projections are not used. The weeks
+already played use Sleeper's `matchups` `points`, never a recomputed number.
+
+**What it reads.** It reads `league.settings`, `/rosters` and `/matchups/<w>`
+for every regular-season week, about 16 requests of about 2 KB each. It
+loads when the tab opens and then at most hourly, or when you press Refresh.
+
+### What was measured (2026-11-30)
+
+- **Future weeks are already paired.** `/matchups/<w>` for weeks not yet
+  played returns every roster with its `matchup_id` and `points: 0`, through
+  the playoff weeks. The remaining schedule is read from there.
+- **The record rebuilds exactly.** Wins, losses, ties and points for were
+  rebuilt from `matchups` over weeks 1 to `last_scored_leg`. They matched
+  every roster's `settings` on 48 teams in four public 2026 leagues: 10, 12
+  and 14 teams, plus a 12-team league with the median game
+  (`league_average_match: 1`). The median game is booked as one more result
+  against the midpoint of the week's two middle scores. `buildSeason()`
+  repeats this check on every load. If the check fails, the tab refuses and
+  names the rosters that disagree.
+- **A week counts once Sleeper books it.** That happens when
+  `last_scored_leg` moves, which is also when the roster W/L moves (on
+  Tuesday). On 2026-11-30, week 12 already had points, but `last_scored_leg`
+  was 11 and the rosters still showed 11 games.
+- **Seeding is wins, then points for.** Three finished 2025 six-team brackets
+  all seeded this way, with seeds 1-2 on a bye. One had a four-way tie at 9
+  wins, ordered exactly by points for. No league exposes a tiebreak setting.
+- **The format comes from `playoff_week_start` and `playoff_teams`.** The
+  regular season ends the week before `playoff_week_start`. If either field
+  is missing or 0, the tab says so. Of 17 leagues measured, 6 had no
+  playoffs set.
+
+### Fail loud, never guessed
+
+- **Missing playoff fields.** If either field is missing, the tab shows the
+  reason instead of odds.
+- **Divisions.** These are refused, because how Sleeper seeds division
+  winners has not been measured.
+- **`playoff_seed_type` other than 0.** Also refused, for the same reason.
+- **Byes.** Byes come from a measured table: 6 teams get 2, and a
+  power-of-two bracket gets none. For any other size the bye column is
+  dropped and the caption says why.
+- **Bad schedule data.** These are all errors:
+  - a missing week;
+  - a matchup with more or fewer than two teams;
+  - a roster with no `matchup_id`;
+  - fewer than two booked weeks for any team.
+- **Rounding.** A probability shows as 100% or 0% only when every simulation
+  agreed. Otherwise it shows >99% or <1%, never rounded into a clinch. The
+  caption also says that 100% is not a mathematical clinch.
+
+### Open choices (issue #9)
+
+The defaults are stated in the tab's caption. Each one is awaiting the
+owner's call, with its measured effect in
+[issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
+
+| Choice | Default | Measured effect of the alternative |
+|---|---|---|
+| Score distribution | normal(mean, SD) of the team's booked weeks | resampling its own scores moves P(playoffs) by up to 5.7 pts |
+| Tiebreak | points for | decides the last spot in 48-65% of simulations |
+| Simulations | 10,000, seeded, 32-72 ms | 100,000 moves any P(playoffs) by at most 0.9 pts |
+| Week in progress | simulated whole until booked | conditioning on points so far would reuse `winprob.js` |
+
+### Tests
+
+`node tools/playoffs-test.mjs` runs offline with a fixed seed, on hand-built
+leagues small enough to check on paper:
+
+- A clinched team reads exactly 100%, and an eliminated team exactly 0%.
+- In a symmetric eight-team league, the odds sum exactly to 6 spots, 2 byes
+  and 1 top seed, and each team is within 2 pts of 6/8, 2/8 and 1/8.
+- Median games are booked as Sleeper books them.
+- Every refusal names its cause.
+
+The rosters' records in the fixtures are typed by hand, not derived, so the
+cross-check is tested against an independent answer. Each of five planted
+bugs makes the test fail: an off-by-one cut, the tiebreak reversed, the
+median dropped, the record check disabled, and ties not counted as half a
+win. The test runs in `npm test` and in CI.
 
 ## The season player table
 
@@ -276,6 +449,110 @@ Both sides are ranked by **season** points per game however the Pts column is
 scoped, because a waiver claim is about the rest of the season rather than the
 week just gone. When a week is selected the meta line says so.
 
+### Waiver alerts
+
+A free agent is flagged when his **season points per game** beat the weakest
+starter in any slot that could take him - Compare mode's basis exactly, with
+Compare's **Min games** applied to the free agent and nothing new to set. An
+empty slot, or a starter with no stats row, counts as zero, as it does in
+Compare; a tie is not an upgrade. Each free agent is flagged once, against his
+weakest eligible starter, biggest gap first. The top three sit in a short list
+above the meta line in every mode, and tapping one opens Compare on the
+starter it beats. The count rides on the table button in the header (`9+`
+above nine), so it is seen from the feed. With no league, no lineup or no
+season loaded yet, there is no badge rather than a 0.
+
+So that the badge is right before the view is ever opened, **a connected
+league now loads the season in the background**, four seconds after the feed's
+first polls. Scored weeks are cached, so after the first load that is the
+current week's file and the trending list. Without a league nothing loads
+until the view opens, as before.
+
+With desktop notifications on (Settings), new alerts are announced once per
+player per waiver week (Sleeper's transaction week), recorded per league and
+week in `localStorage` (`waiverSeen:` keys). Nothing is recorded while
+notifications are off, so turning them on later still announces.
+
+**Trending** is Sleeper's free
+`/players/nfl/trending/add?lookback_hours=24&limit=100`, shown as a muted
+`▲rank` beside the player in the table, in Compare's free-agent list and in
+the alerts. It is adds across *every* Sleeper league, so it is context and
+never changes who is flagged or the order. Measured 2026-11-30: CORS open;
+`[{ player_id, count }]` most-added first, team defences as bare abbreviations
+(6 of the top 100); `limit` defaults to 25 and is **capped at 100** (200 and
+1000 both return 100); `lookback_hours` defaults to 24 (identical list to
+`=24`), and a non-number is silently ignored; 100 rows are 3.5 KB, 0.8 KB
+gzipped; the CDN serves it with `s-maxage=600`, so it is cached ten minutes
+here too. A payload in any other shape throws and the strip says trending is
+unavailable, rather than reading as "nobody is trending".
+
+### Bench, Luck and Trade
+
+Three more modes sit beside Table and Compare. All three read only **completed
+weeks**: those before Sleeper's transaction week, capped at `display_week`.
+A week still being played would read as a bad week.
+
+**Bench: points left on the bench.** For each completed week, the lineup you
+started against the best legal lineup your roster *that week* allowed. The
+roster comes from that week's `matchups` entry (`players`), not today's roster.
+The two numbers come from different places, on purpose:
+
+- **Started** is Sleeper's own `points` for your roster that week. It is never
+  a sum of starters.
+- **Best** scores every rostered player with the same weekly dot product as the
+  table, under the league's settings unmerged, and finds the best lineup
+  exactly. A greedy fill goes wrong when two flex kinds overlap without
+  nesting (`WRRB_FLEX` and `REC_FLEX`). So the search is over how many players
+  of each position start, which is a few thousand combinations at most, with
+  Hall's condition deciding whether those counts fit the slots. A slot is left
+  empty only when nobody eligible exists; a negative scorer still fills it,
+  because the comparison is with a lineup you could actually have set.
+
+Starters are summed anyway, as a **check**. If the starters' sum differs from
+Sleeper's `points` by more than a cent (a stat correction since the file was
+cached, say), the two numbers are on different bases. The week then shows
+**?**, explains why, and is left out of the season total. The same happens when
+a player who scored can't be placed in a slot because he has no current
+position, which happens when he is no longer in Sleeper's active-player
+dictionary: the best lineup could have used him, so the figure would only be a
+floor. The season line says how many weeks were left out. Picking a week shows
+that week's best lineup with **BN** on everyone who was on your bench, then the
+starters who lost their places. A week where the best lineup would have beaten
+the opponent's real score says *best lineup wins*.
+
+Two limits come from the data, not the code. A week's `players` includes IR
+and taxi, and Sleeper records no week-by-week history of either, so a bench
+pick who is on IR or taxi *today* is marked "may not have been startable"
+rather than dropped. Dropping him by today's status would be wrong for every
+earlier week. And the player dictionary holds one position per player, so a
+starter at a position no slot here accepts flags the week rather than
+silently lowering the best lineup.
+
+**Luck: the all-play record.** Each completed regular-season week (before
+`playoff_week_start`), every team's Sleeper score is ranked against every other
+team's. The resulting all-play record and rate sit beside the head-to-head
+record the real schedule gave. **Luck** = actual wins minus the wins the
+all-play rate predicts over the same games, so +1.3 means about one more win
+than the team's scoring earned. Scores are compared in whole cents, so float
+noise cannot split a tie. A week with any missing score is skipped whole and
+named; ranking around the gap would give every other team a free all-play win.
+As a check, the head-to-head record is compared with Sleeper's own standings,
+and the meta line names how many teams differ. Leagues with median games are
+the exception: there, Sleeper's record includes a game a week that pairs
+cannot see, so the check doesn't run and the meta line says the record is
+head-to-head only.
+
+**Trade.** Search any player, rostered or free, and add him to *You give* or
+*You get*. Each side is valued like Compare mode: season points per game,
+because a trade is about the rest of the season. Each side shows games, season
+points and per-game totals. **Minimum games** applies. A player under it is
+listed and greyed and named in the side's total line, but not counted in the
+per-game sum, because a two-game sample doesn't measure the rest of a season.
+In an uneven trade (2-for-1), the line says the per-game sum assumes every
+player starts, so the side with more players reads high. The verdict needs a
+counted player on both sides, and it isn't coloured while anyone is left out.
+The view doesn't tell you whether to accept.
+
 ### Fantasy points are a dot product
 
 Sleeper publishes per-week stat files for every player, and names their fields
@@ -334,12 +611,16 @@ The table's figure is his actual production. Compare per week, not per season.
 
 | Call | Gzipped | When |
 |---|---|---|
-| `/stats/nfl/regular/2026/{week}` | 67 KB | once per week of the season, on first open |
+| `/stats/nfl/regular/2026/{week}` | 67-70 KB | once per week of the season, on first open - or in the background once a league is connected (waiver badge) |
+| `/players/nfl/trending/add?lookback_hours=24&limit=100` | 0.8 KB | with a league connected; cached ten minutes, re-asked on the ten-minute roster poll |
 | `/state/nfl` | 0.1 KB | once, cached 5 minutes |
 | `/league/{id}/rosters` | 1.9 KB | already fetched for the dashboard |
+| `/league/{id}/matchups/{week}` | not measured | once per completed week, the first time Bench or Luck opens; slimmed to five fields and cached a week, the newest finished week six hours (`mu:` keys) |
 
 About 600 KB on first open, which is why it loads when the view is first opened
-rather than at boot — the live feed never needs any of it. Weeks before the
+rather than at boot — the live feed never needs any of it. The exception is a
+connected league, where the waiver badge needs it: then it loads in the
+background a few seconds after boot. Weeks before the
 current one are final and cached for a week; the current one gets two minutes.
 
 The raw payloads are never stored. Nine of them is 4.8 MB against a ~5 MB
@@ -746,6 +1027,98 @@ empties the feed with no visible cause is indistinguishable from a broken app.
 `◆ 3` for your opponent's. The rail is the surface you scan to decide where to
 look, and without these it said nothing about your team.
 
+## League history
+
+A **History** tab sits in the stats panel once a league is connected. It walks
+Sleeper's `previous_league_id` chain back through every past season of the
+league and shows three views:
+
+- **Records**: seasons, W-L(-T), win percentage, regular-season points for and
+  titles per manager, all time.
+- **Head-to-head**: a grid of every manager against every other, from every
+  regular-season game and every winners-bracket game. A cell is the row's
+  record against the column; on a desktop, hovering it shows the points each
+  way and how many of the games were playoff games.
+- **Champions**: each season's champion and runner-up.
+
+Only finished seasons are counted. The season in progress has its own tabs.
+Once it ends, the connected league counts as the newest finished season
+straight away, without waiting for the league to renew.
+The logic is `js/history.js` and the tab is `js/history-ui.js`.
+
+### A manager is a Sleeper account, not a team or a roster
+
+Measured on 2026-11-30 across 20 finished seasons in 8 public league chains
+(never this league):
+
+| Candidate key | What happened between consecutive seasons |
+|---|---|
+| team name | changed for **129 of 229** returning managers |
+| `roster_id` | moved for the same manager in **2 of 229** pairs, and was held by a **different** owner in **14 of 241** |
+| `user_id` | the identity itself. Every roster owner was in its league's user list (0 missing) |
+
+A `roster_id` join fails both ways: it splits one manager in two, and it hands
+one person's seasons to someone else. So results are filed under the roster's
+`owner_id`. A roster with no owner (1 in 28 seasons) gets a key made from its
+league and roster number, which no person can share. It shows as "Unowned
+roster N (year)" with a *no owner* tag. A manager who is not in the current
+league is still listed, with a *left* tag. Neither is ever merged into someone
+else.
+
+### Where each number comes from
+
+- **Wins, losses, ties and points for** are the roster's own `settings`, that
+  is, Sleeper's final standings. Rebuilt from the regular-season matchups they
+  agree on W/L/T for **244 of 244** team-seasons, median leagues included.
+  Points for agree on 242 of 244, so Sleeper's own figure is used.
+  `tools/history-audit.mjs` repeats the W/L check live.
+- **Champion and runner-up** are the winner and loser of the winners-bracket
+  game with `p === 1`. That agreed with the league's own
+  `metadata.latest_league_winner_roster_id` on **20 of 20** seasons. If they
+  ever disagree, the tab says so.
+- **Head-to-head** pairs the regular season by `matchup_id`. For the playoffs
+  the bracket says who met whom, and the weeks' matchups give the score. Round
+  `r` is played in week `playoff_week_start + r - 1`. With
+  `playoff_round_type: 1` the final spans that week and the next, and the two
+  are summed. All 154 bracket games measured paired up this way. The
+  bracket's winner decides a playoff game, so a tie on points goes to the team
+  Sleeper advanced (the higher seed). A tied regular-season game is a tie. Round type 2
+  (every round two weeks) was not seen, so those playoff games are left out
+  with a note instead of guessed. Losers-bracket games are not counted.
+- A median league's extra game each week is against no manager, so it is in
+  the standings and not in the grid.
+
+Anything that cannot be paired, such as a matchup with three rosters, a score
+that is not a number, or a missing week, is left out and counted in a note
+under the tab. A user who owns two rosters in one season, or a roster with no
+wins or losses, stops that season with an error. A season that fails to load
+stops the walk, because the link to the season before it lives in the one that
+failed. Nothing that failed is cached, and neither is a season that loaded
+with a note: an empty week may be a transient fault, and a year is too long to
+keep one. A **Retry** button appears after a failure.
+
+### What it costs
+
+About **21 calls and 44 KB gzipped per finished season** (138 KB raw):
+`/league/{id}`, `/rosters`, `/users`, `/winners_bracket`, and `/matchups/{w}`
+for every regular and playoff week. Measured over the same 20 seasons: 428
+calls, 883 KB gzipped. A five-season league costs about 220 KB the first time
+the tab opens. It loads only then, never at boot.
+
+A finished season never changes, so each one is reduced to about **11 KB**
+(teams, games, champion, notes) and kept in `localStorage` for a year under
+`hist:v1:<league_id>`. Every later open costs no request. The raw payloads are
+never stored.
+
+### Known limits
+
+- A roster whose ownership changed mid-season is credited entirely to its
+  owner at the season's end. Sleeper keeps only the final `owner_id`.
+- Co-owners are not credited. The roster's results go to its primary owner.
+  A manager who is now a co-owner in the league is not tagged *left*.
+- A manager is named by their current display name if they are still in the
+  league, and otherwise by the name in their most recent season.
+
 ## The day's plays
 
 Each game's play log is pulled **whole once, then tailed**. The tail alone is a
@@ -1145,7 +1518,8 @@ new plays are announced without stealing focus.
 
 Your Sleeper username, your settings and your bets live in this browser's
 `localStorage`. They are never committed, and nothing goes anywhere except
-Sleeper's and ESPN's own public APIs.
+Sleeper's and ESPN's own public APIs. The History tab keeps past seasons'
+scores and your leaguemates' display names there too, in the same browser.
 
 Two things to know if you switch on phone alerts:
 
