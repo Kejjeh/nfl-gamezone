@@ -56,7 +56,7 @@ npm test                                        # runs all five
 | `js/alerts.js` | WebAudio chimes, flash, desktop notifications |
 | `js/bets-core.js`, `js/bets.js`, `js/bets-ui.js` | bet tracking: pure settlement logic incl. the frozen-settlement record (tested by `tools/bets-test.mjs`), state, UI |
 | `js/push.js` | web-push subscription for the Home Screen app (iOS 16.4+) |
-| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only |
+| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only. `src/lineup.js` is the lineup-lock reminder's pure half (kickoff windows, the lead time, who counts as a problem, the words); it imports `isOut` from `js/winprob.js` |
 | `ios/gamezone-widget.js` | Scriptable lock/home-screen widget (matchup, not a play feed) |
 | `tools/` | `bets-test.mjs`, `worker-test.mjs`, `vapid-keygen.mjs`, widget preview/scenario harnesses |
 
@@ -271,6 +271,21 @@ npm test                                        # runs all five
   push, not the last poll - that is what makes one swing one push. The Worker
   reads position, team and injury off Sleeper's projection rows, not the player
   dictionary; `worker-test.mjs` checks the live rows still carry them.
+- **The lineup-lock reminder never sends an all-clear and never sends on a
+  failed check.** `worker/src/lineup.js` decides; `lockTick()` in
+  `worker/src/index.js` fetches. A device is marked done for a window only
+  after a check that succeeded (pushed or clean), so a Sleeper or ESPN
+  failure is retried next minute and shows on `/health` as
+  `lock.last.outcome: "failed"`. "Out" is `isOut()` from `js/winprob.js` -
+  do not grow a second list. A bye is "his team has no game on the week's
+  scoreboard", which works because bye players still have projection rows
+  with their team (measured week 13, 2026); bye *defences* have no row, so a
+  starter id that is a team abbreviation stands in for one. A starter with no
+  row is named "could not check", never skipped. Windows group kickoffs under
+  90 minutes apart (`WINDOW_GAP_MIN`). `LOCK_LEAD_MIN` in `wrangler.toml` is
+  the owner's call, not a constant to tune; an unreadable one switches the
+  feature off and `/health` names it. Deciding whether a window is due uses
+  only the scoreboard, so a quiet tick still costs no KV - keep it that way.
 - `worker/dist/gamezone-push.bundle.js` is generated (`node tools/bundle-worker.mjs`);
   never hand-edit it, and check a rebuild with `GZ_WORKER=bundle node tools/worker-test.mjs`.
 - Secrets: the push Worker's VAPID private key. `tools/vapid-keygen.mjs` writes it to `worker/.vapid-private.json` (gitignored); it belongs only in the Worker as `wrangler secret` `VAPID_PRIVATE_JWK`, and the local file is deleted afterwards (`worker/README.md`). Never commit, print or paste it. The user's Sleeper username lives in browser localStorage (`gamezone:` prefix); never commit one.

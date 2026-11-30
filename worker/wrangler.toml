@@ -36,6 +36,15 @@ SWING_HIGH = "70"
 SWING_MOVE = "20"
 SWING_COOLDOWN_MIN = "3"
 
+# Lineup-lock reminders (src/lineup.js): one push this many minutes before
+# each kickoff window (Thursday, Sunday early/late/night, Monday, and any
+# other slot on the scoreboard) naming every starter who is Out/IR, on a bye,
+# on no team, or an empty slot. Nothing is sent when the lineup is clean.
+# YOUR CALL: 60 lands after most inactive lists (about 90 minutes before
+# kickoff) and leaves time to swap. Whole minutes, 5 to 720, or "off". Any
+# other value switches reminders OFF and /health names it.
+LOCK_LEAD_MIN = "60"
+
 # VAPID_SUBJECT is NOT here on purpose. The spec wants a mailto: a push
 # service can reach you at, and this file is committed to a public repo, so
 # it goes in as a secret instead:
