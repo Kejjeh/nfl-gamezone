@@ -78,6 +78,9 @@ export function notifyEnabled() {
   return !!state.settings.notify && notifySupported() && Notification.permission === 'granted';
 }
 
+// Returns whether a notification was actually shown, for callers that send
+// each warning only once (matchup.js) and must not record one that never
+// appeared.
 export function notify(title, body) {
   if (!state.settings.notify || !notifySupported()) return false;
   if (Notification.permission !== 'granted') return false;
