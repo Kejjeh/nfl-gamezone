@@ -12,6 +12,7 @@ import * as season from './season.js';
 import * as store from './store.js';
 import * as alerts from './alerts.js';
 import * as projView from './projacc-view.js';
+import * as dvpUi from './defvpos-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -411,7 +412,9 @@ async function ensureTrending() {
 
 /* ---------- season tools: bench, luck, trade ---------- */
 
-const TOOLS = new Set(['bench', 'luck', 'trade', 'proj']);
+// 'dvp' (Defences: points allowed by position and the playoff schedule) is
+// a tool too, but reads no season file: it is drawn before the season gate.
+const TOOLS = new Set(['bench', 'luck', 'trade', 'proj', 'dvp']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -858,6 +861,10 @@ export function render() {
     $('#pl-meta').textContent = '';
   };
 
+  // Defences has its own data path (defvpos-ui.js) and needs none of the
+  // season files, so it must not wait behind their loading screen.
+  if (mode === 'dvp') { if (toolEl) dvpUi.render(toolEl); return; }
+
   const s = state.season;
   if (s.error && !s.loaded) {
     place(`<p class="pl-msg">Could not load season stats.<br>
@@ -979,6 +986,7 @@ export function wire() {
 
   root.addEventListener('click', (e) => {
     if (projView.onClick(e)) return;
+    if (dvpUi.onClick(e)) return;
     const sortBtn = e.target.closest('[data-sort]');
     if (sortBtn) {
       const key = sortBtn.dataset.sort;

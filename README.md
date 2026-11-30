@@ -553,6 +553,130 @@ player starts, so the side with more players reads high. The verdict needs a
 counted player on both sides, and it isn't coloured while anyone is left out.
 The view doesn't tell you whether to accept.
 
+### Defences: points allowed by position, and the playoff schedule
+
+**Defences** is the last mode in the bar, drawn into the same tool host as Bench, Luck, Trade and Proj. It has two tables:
+
+- **My playoff schedule.** Each player on your roster, with his opponent in
+  each fantasy playoff week, that opponent's rank against his position, and an
+  overall rating. The weeks start at the league's `playoff_week_start`, one
+  per round, and the bracket size sets the number of rounds: 4 teams is 2
+  weeks, 6 or 8 is 3, 12 is 4. A league that sets no start (some read 0)
+  gets week 15, and the heading says so. Two-week rounds
+  (`playoff_round_type` not 0) are not modelled, and the heading says that
+  too.
+- **Points allowed by position.** For all 32 teams, the fantasy points that
+  opposing QBs, RBs, WRs, TEs and kickers scored per game, with a rank from
+  1 to 32 for each. Click a position to sort by it. The search box filters by
+  team.
+
+**1st allows the fewest points (the hardest matchup); 32nd allows the most
+(the easiest).** "Ranks 32nd against the run" means the same thing. Cells are
+green in the easy third and red in the hard third. The rating averages a
+player's ranks over his non-bye weeks and splits by thirds of the ranked teams:
+with 32 ranked, 1–10 is *hard*, 11–21 *neutral* and 22–32 *easy*. The thirds are
+a threshold, which makes them the owner's call, not a measurement. They sit in
+`RATING_CUTS` in `js/defvpos.js`.
+
+A **bye** reads `BYE` and is left out of the average. A player whose team
+does not appear anywhere on the schedule reads `?`, never `BYE`. A player not
+on an NFL team, or a team defence (this table has no rank for defences), is
+listed but has no rating. As measured on 2026-11-30, all 32 teams play in
+each of weeks 15, 16 and 17 of 2026, so no real bye shows there this season.
+The test checks how byes are handled.
+
+#### Where the opponent comes from (measured 2026-11-30, weeks 1–12)
+
+The v1 weekly file that the season table reads (`/v1/stats/nfl/regular/...`)
+has **no team and no opponent**. It maps each player id to his stats and
+nothing else. The non-v1 form does:
+`api.sleeper.app/stats/nfl/2026/{week}?season_type=regular` returns one row
+per player-week with `team`, `opponent` and `game_id` next to the same
+`stats` object.
+
+| Check | Result |
+|---|---|
+| Non-v1 `stats` identical to the v1 file's | **26,524 of 26,524** rows, none missing either way |
+| `opponent` present on QB/RB/WR/TE/K rows | **8,280 of 8,280** |
+| `opponent` agrees with ESPN's scoreboard for that week | 8,280 of 8,280 |
+| `(team, opponent)` agrees with Sleeper's `/schedule/nfl/regular/2026` | 26,524 of 26,524 |
+| Sleeper's schedule agrees with ESPN for weeks 13–17 (future) | 77 of 77 games |
+| Row's `team` differs from the player's team in today's dictionary | 277 player-weeks |
+
+The stats objects are identical, so scoring these rows with
+`season.scoreWith()` under `season.settings()` (the league's own rules,
+unmerged) gives exactly the points the 1390/1390 check verified. Nothing is
+scored a second way. The row's own `team` places a past week. The
+dictionary's team is wrong for those 277 player-weeks of traded or released
+players, so it is used only for the playoff weeks still to come.
+
+The row's opponent is the join, and Sleeper's schedule is the check on it. A
+row whose `(team, opponent)` is not a game on that week's schedule is counted
+as unmatched and left out. None has occurred.
+
+#### What is counted, and what is said out loud
+
+A game counts only when the schedule marks it `complete` **and** both teams
+have rows in that week's file. If either condition were dropped, a game that
+had not happened yet would add zero points allowed, and that defence would rank
+as the toughest in the league. Games per team are counted, not read from a
+field, and all five positions share that count. A week in which a team's
+kicker never attempted a kick is therefore a real zero in a real game.
+
+The meta line lists everything left out:
+
+- weeks that failed to load
+- games not yet final (on 2026-11-30, `CAR@TB wk 12`, Monday night)
+- final games with no stats yet
+- rows whose opponent is not on the schedule
+- rows with no opponent
+
+It also gives the number of FB and two-way DB rows not counted. The
+`position[]` filter matches `fantasy_positions`, so those rows arrive anyway,
+but the slim dictionary keys on `position`, and they are not in the season
+table either.
+
+#### What it costs
+
+| Call | Gzipped | When |
+|---|---|---|
+| `/stats/nfl/2026/{week}?season_type=regular&position[]=QB…K` | ~90 KB | once per played week, on first opening this mode |
+| `/schedule/nfl/regular/2026` | 3 KB | cached 6 hours |
+
+The `position[]` filter works: it cut week 11 from 227 KB to 87 KB with the
+same 623 fantasy rows. Twelve weeks come to about 1.1 MB on first open. Each
+week is stored already reduced to `[pos, team, opponent, points]`, about
+15 KB, under a key that carries `season.rulesTag()` for the same reason the
+season cache's key does. Finished weeks are kept for a week. The current week
+is kept for two minutes.
+
+#### Tests
+
+`tools/defvpos-test.mjs` runs 67 checks offline, in CI, on a made-up
+five-team league small enough to add up by hand. Each expected number has its
+sum written beside it. The cases are:
+
+- a pending game
+- a final game with no rows
+- a row whose opponent is not on the schedule
+- a FB row
+- a row with no opponent
+- a week that never loaded
+- tied ranks
+- a team with no game, which gets no rank rather than ranking stingiest
+- byes, against teams the schedule does not know
+- rating boundaries
+- the bracket size setting the playoff weeks
+- a rostered player missing from the dictionary, kept apart from one with no team
+
+Five deliberate faults were each caught:
+
+- counting pending games
+- skipping the schedule check
+- counting rowless games
+- averaging a gameless team as 0
+- reading a bye as unknown
+
 ### Fantasy points are a dot product
 
 Sleeper publishes per-week stat files for every player, and names their fields

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history and projection-accuracy tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy and points-allowed tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,3 +75,10 @@ jobs:
       # paper. The anchor is Sleeper's own pts_ppr on the same rows.
       - name: Projection accuracy tests (offline)
         run: node tools/projacc-test.mjs
+
+      # Offline: a hand-checkable five-team league. Pins how points allowed by
+      # position are counted (only final games with stats, opponents checked
+      # against the schedule, byes kept apart from unknown teams) and how the
+      # playoff schedule is rated.
+      - name: Points allowed by position tests (offline)
+        run: node tools/defvpos-test.mjs

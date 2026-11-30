@@ -2321,3 +2321,61 @@ table.po-table {
 .po-table tr.po-mine td { background: var(--surface-2); }
 .po-table tr.po-mine .po-team { color: var(--mine); }
 .po-table tr.po-cut td { border-bottom: 1px dashed var(--line-strong); }
+
+/* --- Defences mode: points allowed by position, and the playoff schedule ---
+
+   Two stacked tables, drawn into the shared #pl-tool host. Each table scrolls sideways on
+   its own at phone width rather than the page doing so. Green is an easy
+   matchup and red a hard one, by thirds of the ranked teams - the same cut the
+   Rating chip uses, so a green cell and "easy" mean the same thing. */
+.pl-dvp { padding-bottom: var(--s5); }   /* inside #pl-tool, which scrolls */
+.dvp-h {
+  margin: 0;
+  padding: var(--s3) var(--s4) var(--s1);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+}
+.dvp-key { margin: 0; padding: 0 var(--s4) var(--s2); font-size: var(--t-xs); color: var(--fg-3); }
+.dvp-scroll { overflow-x: auto; }
+.dvp-table { margin-bottom: var(--s4); }
+.dvp-table .pl-c-num { text-align: right; }
+.dvp-rk { display: block; font-size: var(--t-xs); color: var(--fg-3); font-family: var(--mono); }
+.dvp-wk { font-family: var(--mono); font-size: var(--t-sm); }
+.dvp-team { color: var(--fg); font-weight: 600; }
+.dvp-note { display: block; font-size: var(--t-xs); font-weight: 400; color: var(--fg-3); }
+.pl-table td.dvp-easy { color: var(--mine); }
+.pl-table td.dvp-hard { color: var(--rz); }
+.dvp-bye { font-family: var(--mono); font-size: var(--t-xs); color: var(--fg-3); letter-spacing: 0.06em; }
+.dvp-none { color: var(--fg-3); }
+.dvp-rate {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid currentColor;
+}
+.dvp-rate.dvp-easy { color: var(--mine); }
+.dvp-rate.dvp-hard { color: var(--rz); }
+.dvp-rate.dvp-neutral { color: var(--fg-2); }
+.dvp-retry {
+  display: inline-block;
+  margin-top: var(--s3);
+  padding: 6px 14px;
+  font: inherit;
+  font-size: var(--t-sm);
+  color: var(--fg);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+}
+.dvp-retry:hover { border-color: var(--accent); }
+/* The phone rule above drops columns 6 and 8 of every .pl-table (the season
+   table's G and Best). In these tables those are week 17 and Rating, and TE,
+   so they are put back. Higher specificity, so no second media query. */
+.pl-table.dvp-table :is(th, td):nth-child(6),
+.pl-table.dvp-table :is(th, td):nth-child(8) { display: table-cell; }

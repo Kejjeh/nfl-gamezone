@@ -23,16 +23,17 @@ node tools/winprob-test.mjs                     # live win probability + matchup
 node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 80 passed, 0 failed
 node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
 node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
+node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 67 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
-npm test                                        # runs all eight
+npm test                                        # runs all nine
 ```
 
-- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs` and `projacc-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
+- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs` and `defvpos-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
-- Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs` and `winprob-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
+- Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs`, `winprob-test.mjs` and `defvpos-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
 - **`tools/defence-fixtures.mjs` is generated; never hand-edit it.** `tools/defence-fixtures-gen.mjs` rebuilds it, and a typed-in expectation asserts whatever was typed. It refuses to write a game whose reduced payload does not count the same as the whole ESPN summary - the subset of fields is chosen by hand, and a subset missing something `teamDefence()` reads would freeze a scenario ESPN never served, which the tests would then pass against. Run it only against completed games - Sleeper corrects a stat line for a while after a game ends. It emits the fields *both* defence sources need rather than only the ones today's `teamDefence()` reads, because two fixture files each reduced to their own field set cannot be merged, only regenerated. `--drives` adds the reduced play-by-play (74 KB -> ~950 KB, so it is opt-in); a game id on the command line takes its week, `401873023:8`, and the generator checks that week's ESPN scoreboard actually contains the game before using it. **Game ids are not ordered by week** - 401873076 looks like a week-12 id and is week 11 - and a wrong week pairs a real payload with another week's counts, which goes red on whichever assertion the two weeks disagree about, in some other game, pointing at a rule that was never broken.
 - Every page load hits ESPN and Sleeper public endpoints (free, unauthenticated, about 6-7 KB/s on a full slate). Nothing costs money.
 
@@ -57,6 +58,7 @@ npm test                                        # runs all eight
 | `js/preview.js` | the matchup preview's rows: both lineups slot by slot from two `buildSide()` results - projection, injury tag, game status with Sleeper's per-player points, `lineupHoles()` on both sides, the top `swing()` starters per side. Pure, tested in `tools/winprob-test.mjs`; drawn by `matchup.js` (the "Lineups" pill in the header) |
 | `js/history.js`, `js/history-ui.js` | league history: walks `previous_league_id` back through every finished season, reduces each to teams, games and champion, and aggregates all-time records, a head-to-head grid and a champions list (`history.js`, pure, tested by `tools/history-test.mjs`, audited live by `tools/history-audit.mjs`). The panel's History tab, loaded on first open and cached per finished season (`history-ui.js`) |
 | `js/projacc.js`, `js/projacc-view.js` | projection accuracy: Sleeper's pre-game projection against the points scored, per finished week, under the league's rules (bias, MAE, beat share by position and player; league starters or everyone projected >= 1). Pure logic tested by `tools/projacc-test.mjs` on real week-9 rows (`tools/projacc-fixtures.mjs`); the view is the **Proj** mode of the player table |
+| `js/defvpos.js`, `js/defvpos-ui.js` | the Defences mode of the player view: points allowed by position for every NFL team, and the user's roster against its fantasy playoff weeks. Pure logic (`defvpos.js`, tested by `tools/defvpos-test.mjs` on a hand-checkable five-team league), and fetch/cache/draw (`defvpos-ui.js`). Reads the **non-v1** stats rows, which carry the opponent, plus Sleeper's schedule; scores them with `season.scoreWith()` |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/playoffs.js`, `js/playoffs-ui.js` | playoff odds for the connected league (the panel's Playoffs tab). `playoffs.js` is the pure part, tested by `tools/playoffs-test.mjs`: it reads the format, rebuilds the season and checks it against Sleeper's own record, then runs a seeded Monte Carlo. `playoffs-ui.js` is the loader and the table. Reads only Sleeper's `league`, `rosters` and `matchups`; no ESPN, no projections |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
@@ -228,6 +230,20 @@ npm test                                        # runs all eight
 - **Do not validate a season total against summed `players_points`.** A matchup
   carries only the players on that roster that week, so a mid-season pickup is
   undercounted - one player read 81.8 against 30.4 that way. Compare per week.
+- **Points allowed by position reads the non-v1 stats rows, not the v1 file.**
+  The v1 weekly file (`/v1/stats/nfl/regular/...`) has no team and no opponent.
+  `api.sleeper.app/stats/nfl/<season>/<week>?season_type=regular` has both on
+  every row, and its `stats` objects are identical to v1's (26,524 of 26,524
+  rows, weeks 1-12, measured 2026-11-30), so `season.scoreWith()` on them gives
+  the verified points. Do not write a second dot product. Place a past week by
+  the **row's** `team`: 277 player-weeks differ from today's dictionary team.
+  Each row's `(team, opponent)` is checked against `/schedule/nfl/regular/<season>`.
+  An unmatched row is counted and left out, never guessed. A game counts only
+  when the schedule says `complete` and both teams have rows. Otherwise an
+  unplayed game reads as zero allowed and ranks that defence the stingiest.
+  Rank 1 = fewest allowed (hardest). The easy/hard thirds in `RATING_CUTS`
+  are a threshold and the owner's call. A team on no week of the schedule is
+  `unknown`, never a bye.
 - **`hidden` does not hide an element a class gives a `display` to.** The
   browser's own `[hidden] { display: none }` loses to any author rule, so
   `.pl-chips`, `.pl-compare` and friends each need their own `[hidden]`
@@ -477,13 +493,14 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | Any commit | `safe-commit` |
 | Opening or merging a PR / independent review before merge | `sop-ship-pr` / `code-review` |
 | Touching `playoffs.js` (format reading, record check, simulation) | `sop-fail-loud`, then `playoffs-test.mjs`; a modelling change is the owner's call (`sop-owner-decision`, issue #9) |
+| Touching `defvpos.js` or `defvpos-ui.js`, where a wrong join ranks a defence and looks fine | `sop-fail-loud`, then `defvpos-test.mjs`; re-measure the README's "Where the opponent comes from" table if you change the endpoint or the join |
 | Touching `winprob.js`, its constants, or the projections path, where a wrong number reads as a confident percentage | `sop-fail-loud`, then re-run `winprob-test.mjs` |
 | Touching `projacc.js` or its view, where a wrong pairing reads as a confident bias | `sop-fail-loud`, then `projacc-test.mjs`, and open Proj mode with `/` to see weeks still pass the revision guard |
 | A change makes this guide or the README's measured numbers untrue | `sop-project-guide` |
 
 ## Before you finish any task
 
-1. `for f in js/*.js; do node --check "$f"; done` -> no output. Touched bets, the season layer, team-defence counting, win probability, playoff odds or the Worker? `npm test` -> every script `0 failed` (bar worker-test's one slate-dependent assertion, under Commands).
+1. `for f in js/*.js; do node --check "$f"; done` -> no output. Touched bets, the season layer, team-defence counting, win probability, playoff odds, points allowed or the Worker? `npm test` -> every script `0 failed` (bar worker-test's one slate-dependent assertion, under Commands).
 2. Serve (`gamezone` launch config or `python -m http.server 8765`), load `/` and `/?week=8`:
    the feed fills, the browser console shows no errors. For layout changes also check 375x812 and 812x375
    (reload after resizing - the emulated device metrics do not re-run otherwise).
