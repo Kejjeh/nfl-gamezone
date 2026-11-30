@@ -33,6 +33,7 @@
   --mine:   #46d17f;   /* your starters, and live state */
   --opp:    #e0a042;   /* opponent starters */
   --accent: #5b9dff;   /* interactive: selection, focus */
+  --warn:   #ff7a59;   /* a starter who will score nothing: Out, bye, empty slot */
 
   /* --- spacing scale (4px base) --- */
   --s1: 4px;  --s2: 8px;  --s3: 12px;
@@ -305,6 +306,86 @@ header {
   font-weight: 550;
 }
 .mu-empty button:hover { text-decoration: underline; }
+
+/* Start/sit: a quiet button that turns into a warning when a starter who has
+   not kicked off will score nothing (Out/IR, a bye, an empty slot). */
+.mu-ss {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 180px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  color: var(--fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mu-ss:hover { color: var(--fg); border-color: var(--fg-3); }
+.mu-ss-short { display: none; }
+.mu-ss.warn { color: var(--warn); border-color: currentColor; font-weight: 550; }
+
+.mu-pop {
+  position: fixed;
+  right: var(--s3);
+  z-index: 60;
+  width: min(380px, calc(100vw - 24px));
+  max-height: 70vh;
+  overflow: auto;
+  padding: var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  font-size: var(--t-sm);
+  color: var(--fg-2);
+}
+.mu-pop[hidden] { display: none; }
+.ss-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--s2); color: var(--fg); }
+.ss-head button { font-size: 18px; line-height: 1; color: var(--fg-3); padding: 0 4px; }
+.ss-holes { list-style: none; margin: 0 0 var(--s2); padding: 0; color: var(--warn); }
+.ss-holes li { padding: 2px 0; }
+.ss-note { margin: var(--s2) 0; font-size: var(--t-xs); color: var(--fg-3); }
+/* A flex <li> is not display: list-item, so the built-in counter never
+   increments; count explicitly. */
+.ss-list { margin: 0; padding: 0; list-style: none; counter-reset: ss; }
+.ss-list li { display: flex; gap: var(--s2); align-items: baseline; padding: 3px 0; counter-increment: ss; }
+.ss-list li::before { content: counter(ss) "."; color: var(--fg-3); font-variant-numeric: tabular-nums; min-width: 1.4em; }
+.ss-swap { flex: 1 1 auto; min-width: 0; }
+.ss-swap b { color: var(--fg); font-weight: 550; }
+.ss-slot { font-size: var(--t-xs); color: var(--fg-3); }
+.ss-delta { font-variant-numeric: tabular-nums; color: var(--fg); white-space: nowrap; }
+
+/* Matchup preview: both lineups side by side, slot by slot. Uses the shared
+   .overlay/.card, so on a phone it fills the screen like the other dialogs. */
+.pv-card { width: min(760px, 100%); font-size: var(--t-sm); color: var(--fg-2); }
+.pv-head { display: flex; justify-content: space-between; align-items: center; }
+.pv-head h2 { margin: 0; }
+.pv-head button { font-size: 22px; line-height: 1; color: var(--fg-3); padding: 0 4px; }
+.pv-score { display: flex; justify-content: space-between; gap: var(--s3); margin: var(--s3) 0 var(--s1);
+  font-size: var(--t-md); font-variant-numeric: tabular-nums; color: var(--fg); }
+.pv-score b { font-weight: 550; color: var(--fg-2); }
+.pv-wp { color: var(--fg-2); font-weight: 550; }
+.pv-grid { margin-top: var(--s3); }
+.pv-row { display: grid; grid-template-columns: 3.4em minmax(0, 1fr) minmax(0, 1fr); gap: var(--s2);
+  padding: 6px 0; border-top: 1px solid var(--line); align-items: start; }
+.pv-cols { border-top: none; padding-top: 0; font-size: var(--t-xs); color: var(--fg-3); font-weight: 550;
+  overflow: hidden; white-space: nowrap; }
+.pv-cols div { overflow: hidden; text-overflow: ellipsis; }
+.pv-slot { font-size: var(--t-xs); color: var(--fg-3); padding-top: 2px; overflow-wrap: anywhere; }
+.pv-cell { min-width: 0; }
+.pv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-name b { color: var(--fg); font-weight: 550; }
+.pv-meta, .pv-line { font-size: var(--t-xs); color: var(--fg-3); }
+.pv-line { display: flex; flex-wrap: wrap; gap: 0 var(--s2); font-variant-numeric: tabular-nums; }
+.pv-live .pv-st { color: var(--fg); }
+.pv-tag { color: var(--fg-2); }
+.pv-tag.out, .pv-warn, .pv-hole .pv-name { color: var(--warn); }
+.pv-warn { font-size: var(--t-xs); }
+.pv-swing { font-size: var(--t-xs); color: var(--accent); }
+.pv-none { color: var(--fg-3); }
+.pv-overlay[hidden] { display: none; }
 
 @media (max-width: 1240px) { .mu-meta { display: none; } }
 /* The name may clip; the counts must not, so the column gets more room
@@ -1300,6 +1381,10 @@ body.panel-closed #panel { display: none; }
   .mu-label { max-width: none; min-width: 0; }
   .mu { gap: var(--s2); }
   .mu-pts { font-size: 19px; }
+  /* The start/sit button gives its room back to the team names. */
+  .mu-ss-long { display: none; }
+  .mu-ss-short { display: inline; }
+  .mu-ss { padding: 3px 7px; }
 
   /* The segmented filter is moved into the chips row by main.js rather than
      hidden - dropping Scoring / Red zone / Mine on a phone would remove the

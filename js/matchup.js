@@ -9,8 +9,12 @@ import { state } from './state.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
 import * as wp from './winprob.js';
+import * as pv from './preview.js';
 import { row as projectionRow } from './projections.js';
 import { settings as leagueRules } from './season.js';
+import { notify, notifySupported } from './alerts.js';
+import * as store from './store.js';
+import { SEASON } from './config.js';
 
 // Three states, not two. "Hasn't kicked off" and "on the field right now" are
 // completely different positions to be in when you are reading a scoreline, and
@@ -49,20 +53,24 @@ export function render() {
   const el = document.getElementById('matchup');
   if (!el) return;
   const s = state.sleeper;
+  // Every early return below drops the start/sit popover: it lives on
+  // document.body, so it would otherwise outlive the strip it belongs to and
+  // stay open with stale swaps (and no way to close it).
+  const bail = (html) => { el.innerHTML = html; renderPopover(null); renderPreview(null); };
 
   if (s.error) {
-    el.innerHTML = `<div class="mu-empty">Sleeper: ${escapeHtml(s.error)}
-      <button id="mu-connect">Retry</button></div>`;
+    bail(`<div class="mu-empty">Sleeper: ${escapeHtml(s.error)}
+      <button id="mu-connect">Retry</button></div>`);
     return;
   }
   if (!s.leagueId) {
-    el.innerHTML = `<div class="mu-empty">Play feed only
-      <button id="mu-connect">Connect Sleeper</button></div>`;
+    bail(`<div class="mu-empty">Play feed only
+      <button id="mu-connect">Connect Sleeper</button></div>`);
     return;
   }
   if (s.myPoints == null) {
-    el.innerHTML = `<div class="mu-empty">${escapeHtml(s.league?.name || 'League')}
-      &mdash; no matchup for week ${state.week ?? '?'}</div>`;
+    bail(`<div class="mu-empty">${escapeHtml(s.league?.name || 'League')}
+      &mdash; no matchup for week ${state.week ?? '?'}</div>`);
     return;
   }
 
@@ -93,6 +101,8 @@ export function render() {
         <div class="mu-bar"><i style="width:${pct}%"></i></div>
         ${fc ? captionHtml(fc) : ''}
       </div>
+      ${fc?.result ? startSitButton(fc) : ''}
+      ${fc ? previewButton() : ''}
       <div class="mu-side">
         <span class="mu-pts">${opp == null ? '&mdash;' : opp.toFixed(1)}</span>
         <span class="mu-who">
@@ -102,6 +112,10 @@ export function render() {
       </div>
       <span class="mu-meta">${escapeHtml(s.league?.name || '')} &middot; Wk ${state.week ?? '?'}</span>
     </div>`;
+
+  if (fc?.result) notifyHoles(fc.holes);
+  renderPopover(fc);
+  renderPreview(fc);
 }
 
 /* ---------- win probability ---------- */
@@ -154,7 +168,292 @@ export function forecast() {
     if (missing.length) console.warn('[winprob] starters with game left and no projection:', missing);
     if (odd.length) console.warn('[winprob] starters the model has no position constants for:', odd);
   }
-  return { result, phase, top, missing, odd };
+  // Holes and start/sit only matter while something can still be changed:
+  // with no game left to kick off it is too late for either. Without this a
+  // pinned finished week would shout about an empty slot nobody can fill.
+  const canChange = phase !== 'settled'
+    && [...state.games.values()].some((g) => g.state === 'pre');
+  // Slot names only when they line up with the lineup; a hole is still a
+  // hole without one, but a wrong slot name would send the manager elsewhere.
+  const slots = s.slotLabels?.length === mine.starters.length ? s.slotLabels : [];
+  const holes = canChange ? wp.lineupHoles(mine, slots) : [];
+  const ss = canChange ? startSit(mine, theirs, scoring, posFor, gameFor) : null;
+
+  return { result, phase, top, missing, odd, holes, ss, mine, theirs, canChange };
+}
+
+// The bench is this week's roster (the matchup entry's `players`) minus the
+// lineup, minus IR and taxi - those cannot be started.
+function benchIds() {
+  const s = state.sleeper;
+  const entry = (s.matchups || []).find((x) => x.roster_id === s.myRosterId);
+  const roster = (s.rosters || []).find((r) => r.roster_id === s.myRosterId);
+  if (!entry || !Array.isArray(entry.players)) return null;
+  const skip = new Set([...(entry.starters || []), ...(roster?.reserve || []), ...(roster?.taxi || [])]
+    .map(String));
+  return entry.players.map(String).filter((pid) => pid && pid !== '0' && !skip.has(pid));
+}
+
+let lastSsWarn = '';
+
+function startSit(mine, theirs, scoring, posFor, gameFor) {
+  const ids = benchIds();
+  if (!ids) return { swaps: [], error: 'no roster for this week' };
+  const bench = wp.buildSide({ ids, now: 0, scoring, rowFor: projectionRow, posFor, gameFor });
+  const res = wp.startSit({ mine, theirs, slots: state.sleeper.slotLabels, bench: bench.starters });
+  // Fail loud rather than ranking swaps against the wrong slot labels. Logged
+  // once per change, not on every render.
+  if (res.error && res.error !== lastSsWarn) console.warn('[start/sit] refused:', res.error);
+  lastSsWarn = res.error || '';
+  return { ...res, unprojected: bench.unprojected };
+}
+
+/* ---------- lineup holes: header warning + one notification each ---------- */
+
+function holeText(h) {
+  if (h.why === 'empty') return `Empty ${h.slot || 'lineup'} slot`;
+  const name = sleeper.playerName(h.pid);
+  if (h.why === 'out') return `${name} is ${h.tag || 'out'}`;
+  return `${name} has no game`;
+}
+
+function holeBody(h) {
+  if (h.why === 'empty') return 'An empty slot scores nothing. There is still time to fill it.';
+  if (h.why === 'no-game') return 'He has no game this week, so he scores nothing. There is still time to swap him.';
+  return `Tagged ${h.tag || 'out'}, and his game has not kicked off: there is still time to swap him.`;
+}
+
+// Once per player (or empty slot) per week, remembered across reloads. Only
+// marked as sent when a notification can actually be shown, so turning
+// notifications on later still delivers the warning once.
+function notifyHoles(holes) {
+  if (!holes?.length || !state.settings.notify || !notifySupported()) return;
+  if (Notification.permission !== 'granted') return;
+  const key = `outAlerts:${SEASON}:${state.seasonType}:${state.week}`;
+  const sent = new Set(store.get(key) || []);
+  let changed = false;
+  for (const h of holes) {
+    const id = h.why === 'empty' ? `slot${h.index}` : `${h.pid}:${h.why}`;
+    if (sent.has(id)) continue;
+    // notify() reports whether one was actually shown: some browsers only
+    // allow notifications from a service worker and throw here, and a
+    // warning recorded as sent but never seen is worse than none.
+    if (!notify(`Lineup: ${holeText(h)}`, holeBody(h))) continue;
+    sent.add(id);
+    changed = true;
+  }
+  if (changed) store.set(key, [...sent], 10 * 24 * 3600 * 1000);
+}
+
+/* ---------- start/sit popover ---------- */
+
+let popOpen = false;
+
+function startSitButton(fc) {
+  const n = fc.holes.length;
+  if (!n && !fc.ss) return '';
+  // Long label on desktop; on a phone the short one, so the button does not
+  // squeeze the team names beside it.
+  const long = n ? `⚠ ${n === 1 ? holeText(fc.holes[0]) : `${n} holes`}` : 'Start/sit';
+  const short = n ? `⚠ ${n}` : '⇄';
+  const title = n ? `${fc.holes.map(holeText).join('; ')}. Open start/sit.`
+    : 'Bench swaps, ranked by what each does to your chance to win';
+  return `<button type="button" id="mu-ss" class="mu-ss${n ? ' warn' : ''}" aria-expanded="${popOpen}"
+    aria-controls="mu-pop" aria-label="${escapeHtml(n ? title : 'Start/sit')}" title="${escapeHtml(title)}">`
+    + `<span class="mu-ss-long">${escapeHtml(long)}</span><span class="mu-ss-short" aria-hidden="true">${short}</span></button>`;
+}
+
+function renderPopover(fc) {
+  const available = !!fc?.result && (!!fc.ss || fc.holes.length > 0);
+  if (!available) popOpen = false;
+  let pop = document.getElementById('mu-pop');
+  if (!popOpen) {
+    if (pop) pop.hidden = true;
+    return;
+  }
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'mu-pop';
+    pop.className = 'mu-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', 'Start or sit');
+    document.body.appendChild(pop);
+  }
+  pop.hidden = false;
+  pop.innerHTML = popoverHtml(fc);
+  // Under the button, wherever the header has wrapped it to (the phone
+  // header is two rows tall, not --header-h).
+  const btn = document.getElementById('mu-ss');
+  if (btn) pop.style.top = `${Math.round(btn.getBoundingClientRect().bottom + 6)}px`;
+}
+
+function popoverHtml(fc) {
+  const pre = fc.phase === 'pre';
+  const name = (pid) => (!pid || pid === '0' ? 'the empty slot' : sleeper.playerName(pid));
+  const parts = ['<div class="ss-head"><b>Start / sit</b>'
+    + '<button type="button" id="mu-pop-close" aria-label="Close">&times;</button></div>'];
+
+  if (fc.holes.length) {
+    parts.push(`<ul class="ss-holes">${fc.holes.map((h) => `<li>⚠ ${escapeHtml(holeText(h))}`
+      + `${h.why !== 'empty' && h.slot ? ` <span class="ss-slot">${escapeHtml(h.slot)}</span>` : ''}</li>`).join('')}</ul>`);
+  }
+
+  const ss = fc.ss;
+  if (!ss) {
+    parts.push('<p class="ss-note">No bench swaps to weigh.</p>');
+  } else if (ss.error) {
+    parts.push(`<p class="ss-note">Cannot rank swaps: ${escapeHtml(ss.error)}.</p>`);
+  } else {
+    const helps = ss.swaps.filter((x) => x.delta > 0 && wp.describeSwap(x, 'pre') === 'helps');
+    const rest = ss.swaps.length - helps.length;
+    // Pre-game: order only, the reason said in words (CLAUDE.md, win
+    // probability). Live: whole points, same rounding as the header.
+    parts.push(pre
+      ? '<p class="ss-note">Before kickoff the forecast is barely better than a coin flip, so these are in order, not measured.</p>'
+      : `<p class="ss-note">Change in your chance to win, now ${Math.min(99, Math.max(1, Math.round(ss.base * 100)))}%.</p>`);
+    if (helps.length) {
+      parts.push(`<ol class="ss-list">${helps.map((x) => `<li>`
+        + `<span class="ss-swap">Start <b>${escapeHtml(name(x.pid))}</b> over ${escapeHtml(name(x.replaces))}</span>`
+        + `<span class="ss-slot">${escapeHtml(x.slot)}</span>`
+        + `<span class="ss-delta">${escapeHtml(wp.describeSwap(x, fc.phase))}</span></li>`).join('')}</ol>`);
+    } else {
+      parts.push('<p class="ss-note">No bench swap improves your chances.</p>');
+    }
+    if (rest) parts.push(`<p class="ss-note">${rest} other legal swap${rest > 1 ? 's' : ''} would not help.</p>`);
+    const np = ss.unprojected?.length || 0;
+    if (np) parts.push(`<p class="ss-note">${np} bench player${np > 1 ? 's have' : ' has'} no projection and count${np > 1 ? '' : 's'} as zero.</p>`);
+  }
+  return parts.join('');
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t.closest?.('#mu-pv')) { pvOpen = true; popOpen = false; render(); focusPreview(); return; }
+    if (t.closest?.('#mu-pv-close') || (pvOpen && t.id === 'mu-preview')) { closePreview(); return; }
+    if (t.closest?.('#mu-ss')) { popOpen = !popOpen; render(); return; }
+    if (t.closest?.('#mu-pop-close')) { popOpen = false; render(); return; }
+    if (popOpen && !t.closest?.('#mu-pop')) { popOpen = false; render(); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && pvOpen) { closePreview(); return; }
+    if (e.key === 'Escape' && popOpen) { popOpen = false; render(); }
+  });
+}
+
+/* ---------- matchup preview: both lineups, slot by slot ---------- */
+
+let pvOpen = false;
+
+function previewButton() {
+  return `<button type="button" id="mu-pv" class="mu-ss" aria-haspopup="dialog" aria-expanded="${pvOpen}"`
+    + ' aria-label="Matchup preview: both lineups" title="Both lineups side by side, slot by slot">'
+    + '<span class="mu-ss-long">Lineups</span><span class="mu-ss-short" aria-hidden="true">&#9776;</span></button>';
+}
+
+function closePreview() {
+  pvOpen = false;
+  render();
+  document.getElementById('mu-pv')?.focus();
+}
+
+function focusPreview() {
+  document.getElementById('mu-pv-close')?.focus();
+}
+
+// The overlay lives on document.body like the start/sit popover; its card
+// stays put between renders and only the body is replaced, so a live update
+// every 25 seconds does not throw away the reader's scroll position.
+function renderPreview(fc) {
+  if (!fc) pvOpen = false;
+  let ov = document.getElementById('mu-preview');
+  if (!pvOpen) {
+    if (ov) ov.hidden = true;
+    return;
+  }
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'mu-preview';
+    ov.className = 'overlay pv-overlay';
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-labelledby', 'pv-title');
+    ov.innerHTML = '<div class="card pv-card"><div class="pv-head"><h2 id="pv-title">Matchup preview</h2>'
+      + '<button type="button" id="mu-pv-close" aria-label="Close">&times;</button></div>'
+      + '<div id="pv-body"></div></div>';
+    document.body.appendChild(ov);
+  }
+  ov.hidden = false;
+  document.getElementById('pv-body').innerHTML = previewHtml(fc);
+}
+
+const STATUS_WORDS = { 'no-game': 'no game', empty: 'empty slot', unknown: 'game status unknown' };
+
+function kickoffText(iso) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return 'not started';
+  return d.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+function cellHtml(c, phase, theirs) {
+  if (!c) return '<div class="pv-cell pv-none">&mdash;</div>';
+  if (c.status === 'empty') {
+    return `<div class="pv-cell pv-hole"><div class="pv-name">Empty slot</div>`
+      + `${c.hole ? '<div class="pv-warn">⚠ scores nothing</div>' : ''}</div>`;
+  }
+  const name = sleeper.playerName(c.pid);
+  const team = sleeper.playerTeam(c.pid);
+  const meta = [c.pos, team].filter(Boolean).join(' · ');
+  // Points so far are Sleeper's per-player numbers, shown per player only.
+  // A plain dash, not an entity: the status string is escaped below.
+  const pts = c.points == null ? '—' : c.points.toFixed(1);
+  const status = c.status === 'pre' ? kickoffText(c.kickoff)
+    : c.status === 'live' ? `playing · ${pts}`
+    : c.status === 'done' ? `played · ${pts}`
+    : STATUS_WORDS[c.status] || c.status;
+  const proj = c.proj == null ? 'no proj' : `proj ${c.proj.toFixed(1)}`;
+  const tag = c.tag ? `<span class="pv-tag${c.out ? ' out' : ''}">${escapeHtml(c.tag)}</span>` : '';
+  const warn = c.hole
+    ? `<div class="pv-warn">⚠ ${escapeHtml(c.hole.why === 'no-game' ? 'no game: scores nothing'
+      : `${c.hole.tag || 'out'}: scores nothing`)}</div>` : '';
+  // The rank is order, not a measure, so it shows pre-game too; the words
+  // carry a number only once the matchup is live (pv.describeSwing).
+  const swing = c.swing
+    ? `<span class="pv-swing" title="${escapeHtml(theirs ? 'One of their starters with the most still riding on him' : 'One of your starters with the most still riding on him')}">`
+      + `${c.swing.rank}. ${escapeHtml(pv.describeSwing(c.swing, phase))}</span>` : '';
+  return `<div class="pv-cell${c.hole ? ' pv-hole' : ''}${c.status === 'live' ? ' pv-live' : ''}">`
+    + `<div class="pv-name"><b>${escapeHtml(name)}</b> <span class="pv-meta">${escapeHtml(meta)}</span></div>`
+    + `<div class="pv-line"><span>${proj}</span>${tag}<span class="pv-st">${escapeHtml(status)}</span></div>`
+    + `${warn}${swing ? `<div>${swing}</div>` : ''}</div>`;
+}
+
+function previewHtml(fc) {
+  const s = state.sleeper;
+  const me = escapeHtml(s.myName || 'You');
+  const them = escapeHtml(s.oppName || 'Opponent');
+  // Totals are Sleeper's matchup points, exactly what the header shows.
+  const head = `<div class="pv-score"><span><b>${me}</b> ${(Number(s.myPoints) || 0).toFixed(1)}</span>`
+    + `<span>${s.oppPoints == null ? '&mdash;' : (Number(s.oppPoints) || 0).toFixed(1)} <b>${them}</b></span></div>`;
+  if (!fc.result) return `${head}<p class="ss-note">${escapeHtml(fc.reason || 'No forecast.')}</p>`;
+
+  const p = pv.buildPreview({
+    mine: fc.mine, theirs: fc.theirs, slots: s.slotLabels,
+    pointsFor: (pid) => s.pointsByPlayer?.get(pid) ?? null,
+    phase: fc.phase, canChange: fc.canChange,
+  });
+  const { text } = wp.describe(fc.result, fc.phase, { me: s.myName, them: s.oppName });
+  const notes = [`<p class="ss-note pv-wp">${escapeHtml(text)}</p>`];
+  if (fc.phase === 'pre') {
+    notes.push('<p class="ss-note">Before kickoff the forecast is barely better than a coin flip, '
+      + 'so the starters who swing it are in order, not measured.</p>');
+  }
+  if (!p.slotsMatch) notes.push('<p class="ss-note">Slot names left off: the league\'s slots do not line up with these lineups.</p>');
+  if (fc.missing.length) notes.push(`<p class="ss-note">${fc.missing.length} starter${fc.missing.length > 1 ? 's' : ''} with no projection count as zero.</p>`);
+
+  const rows = p.rows.map((r) => `<div class="pv-row"><div class="pv-slot">${escapeHtml(r.slot)}</div>`
+    + `${cellHtml(r.mine, p.phase, false)}${cellHtml(r.theirs, p.phase, true)}</div>`).join('');
+  return `${head}${notes.join('')}<div class="pv-grid">`
+    + `<div class="pv-row pv-cols"><div></div><div>${me}</div><div>${them}</div></div>${rows}</div>`;
 }
 
 function captionHtml(fc) {

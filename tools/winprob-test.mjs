@@ -13,6 +13,7 @@
 // are tested directly.
 import { state } from '../js/state.js';
 import * as wp from '../js/winprob.js';
+import * as preview from '../js/preview.js';
 import { CONSTS, OT_FRACTION } from '../js/winprob-consts.js';
 import { FIXTURES, MODEL } from './live-pwin-fixtures.mjs';
 
@@ -374,6 +375,20 @@ check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, t
   near('share to come is weighted by projection',
     wp.shareToCome({ starters: [S(10, 0), S(30, 1)] }), 0.75, 1e-12);
   check('share to come with nothing projected is 0, not NaN', wp.shareToCome({ starters: [] }), 0);
+  // An Out starter, or one with no game, scores nothing whenever the clock
+  // reads: his projection is neither played nor to come. Counting it in the
+  // total but never as to-come made two Out starters read as a game under
+  // way before any kickoff, and the header showed a percentage pre-game.
+  near('an Out starter is not part of the share',
+    wp.shareToCome({ starters: [S(10, 1), { proj: 30, f: 0, out: true }] }), 1, 1e-12);
+  near('nor is a starter with no game',
+    wp.shareToCome({ starters: [S(10, 1), { proj: 30, f: 0, noGame: true }] }), 1, 1e-12);
+  // But an Out tag that lands after he has played (hurt Thursday, tagged
+  // Friday) does not unplay his game: what he banked stays in the share.
+  near('an Out starter who already played is still part of it',
+    wp.shareToCome({ starters: [S(10, 1), { proj: 30, f: 0, out: true, started: true }] }), 0.25, 1e-12);
+  near('a finished starter still is',
+    wp.shareToCome({ starters: [S(10, 1), S(30, 0)] }), 0.25, 1e-12);
 
   check('over 90% to come is pre-game', wp.phaseOf({ settled: false }, 0.95), 'pre');
   check('90% exactly is live (the study bucket is >90%)', wp.phaseOf({ settled: false }, 0.9), 'live');
@@ -399,6 +414,316 @@ check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, t
   check('or lost', wp.describe({ p: 0, margin: -3 }, 'settled', names).text, 'Lost');
   check('a missing probability says nothing rather than 50%',
     wp.describe({ p: NaN }, 'live', names).text, '');
+}
+
+/* ------------------------------------------------- lineup slot eligibility */
+
+// Sleeper's roster_positions vocabulary. FLEX is RB/WR/TE and nothing else: a
+// QB in a FLEX is not a legal lineup in a standard league.
+{
+  for (const pos of ['RB', 'WR', 'TE']) check(`FLEX takes a ${pos}`, wp.eligible('FLEX', pos), true);
+  for (const pos of ['QB', 'K', 'DEF']) check(`FLEX refuses a ${pos}`, wp.eligible('FLEX', pos), false);
+  check('SUPER_FLEX takes a QB', wp.eligible('SUPER_FLEX', 'QB'), true);
+  check('SUPER_FLEX refuses a K', wp.eligible('SUPER_FLEX', 'K'), false);
+  check('WRRB_FLEX takes an RB', wp.eligible('WRRB_FLEX', 'RB'), true);
+  check('WRRB_FLEX refuses a TE', wp.eligible('WRRB_FLEX', 'TE'), false);
+  check('REC_FLEX takes a TE', wp.eligible('REC_FLEX', 'TE'), true);
+  check('REC_FLEX refuses an RB', wp.eligible('REC_FLEX', 'RB'), false);
+  check('a named slot takes its own position', wp.eligible('QB', 'QB'), true);
+  check('and nothing else', wp.eligible('QB', 'RB'), false);
+  check('DEF takes a DEF', wp.eligible('DEF', 'DEF'), true);
+  // A slot this module has never seen is matched exactly rather than guessed
+  // at: suggesting an illegal swap is worse than suggesting none.
+  check('an unknown slot only takes its own name', wp.eligible('MYSTERY_FLEX', 'RB'), false);
+  check('no position is eligible nowhere', wp.eligible('FLEX', ''), false);
+  check('no slot takes nobody', wp.eligible('', 'RB'), false);
+  check('bench slots are never lineup slots', wp.eligible('BN', 'RB'), false);
+}
+
+/* --------------------------------------------- holes in the lineup (Out) */
+
+{
+  const ROWS = {
+    out: { stats: { rec: 5 }, injury: 'Out' },
+    ir: { stats: { rec: 5 }, injury: 'IR' },
+    q: { stats: { rec: 4 }, injury: 'Questionable' },
+    liveout: { stats: { rec: 4 }, injury: 'Out' },
+    doneout: { stats: { rec: 4 }, injury: 'Out' },
+  };
+  const GAMES = { out: game('pre'), ir: game('pre'), q: game('pre'),
+    liveout: game('in', 2, '5:00'), doneout: game('post') };
+  const POS = { out: 'WR', ir: 'RB', q: 'WR', bye: 'TE', liveout: 'WR', doneout: 'WR' };
+  const side = wp.buildSide({
+    ids: ['out', '0', 'bye', 'q', 'ir', 'liveout', 'doneout'],
+    now: 0,
+    scoring: { rec: 1 },
+    rowFor: (pid) => ROWS[pid] || null,
+    posFor: (pid) => POS[pid] || '',
+    gameFor: (pid) => GAMES[pid] || null,
+  });
+  const by = Object.fromEntries(side.starters.map((s) => [s.pid, s]));
+  check('a pre-game starter has not started', by.out.started, false);
+  check('a live one has', by.liveout.started, true);
+  check('a finished one has', by.doneout.started, true);
+  check('a bye has not started - there is nothing to start', by.bye.started, false);
+  check('the injury tag is carried for the words', by.ir.tag, 'IR');
+
+  const holes = wp.lineupHoles(side, ['WR', 'FLEX', 'TE', 'WR', 'RB', 'WR', 'WR']);
+  check('the holes are the Out, the empty slot, the bye and the IR, in lineup order',
+    holes.map((h) => [h.pid, h.why]),
+    [['out', 'out'], ['0', 'empty'], ['bye', 'no-game'], ['ir', 'out']]);
+  check('a hole carries its slot', holes[1].slot, 'FLEX');
+  check('and its tag', holes[3].tag, 'IR');
+  check('Questionable is not a hole', holes.some((h) => h.pid === 'q'), false);
+  // Once his game has kicked off he is locked in Sleeper: warning about him
+  // then is noise the manager can do nothing about.
+  check('an Out starter whose game is live is not a hole', holes.some((h) => h.pid === 'liveout'), false);
+  check('nor one whose game is over', holes.some((h) => h.pid === 'doneout'), false);
+  check('no side, no holes', wp.lineupHoles(null, []), []);
+}
+
+/* ---------------------------------------------------------- start / sit */
+
+{
+  // A bench player is a buildSide() starter like any other, so the same
+  // fields mean the same thing.
+  const P = (pid, pos, proj, extra = {}) =>
+    ({ pid, pos, proj, f: 1, out: false, started: false, tag: null, ...extra });
+  const mine = {
+    now: 0,
+    starters: [
+      P('qb', 'QB', 18),
+      P('rb', 'RB', 6),
+      P('wr', 'WR', 14),
+      P('flex', 'TE', 7),
+      P('lock', 'WR', 9, { f: 0.5, started: true }),
+      { pid: '0', pos: '', proj: 0, f: 0, out: false, started: false, tag: null },
+    ],
+  };
+  const slots = ['QB', 'RB', 'WR', 'FLEX', 'WR', 'FLEX'];
+  const theirs = { now: 0, starters: [P('o1', 'QB', 20), P('o2', 'RB', 15), P('o3', 'WR', 15),
+    P('o4', 'WR', 12), P('o5', 'TE', 8), P('o6', 'RB', 10)] };
+  const bench = [
+    P('rb2', 'RB', 12),
+    P('qb2', 'QB', 25),
+    P('k2', 'K', 30),
+    P('busy', 'WR', 20, { f: 0.4, started: true }),
+    P('hurt', 'WR', 20, { f: 0, out: true, tag: 'Out' }),
+    P('byeb', 'RB', 0, { f: 0 }),
+    P('wr3', 'WR', 3),
+  ];
+  const res = wp.startSit({ mine, theirs, slots, bench });
+  const keys = res.swaps.map((s) => `${s.pid}>${s.replaces}@${s.index}`);
+
+  check('a bench RB is offered for RB and both FLEX slots',
+    keys.filter((k) => k.startsWith('rb2>')).sort(),
+    ['rb2>0@5', 'rb2>flex@3', 'rb2>rb@1']);
+  check('a bench QB only for the QB slot (FLEX is RB/WR/TE)',
+    keys.filter((k) => k.startsWith('qb2>')), ['qb2>qb@0']);
+  check('a kicker with no K slot is offered nowhere', keys.some((k) => k.startsWith('k2>')), false);
+  check('a bench player whose game has kicked off is locked', keys.some((k) => k.startsWith('busy>')), false);
+  check('an Out bench player is never offered', keys.some((k) => k.startsWith('hurt>')), false);
+  check('a bench player with no game is never offered', keys.some((k) => k.startsWith('byeb>')), false);
+  check('a starter whose game has kicked off is never swapped out',
+    keys.some((k) => k.endsWith('@4')), false);
+
+  check('swaps are ranked by the change in P(win), biggest first',
+    res.swaps.every((s, i) => i === 0 || res.swaps[i - 1].delta >= s.delta), true);
+  // Filling an empty slot is the biggest gain on the board: twelve points
+  // against nothing.
+  check('filling the empty slot ranks first', keys[0], 'rb2>0@5');
+  check('each delta is the swap\'s P minus the base', res.swaps.every((s) =>
+    Math.abs(s.p - res.base - s.delta) < 1e-12), true);
+  near('the base is the lineup as set', res.base, wp.pWin(mine, theirs).p, 1e-12);
+  {
+    const s = res.swaps.find((x) => x.pid === 'rb2' && x.index === 1);
+    const starters = mine.starters.map((x, i) => (i === 1 ? bench[0] : x));
+    near('a swap is the same model with one starter replaced',
+      s.p, wp.pWin({ ...mine, starters }, theirs).p, 1e-12);
+  }
+  check('a worse player is offered too, with a negative change',
+    res.swaps.find((x) => x.pid === 'wr3' && x.index === 2).delta < 0, true);
+
+  check('slots that do not line up with the lineup are refused, not guessed',
+    wp.startSit({ mine, theirs, slots: slots.slice(1), bench }).error.length > 0, true);
+  check('and offer no swaps', wp.startSit({ mine, theirs, slots: slots.slice(1), bench }).swaps, []);
+  check('an empty bench offers nothing', wp.startSit({ mine, theirs, slots, bench: [] }).swaps, []);
+
+  // The words. Pre-game the model is barely better than a coin flip, so a
+  // swap gets an order and a direction, never a number.
+  for (const d of [0.2, 0.031, 0.004, -0.01, -0.3, 0]) {
+    const t = wp.describeSwap({ delta: d }, 'pre');
+    check(`pre-game swap ${d} shows no digit`, /\d/.test(t), false);
+  }
+  check('pre-game a gain is said in words', wp.describeSwap({ delta: 0.08 }, 'pre'), 'helps');
+  check('pre-game a loss is said in words', wp.describeSwap({ delta: -0.08 }, 'pre'), 'hurts');
+  check('pre-game nothing is nothing', wp.describeSwap({ delta: 0.0001 }, 'pre'), 'no change');
+  check('live a gain is whole points of win chance', wp.describeSwap({ delta: 0.0749 }, 'live'), '+7 pts');
+  check('live a loss too', wp.describeSwap({ delta: -0.126 }, 'live'), '−13 pts');
+  check('live one point is singular', wp.describeSwap({ delta: 0.012 }, 'live'), '+1 pt');
+  check('live a sliver says so rather than +0', wp.describeSwap({ delta: 0.003 }, 'live'), 'under 1 pt');
+  check('live a negative sliver too', wp.describeSwap({ delta: -0.003 }, 'live'), 'under 1 pt');
+}
+
+/* ---------------------------------------------------- matchup preview */
+
+{
+  // Two real-shaped sides from buildSide(), so the preview is tested on the
+  // exact objects the header builds, not hand-made ones.
+  const ROWS = {
+    qb: { stats: { pass_yd: 250, pass_td: 2 }, injury: null },
+    rb: { stats: { rush_yd: 80 }, injury: 'Questionable' },
+    wrout: { stats: { rec: 5 }, injury: 'Out' },
+    live: { stats: { rec: 6, rec_yd: 70 }, injury: null },
+    done: { stats: { rec: 4 }, injury: null },
+    oqb: { stats: { pass_yd: 300, pass_td: 3 }, injury: null },
+    orb: { stats: { rush_yd: 60 }, injury: null },
+    owr: { stats: { rec: 3 }, injury: 'IR' },
+    // olive and obye have no projection row
+  };
+  const KICK = '2026-11-29T18:00Z';
+  const GAMES = {
+    qb: { ...game('pre'), date: KICK }, rb: { ...game('pre'), date: KICK }, wrout: { ...game('pre'), date: KICK },
+    live: game('in', 3, '7:30'), done: game('post', 4, '0:00'),
+    oqb: { ...game('pre'), date: KICK }, orb: game('in', 2, '1:00'), owr: { ...game('pre'), date: KICK },
+    olive: game('in', 1, '3:00'),
+  };
+  const POS = { qb: 'QB', rb: 'RB', wrout: 'WR', live: 'WR', done: 'TE',
+    oqb: 'QB', orb: 'RB', owr: 'WR', olive: 'WR', obye: 'TE' };
+  const scoring = { pass_yd: 0.04, pass_td: 4, rush_yd: 0.1, rec: 1, rec_yd: 0.1 };
+  const build = (ids, now) => wp.buildSide({
+    ids, now, scoring,
+    rowFor: (pid) => ROWS[pid] || null,
+    posFor: (pid) => POS[pid] || '',
+    gameFor: (pid) => GAMES[pid] || null,
+  });
+  // Sleeper's totals deliberately disagree with any sum of players_points:
+  // the preview must carry Sleeper's matchup number, never compute one.
+  const mine = build(['qb', 'rb', 'wrout', 'live', 'done', '0'], 31.4);
+  const theirs = build(['oqb', 'orb', 'owr', 'olive', 'obye', '0'], 17.9);
+  const PTS = { live: 9.5, done: 11.2, orb: 6.1 };   // olive: Sleeper has nothing yet
+  const slots = ['QB', 'RB', 'WR', 'WR', 'TE', 'FLEX'];
+  const res = wp.pWin(mine, theirs);
+  const phase = wp.phaseOf(res, wp.shareToCome(mine, theirs));
+  const pv = preview.buildPreview({ mine, theirs, slots, pointsFor: (p) => PTS[p] ?? null, phase });
+
+  check('one row per lineup slot', pv.rows.length, 6);
+  check('rows carry their slot labels', pv.rows.map((r) => r.slot), slots);
+  check('the totals are Sleeper\'s, untouched', pv.totals, { mine: 31.4, theirs: 17.9 });
+  check('not the sum of the per-player points',
+    pv.totals.mine === PTS.live + PTS.done, false);
+
+  const m = pv.rows.map((r) => r.mine), t = pv.rows.map((r) => r.theirs);
+  check('statuses, mine', m.map((c) => c.status), ['pre', 'pre', 'pre', 'live', 'done', 'empty']);
+  check('statuses, theirs', t.map((c) => c.status), ['pre', 'live', 'pre', 'live', 'no-game', 'empty']);
+  check('a pre-game starter carries his kickoff', m[0].kickoff, KICK);
+  check('and no points', m[0].points, null);
+  check('a live starter carries Sleeper\'s points so far', m[3].points, 9.5);
+  check('a finished one too', m[4].points, 11.2);
+  check('a live starter Sleeper has no number for reads null, not 0', t[3].points, null);
+  near('projection is scored under the league\'s rules', m[0].proj, 250 * 0.04 + 2 * 4, 1e-9);
+  check('no projection row is null, not 0', t[3].proj, null);
+  check('an empty slot has no projection', m[5].proj, null);
+  check('the injury tag is carried', m[1].tag, 'Questionable');
+  check('Out is carried and flagged', [m[2].tag, m[2].out], ['Out', true]);
+
+  // The same lineupHoles() check the header runs on your side, on theirs too.
+  check('my holes: the Out WR and the empty FLEX',
+    m.map((c) => c.hole?.why ?? null), [null, null, 'out', null, null, 'empty']);
+  check('their holes: the IR WR, the bye and the empty FLEX',
+    t.map((c) => c.hole?.why ?? null), [null, null, 'out', null, 'no-game', 'empty']);
+  check('a hole carries its tag', t[2].hole.tag, 'IR');
+  check('hole counts per side', pv.holes, { mine: 2, theirs: 3 });
+  check('Questionable is not a hole', m[1].hole, null);
+  {
+    const late = preview.buildPreview({ mine, theirs, slots, phase, canChange: false });
+    check('no warnings once nothing is left to kick off',
+      late.rows.some((r) => r.mine.hole || r.theirs.hole), false);
+    check('but a bye still reads as no game', late.rows[4].theirs.status, 'no-game');
+  }
+
+  // Swings: per side, biggest first, straight from leaderboard().
+  const ranked = (cells) => cells.map((c, i) => [i, c.swing?.rank ?? 0]).filter(([, r]) => r)
+    .sort((x, y) => x[1] - y[1]).map(([i]) => i);
+  for (const [who, side, other, cells] of [['mine', mine, theirs, m], ['theirs', theirs, mine, t]]) {
+    const want = wp.leaderboard(side, other).filter((r) => r.swing >= preview.SWING_FLOOR)
+      .slice(0, preview.SWING_TOP).map((r) => r.index);
+    check(`${who}: the fixture has starters worth marking`, want.length > 0, true);
+    check(`${who}: the marked starters are leaderboard()'s top, in order`, ranked(cells), want);
+    check(`${who}: at most ${preview.SWING_TOP} marked`, cells.filter((c) => c.swing).length <= preview.SWING_TOP, true);
+  }
+  check('a finished starter swings nothing', m[4].swing, null);
+  check('an Out starter swings nothing', m[2].swing, null);
+  check('an empty slot swings nothing', m[5].swing, null);
+  {
+    const sw = m.find((c) => c.swing?.rank === 1).swing;
+    near('the swing value is swing() itself', sw.value,
+      wp.swing(mine, theirs, m.findIndex((c) => c.swing?.rank === 1)), 1e-12);
+  }
+
+  // Pre-game: words and order only.
+  check('pre-game a top swing is a word', preview.describeSwing({ rank: 1, value: 0.31 }, 'pre'), 'swings it most');
+  for (const v of [0.31, 0.04, 0.012]) {
+    for (const rank of [1, 2, 3]) {
+      check(`pre-game swing ${v} #${rank} shows no digit`,
+        /\d/.test(preview.describeSwing({ rank, value: v }, 'pre')), false);
+    }
+  }
+  check('live a swing is whole points', preview.describeSwing({ rank: 1, value: 0.234 }, 'live'), '23 pts riding');
+  check('live one point is singular', preview.describeSwing({ rank: 2, value: 0.011 }, 'live'), '1 pt riding');
+  check('no swing says nothing', preview.describeSwing(null, 'live'), '');
+
+  {
+    const done = preview.buildPreview({ mine, theirs, slots, phase: 'settled', canChange: false });
+    check('a settled week marks no swing', done.rows.some((r) => r.mine?.swing || r.theirs?.swing), false);
+  }
+
+  // Every game before kickoff, with Out starters on both sides: the phase is
+  // pre-game and nothing the preview says about a swing carries a number.
+  {
+    const preGames = Object.fromEntries(Object.keys(POS).map((k) => [k, { ...game('pre'), date: KICK }]));
+    const pb = (ids, now) => wp.buildSide({ ids, now, scoring,
+      rowFor: (pid) => ROWS[pid] || null, posFor: (pid) => POS[pid] || '',
+      gameFor: (pid) => preGames[pid] || null });
+    const a = pb(['qb', 'rb', 'wrout', 'live', 'done'], 0);
+    const b = pb(['oqb', 'orb', 'owr', 'olive'], 0);
+    const ph = wp.phaseOf(wp.pWin(a, b), wp.shareToCome(a, b));
+    check('all games pre-game with Out starters is the pre phase', ph, 'pre');
+    const pre = preview.buildPreview({ mine: a, theirs: b, phase: ph });
+    const words = pre.rows.flatMap((r) => [r.mine, r.theirs]).filter((c) => c?.swing)
+      .map((c) => preview.describeSwing(c.swing, ph));
+    check('pre-game some starters are still marked', words.length > 0, true);
+    check('pre-game no swing text carries a digit', words.some((w) => /\d/.test(w)), false);
+  }
+
+  // Slot labels that do not line up are dropped, not guessed.
+  {
+    const bad = preview.buildPreview({ mine, theirs, slots: slots.slice(1), phase });
+    check('mismatched slots are reported', bad.slotsMatch, false);
+    check('and every label is blank', bad.rows.every((r) => r.slot === ''), true);
+    check('the warnings still come, without slot names',
+      bad.rows[2].theirs.hole?.why, 'out');
+  }
+  // Unequal lineups pad with null rather than shifting one side.
+  {
+    const short = build(['oqb', 'orb'], 5);
+    const uneven = preview.buildPreview({ mine, theirs: short, slots, phase });
+    check('unequal lineups keep the longer length', uneven.rows.length, 6);
+    check('and pad the shorter side with null', uneven.rows[3].theirs, null);
+    check('and say so', uneven.lengthsDiffer, true);
+    check('and do not trust the labels', uneven.slotsMatch, false);
+  }
+  {
+    let threw = false;
+    try { preview.buildPreview({ mine, theirs, slots, phase: 'later' }); } catch { threw = true; }
+    check('an unknown phase throws rather than guessing which rules apply', threw, true);
+  }
+  {
+    const odd = build(['qb'], 0);
+    odd.starters[0].gameState = 'delayed';
+    check('a game state ESPN never sent is said, not guessed',
+      preview.buildPreview({ mine: odd, theirs: odd, phase: 'live' }).rows[0].mine.status, 'unknown');
+  }
 }
 
 /* ----------------------------------------------------------- the module */
