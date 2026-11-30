@@ -1814,6 +1814,57 @@ body[data-view="players"] #mnav { display: none; }
   min-height: 27px;
 }
 
+/* Waiver alerts: a short list above the meta line in every mode, and a count
+   on the button that opens this view. Same green as Compare's upgrade gap,
+   because it is the same number. */
+#btn-view { position: relative; }
+.view-badge {
+  position: absolute;
+  top: -3px; right: -4px;
+  min-width: 15px; height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  font-size: 10px; font-weight: 700; line-height: 15px;
+  text-align: center;
+  color: var(--bg);
+  background: var(--mine);
+  pointer-events: none;
+}
+.view-badge[hidden], .pl-alerts[hidden] { display: none; }
+
+.pl-alerts {
+  flex: 0 0 auto;
+  padding: var(--s2) var(--s4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.wa-head { font-size: var(--t-xs); color: var(--fg-3); }
+.wa-head strong { color: var(--mine); font-weight: 650; margin-right: var(--s2); }
+/* minmax(0, 1fr): an auto track grows to the unbroken sub-line and pushes the
+   gap off a phone screen (435 px wide at 375, measured). */
+.wa-list {
+  list-style: none; margin: var(--s1) 0 0; padding: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
+}
+.wa-item {
+  width: 100%;
+  display: flex; align-items: center; gap: var(--s3);
+  text-align: left;
+  padding: 4px var(--s2);
+  border-radius: var(--r-sm);
+}
+.wa-item:hover { background: var(--surface-2); }
+.wa-who { flex: 1 1 auto; min-width: 0; }
+.wa-who .cm-sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Sleeper-wide adds in the last day: context, so muted, never the green. */
+.pl-trend {
+  font-size: 10px; font-weight: 650;
+  color: var(--fg-2);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
 .pl-wrap { flex: 1 1 auto; overflow: auto; min-height: 0; }
 
 table.pl-table {

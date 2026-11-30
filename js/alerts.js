@@ -72,6 +72,12 @@ export async function requestNotifyPermission() {
   }
 }
 
+// Whether notify() would actually show anything. Callers that record "this
+// was announced" check it first, or a muted alert would count as delivered.
+export function notifyEnabled() {
+  return !!state.settings.notify && notifySupported() && Notification.permission === 'granted';
+}
+
 // Returns whether a notification was actually shown, for callers that send
 // each warning only once (matchup.js) and must not record one that never
 // appeared.

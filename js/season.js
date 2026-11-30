@@ -408,6 +408,90 @@ export function upgradeGap(mineRow, candidates, by = 'ppg') {
   return Math.round((best - have) * 100) / 100;
 }
 
+/* ------------------------------------------------------- waiver alerts */
+
+// Free agents worth a claim: those whose season points per game beat the
+// weakest starter in any slot that could take them. The basis is exactly
+// Compare mode's - season per-game, `minGames` on the free agent only, an
+// empty slot or a starter with no stats row worth zero - so an alert never
+// disagrees with what Compare shows for the same slot. A tie is not an
+// upgrade. Each free agent is flagged once, against his weakest eligible
+// starter, biggest gap first.
+//
+// starters: lineupFor()'s `starters` ([{ slot, id, row }]).
+export function waiverAlerts({ rows, starters, minGames = 1, trending = null }) {
+  const seats = starters.map((s, index) => ({
+    index,
+    slot: s.slot,
+    id: s.id ?? null,
+    row: s.row ?? null,
+    ppg: s.row?.ppg ?? 0,
+    accept: positionsForSlot(s.slot),
+  }));
+  const out = [];
+  for (const fa of rows) {
+    // A null ppg compared with `>` is false, which would hide him quietly;
+    // he has no games, so he cannot pass minGames anyway, but say it here.
+    if (fa.owner || fa.ppg == null || fa.games < minGames) continue;
+    let weakest = null;
+    for (const s of seats) {
+      if (!s.accept.has(fa.pos)) continue;
+      if (!weakest || s.ppg < weakest.ppg) weakest = s;
+    }
+    if (!weakest || !(fa.ppg > weakest.ppg)) continue;
+    out.push({
+      fa,
+      beats: { index: weakest.index, slot: weakest.slot, id: weakest.id, row: weakest.row, ppg: weakest.ppg },
+      gap: cents(fa.ppg - weakest.ppg),
+      // Context, never a ranking input: Sleeper-wide adds say what other
+      // leagues are doing, not what this player will score here.
+      trending: trending?.get(String(fa.id))?.rank ?? null,
+    });
+  }
+  out.sort((a, b) => b.gap - a.gap || b.fa.ppg - a.fa.ppg || String(a.fa.id).localeCompare(String(b.fa.id)));
+  return out;
+}
+
+// Sleeper's trending adds -> Map(player id -> { rank, count }). Measured
+// 2026-11-30: [{ player_id, count }] most-added first, team defences as bare
+// abbreviations, `limit` capped at 100, `lookback_hours` defaulting to 24.
+// A payload in any other shape throws: an empty index would read as "nobody
+// is trending", which is a plausible wrong answer.
+export function parseTrending(list) {
+  if (!Array.isArray(list)) throw new Error('Sleeper trending adds were not a list');
+  const out = new Map();
+  list.forEach((x, i) => {
+    if (!x || typeof x.player_id !== 'string' || !x.player_id || typeof x.count !== 'number') {
+      throw new Error(`Sleeper trending row ${i} is not { player_id, count }`);
+    }
+    if (!out.has(x.player_id)) out.set(x.player_id, { rank: i + 1, count: x.count });
+  });
+  return out;
+}
+
+export const TRENDING_PATH = '/players/nfl/trending/add?lookback_hours=24&limit=100';
+
+// Fetched at most every ten minutes: the CDN serves it with s-maxage=600, so
+// asking sooner returns the same list. ~0.8 KB gzipped.
+export async function loadTrending() {
+  const cached = store.get('trendingAdds');
+  if (cached) return parseTrending(cached);
+  const raw = await getJson(TRENDING_PATH);
+  const parsed = parseTrending(raw);          // validate before caching
+  store.set('trendingAdds', raw, 6e5);
+  return parsed;
+}
+
+// A desktop notification goes out once per player per week. The record of
+// who has been announced is kept per league and week, so a new week (or a
+// new league) starts clean.
+export const waiverSeenKey = (leagueId, week) => `waiverSeen:${SEASON}:${leagueId}:${week}`;
+
+export function unnotified(alerts, seen) {
+  const had = new Set((seen || []).map(String));
+  return alerts.filter((a) => !had.has(String(a.fa.id)));
+}
+
 /* ------------------------------------------- bench: the best legal lineup */
 
 const cents = (v) => Math.round(v * 100) / 100;
