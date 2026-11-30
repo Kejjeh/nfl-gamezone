@@ -19,12 +19,17 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
 
 // Marks the load as started synchronously, so a second render in the same
 // tick sees `loading` and does not start another one.
+// Each start takes a new token and only the latest may write its result:
+// a Refresh pressed mid-load, or A -> B -> A, would otherwise let an older
+// load for the same league land last and overwrite the newer answer.
+let seq = 0;
 function start(leagueId, onChange) {
-  cur = { leagueId, at: Date.now(), loading: true, error: null, fmt: null, season: null, odds: null };
-  queueMicrotask(() => load(leagueId, onChange));
+  const token = ++seq;
+  cur = { token, leagueId, at: Date.now(), loading: true, error: null, fmt: null, season: null, odds: null };
+  queueMicrotask(() => load(leagueId, token, onChange));
 }
 
-async function load(leagueId, onChange) {
+async function load(leagueId, token, onChange) {
   onChange();
   try {
     // Fresh league and rosters, not the copies taken at connect: the booked
@@ -38,10 +43,10 @@ async function load(leagueId, onChange) {
     const rows = await Promise.all(weeks.map((w) => sleeper.getMatchups(leagueId, w)));
     const season = po.buildSeason(fmt, new Map(weeks.map((w, i) => [w, rows[i]])), rosters);
     const odds = po.simulate(fmt, season);
-    if (cur.leagueId !== leagueId) return;          // league switched meanwhile
+    if (cur.token !== token) return;                // superseded meanwhile
     cur = { ...cur, loading: false, fmt, season, odds, rosters };
   } catch (e) {
-    if (cur.leagueId !== leagueId) return;
+    if (cur.token !== token) return;
     console.warn('playoff odds:', e);
     cur = { ...cur, loading: false, error: e.message || String(e) };
   }

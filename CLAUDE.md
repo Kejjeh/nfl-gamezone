@@ -20,7 +20,7 @@ node tools/season-test.mjs                      # season scoring + compare; offl
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
 node tools/winprob-test.mjs                     # live win probability; offline. expect: 150 passed, 0 failed
-node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 78 passed, 0 failed
+node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 80 passed, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
 npm test                                        # runs all six

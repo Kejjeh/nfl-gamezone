@@ -228,6 +228,14 @@ const FMT4 = po.readFormat(league({ playoff_week_start: 5, playoff_teams: 2, las
   stranger.set(4, m.get(4).map((r) => ({ ...r, roster_id: r.roster_id === 4 ? 9 : r.roster_id })));
   throws('a roster the league does not have refuses', () => po.buildSeason(FMT4, stranger, ROSTERS4), /roster 9 is not in the league/);
 
+  const nulled = new Map(m);
+  nulled.set(2, m.get(2).map((r) => ({ ...r, points: r.roster_id === 3 ? null : r.points })));
+  throws('a null score in a booked week is missing, not zero', () => po.buildSeason(FMT4, nulled, ROSTERS4), /week 2: roster 3 has no points/);
+
+  const strings = new Map([...m].map(([w, rows]) => [w, rows.map((r) => ({ ...r, points: String(r.points) }))]));
+  check('points served as strings still add up, not concatenate',
+    po.buildSeason(FMT4, strings, ROSTERS4).teams.get(1).pf, 360);
+
   const fmt1 = po.readFormat(league({ playoff_week_start: 5, playoff_teams: 2, last_scored_leg: 1 }));
   throws('one booked week is no spread to draw from',
     () => po.buildSeason(fmt1, m, [roster(1, 1, 0, 0, 118), roster(2, 0, 1, 0, 100), roster(3, 1, 0, 0, 92), roster(4, 0, 1, 0, 80)]),

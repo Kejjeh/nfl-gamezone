@@ -125,11 +125,13 @@ export function buildSeason(format, matchupsByWeek, rosters) {
   const book = (team, r) => { team[r] += 1; };
 
   for (let wk = format.firstWeek; wk <= format.lastScored; wk++) {
-    const rows = need(wk);
-    for (const r of rows) {
-      const p = Number(r.points);
+    // Numbers from here on, so a string can never concatenate into points
+    // for; a null is missing, not zero (Number(null) would read it as 0).
+    const rows = need(wk).map((r) => {
+      const p = r.points == null ? NaN : Number(r.points);
       if (!Number.isFinite(p)) throw new Error(`week ${wk}: roster ${r.roster_id} has no points`);
-    }
+      return { ...r, points: p };
+    });
     for (const [a, b] of pairsOf(wk, rows)) {
       book(teams.get(a.roster_id), result(a.points, b.points));
       book(teams.get(b.roster_id), result(b.points, a.points));
