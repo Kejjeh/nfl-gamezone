@@ -23,6 +23,7 @@ const mod = await import(BUNDLE
 const worker = mod.default;
 const { tick, normalizeGames } = mod;
 const { authHeaders } = BUNDLE ? mod : await import('../worker/src/vapid.js');
+const sw = BUNDLE ? mod : await import('../worker/src/swing.js');
 console.log(`target: ${BUNDLE ? 'worker/dist/gamezone-push.bundle.js' : 'worker/src/index.js'}`);
 
 globalThis.crypto ??= crypto;
@@ -419,6 +420,349 @@ if (target) {
   }
 
   globalThis.fetch = prevFetch;
+}
+
+/* ------------------------------------------ matchup swing: the decision */
+
+// Offline and deterministic. These are the rules that decide whether a phone
+// buzzes, so every branch is driven here rather than waiting for a Sunday.
+{
+  const { swingConfig, decideSwing, swingMessage, zoneOf } = sw;
+
+  const d = swingConfig({});
+  check('swing: defaults are 30/70, 20 points, 5 hysteresis, 3 min cooldown',
+    [d.cfg.low, d.cfg.high, d.cfg.move, d.cfg.hysteresis, d.cfg.cooldownMin, d.invalid],
+    [0.3, 0.7, 0.2, 0.05, 3, []]);
+  check('swing: thresholds are read as whole percentages',
+    [swingConfig({ SWING_LOW: '25', SWING_HIGH: '80', SWING_MOVE: '15' }).cfg.low,
+      swingConfig({ SWING_HIGH: '80' }).cfg.high, swingConfig({ SWING_MOVE: '15' }).cfg.move],
+    [0.25, 0.8, 0.15]);
+  const bad = swingConfig({ SWING_LOW: 'thirty' });
+  ok('swing: an unreadable threshold switches alerts off rather than defaulting',
+    bad.cfg === null && /SWING_LOW/.test(bad.invalid[0] || ''), JSON.stringify(bad));
+  const inverted = swingConfig({ SWING_HIGH: '40' });
+  ok('swing: a high line under 50 is refused', inverted.cfg === null && /SWING_HIGH/.test(inverted.invalid.join()),
+    JSON.stringify(inverted));
+
+  const cfg = d.cfg;
+  const W = '2026:13';
+  const T0 = 1_800_000_000_000;
+  const at = (min) => T0 + min * 60000;
+
+  // Pre-game: never a push, and not even a baseline.
+  const pre = decideSwing({ p: 0.9, phase: 'pre', week: W }, null, cfg, at(0));
+  check('swing: pre-game never pushes and sets no baseline', [pre.push, pre.next], [false, null]);
+  const settled = decideSwing({ p: 1, phase: 'settled', week: W }, { week: W, p: 0.5, zone: 'mid', pushedAt: 0 }, cfg, at(0));
+  check('swing: a settled week never pushes', settled.push, false);
+
+  // First live reading is a baseline, however lopsided.
+  const base = decideSwing({ p: 0.82, phase: 'live', week: W }, null, cfg, at(0));
+  check('swing: the first live reading is a silent baseline',
+    [base.push, base.reason, base.next.zone], [false, 'baseline', 'high']);
+
+  // A quiet minute returns the stored object itself, so nothing is written.
+  const b = decideSwing({ p: 0.5, phase: 'live', week: W }, null, cfg, at(0)).next;
+  const quiet = decideSwing({ p: 0.55, phase: 'live', week: W }, b, cfg, at(1));
+  ok('swing: a quiet reading leaves the stored record untouched', quiet.next === b && !quiet.push);
+
+  const cross = decideSwing({ p: 0.71, phase: 'live', week: W }, b, cfg, at(2));
+  check('swing: crossing 70% pushes', [cross.push, cross.reason, cross.from], [true, 'crossed high', 0.5]);
+
+  // ...and staying up there, or wobbling on the line, does not push again.
+  let st = cross.next;
+  let extra = 0;
+  for (const [i, p] of [0.72, 0.74, 0.73, 0.69, 0.71, 0.68, 0.70].entries()) {
+    const r = decideSwing({ p, phase: 'live', week: W }, st, cfg, at(10 + i));
+    if (r.push) extra += 1;
+    st = r.next;
+  }
+  check('swing: wobbling around 70% after the push sends nothing more', extra, 0);
+  check('swing: hysteresis keeps 68% in the high zone', zoneOf(0.68, 'high', cfg), 'high');
+  check('swing: 64% has left it', zoneOf(0.64, 'high', cfg), 'mid');
+
+  const left = decideSwing({ p: 0.6, phase: 'live', week: W }, st, cfg, at(20));
+  check('swing: drifting back to the middle is remembered, not pushed',
+    [left.push, left.reason, left.next.zone, left.next.p], [false, 'left zone', 'mid', 0.71]);
+  const fell = decideSwing({ p: 0.5, phase: 'live', week: W }, left.next, cfg, at(21));
+  check('swing: a 21-point fall since the last push pushes', [fell.push, fell.reason], [true, 'moved']);
+
+  // Cooldown: a second swing a minute later waits, and is sent once it ends.
+  const soon = decideSwing({ p: 0.25, phase: 'live', week: W }, fell.next, cfg, at(22));
+  ok('swing: a second swing inside the cooldown waits', !soon.push && soon.reason === 'cooldown' && soon.next === fell.next,
+    JSON.stringify(soon));
+  const later = decideSwing({ p: 0.25, phase: 'live', week: W }, soon.next, cfg, at(25));
+  check('swing: and is sent when the cooldown is over', [later.push, later.reason], [true, 'crossed low']);
+
+  // A new week starts again from a baseline.
+  const nextWeek = decideSwing({ p: 0.1, phase: 'live', week: '2026:14' }, later.next, cfg, at(9000));
+  check('swing: a new week resets to a baseline', [nextWeek.push, nextWeek.reason], [false, 'baseline']);
+
+  // The point of all of it: a steady climb is a couple of pushes, not one a poll.
+  let s2 = null;
+  let pushes = 0;
+  for (let i = 0; i <= 40; i += 1) {
+    const r = decideSwing({ p: 0.5 + i * 0.01, phase: 'live', week: W }, s2, cfg, at(i * 5));
+    if (r.push) pushes += 1;
+    s2 = r.next;
+  }
+  check('swing: 41 polls climbing 50% -> 90% send 2 pushes (cross 70, then +20)', pushes, 2);
+
+  let threw = false;
+  try { decideSwing({ p: NaN, phase: 'live', week: W }, null, cfg, at(0)); } catch (e) { threw = true; }
+  ok('swing: a NaN probability throws instead of reading as a quiet afternoon', threw);
+
+  check('swing: message for a crossing',
+    swingMessage({ p: 0.742, from: 0.48, reason: 'crossed high' }, cfg),
+    { title: '74% to win', body: 'Up from 48%. Crossed 70%.', tag: 'gz-swing' });
+  check('swing: message for a fall',
+    swingMessage({ p: 0.31, from: 0.55, reason: 'moved' }, cfg).body, 'Down from 55%.');
+  check('swing: message never says 100%', swingMessage({ p: 0.999, from: 0.7, reason: 'moved' }, cfg).title, '99% to win');
+}
+
+/* ------------------------------------ matchup swing: assembling the sides */
+
+// A synthetic matchup: my QB against their WR, both in a KC-BUF game midway
+// through the third quarter, plus a WAS defence ESPN calls WSH.
+const SWING_SCORING = { pass_yd: 0.04, rec_yd: 0.1, def_int: 2 };
+const projRow = (pid, pos, team, stats, injury = null) => ({
+  player_id: pid, stats, team, player: { position: pos, team, injury_status: injury },
+});
+const SWING_PROJ = [
+  projRow('1001', 'QB', 'KC', { pass_yd: 250 }),
+  projRow('2002', 'WR', 'BUF', { rec_yd: 100 }),
+  projRow('WAS', 'DEF', 'WAS', { def_int: 1 }),
+  projRow('3003', 'RB', 'KC', { rec_yd: 50 }, 'Out'),
+  projRow('9999', 'WR', null, { rec_yd: 40 }),
+];
+const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
+  { id: '401999', state, period, clock, home: { abbr: 'KC', score: 0 }, away: { abbr: 'BUF', score: 0 } },
+  { id: '401998', state: 'pre', period: 0, clock: '0:00', home: { abbr: 'WSH', score: 0 }, away: { abbr: 'NYG', score: 0 } },
+]);
+
+{
+  const { buildForecast, slimProjections, pairFor } = sw;
+  const rows = slimProjections(SWING_PROJ, new Set(['1001', '2002', 'WAS', '3003']));
+  check('projections: only the wanted rows are kept', Object.keys(rows).sort(), ['1001', '2002', '3003', 'WAS']);
+  check('projections: position, team and injury come off the row',
+    rows['3003'], { stats: { rec_yd: 50 }, pos: 'RB', team: 'KC', injury: 'Out' });
+  let threw = false;
+  try { slimProjections([], new Set(['1'])); } catch (e) { threw = true; }
+  ok('projections: an empty list is an error, not a week of zeros', threw);
+
+  const pair = pairFor([
+    { roster_id: 1, matchup_id: 4, starters: ['1001', 'WAS'], points: 10 },
+    { roster_id: 2, matchup_id: 4, starters: ['2002', '0'], points: 10 },
+    { roster_id: 3, matchup_id: 5, starters: [], points: 0 },
+  ], 1);
+  check('matchups: my entry and my opponent\'s are paired on matchup_id',
+    [pair.mine.roster_id, pair.theirs.roster_id], [1, 2]);
+
+  const even = buildForecast({ ...pair, scoring: SWING_SCORING, rows, games: swingGames() });
+  // Level on points; my side has a defence still to play, theirs an empty slot.
+  ok('forecast: level mid-game, with more to come on my side, is live and leaning my way',
+    even.phase === 'live' && even.result.p > 0.5 && even.result.p < 0.75, JSON.stringify(even).slice(0, 200));
+  // WAS (Sleeper) plays in a game ESPN lists as WSH, not yet kicked off: the
+  // whole of its 2-point projection is still to come on my side.
+  // QB: 10 projected x 0.375 of the game left = 3.75; DEF: all 2 still to come.
+  ok('forecast: a Sleeper WAS starter is found in an ESPN WSH game',
+    Math.abs(even.result.muA - 5.75) < 1e-9, `muA ${even.result.muA}`);
+
+  const ahead = buildForecast({
+    mine: { ...pair.mine, points: 40 }, theirs: pair.theirs, scoring: SWING_SCORING, rows, games: swingGames(),
+  });
+  ok('forecast: 30 points up mid-game reads as a big favourite', ahead.result.p > 0.9, `p ${ahead.result.p}`);
+
+  const early = buildForecast({ ...pair, scoring: SWING_SCORING, rows, games: swingGames('in', 1, '14:00') });
+  check('forecast: two minutes in is still the pre-game bucket', early.phase, 'pre');
+
+  const hole = buildForecast({
+    mine: { ...pair.mine, starters: ['1001', '7777'] }, theirs: pair.theirs, scoring: SWING_SCORING, rows, games: swingGames(),
+  });
+  ok('forecast: a starter with no projection row refuses rather than reading as finished',
+    /7777/.test(hole.reason || ''), JSON.stringify(hole).slice(0, 160));
+  ok('forecast: no league scoring settings, no forecast',
+    !!buildForecast({ ...pair, scoring: {}, rows, games: swingGames() }).reason);
+}
+
+/* ---------------------------------- matchup swing: through the Worker */
+
+// The whole cron path with a stubbed ESPN and Sleeper: link a matchup, take a
+// baseline, swing the score, and count pushes and KV operations.
+{
+  const prevFetch = globalThis.fetch;
+  const secrets = { VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY, VAPID_SUBJECT: 'mailto:test@example.com' };
+  const LEAGUE = '123456789012345678';
+  const ENDPOINT = 'https://fake.push.test/swing-1';
+  const pushes = [];
+  const calls = { matchups: 0, league: 0, projections: 0 };
+  const world = { mine: 10, theirs: 10, state: 'in', period: 3, clock: '7:30', starters: ['1001', 'WAS'] };
+
+  globalThis.fetch = async (url) => {
+    const u = String(url?.url || url);
+    if (u.includes('/scoreboard')) {
+      return new Response(JSON.stringify({
+        week: { number: 13 }, season: { year: 2026, type: 2 },
+        events: [{
+          id: '401999', date: new Date().toISOString(),
+          status: { type: { state: world.state }, period: world.period, displayClock: world.clock },
+          competitions: [{ competitors: [
+            { homeAway: 'home', team: { abbreviation: 'KC' }, score: '7' },
+            { homeAway: 'away', team: { abbreviation: 'BUF' }, score: '3' },
+          ] }],
+        }, {
+          // Sleeper's WAS is ESPN's WSH; not kicked off yet.
+          id: '401998', date: new Date().toISOString(),
+          status: { type: { state: 'pre' }, period: 0, displayClock: '0:00' },
+          competitions: [{ competitors: [
+            { homeAway: 'home', team: { abbreviation: 'WSH' }, score: '0' },
+            { homeAway: 'away', team: { abbreviation: 'NYG' }, score: '0' },
+          ] }],
+        }],
+      }));
+    }
+    if (u.includes('/summary')) return new Response(JSON.stringify({ boxscore: { players: [] } }));
+    if (u.includes(`/league/${LEAGUE}/matchups/13`)) {
+      calls.matchups += 1;
+      return new Response(JSON.stringify([
+        { roster_id: 1, matchup_id: 4, starters: world.starters, points: world.mine },
+        { roster_id: 2, matchup_id: 4, starters: ['2002'], points: world.theirs },
+      ]));
+    }
+    if (u.endsWith(`/league/${LEAGUE}`)) {
+      calls.league += 1;
+      return new Response(JSON.stringify({ scoring_settings: SWING_SCORING }));
+    }
+    if (u.startsWith('https://api.sleeper.app/projections/nfl/2026/13?')) {
+      calls.projections += 1;
+      return new Response(JSON.stringify(SWING_PROJ));
+    }
+    if (u.startsWith('https://fake.push.test/')) { pushes.push(u); return new Response('', { status: 201 }); }
+    throw new Error(`unexpected fetch ${u}`);
+  };
+
+  const KV = makeKV();
+  const env = { GZ: KV, ...secrets };
+  const post = (path, body, e = env) => worker.fetch(new Request(`https://w${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }), e);
+  const pending = async () => (await post('/pending', { endpoint: ENDPOINT })).json();
+
+  await post('/subscribe', { subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
+  check('matchup: unknown device is refused', (await post('/matchup', {
+    endpoint: 'https://stranger.example/x', matchup: { leagueId: LEAGUE, rosterId: 1 } })).status, 404);
+  check('matchup: a malformed league id is refused', (await post('/matchup', {
+    endpoint: ENDPOINT, matchup: { leagueId: 'drop table', rosterId: 1 } })).status, 400);
+  const linked = await (await post('/matchup', { endpoint: ENDPOINT, matchup: { leagueId: LEAGUE, rosterId: 1 } })).json();
+  check('matchup: linking a league and roster is accepted', linked, { ok: true, linked: true });
+  check('matchup: only the league and roster ids are stored', onlySub(KV).rec.matchup, { leagueId: LEAGUE, rosterId: 1 });
+
+  const t1 = await tick(env);
+  check('swing tick: the first live reading is a baseline', t1.swings.map((s) => s.reason), ['baseline']);
+  check('swing tick: no push on the baseline', pushes.length, 0);
+  check('swing tick: league scoring fetched once', calls.league, 1);
+
+  KV.reset();
+  const t2 = await tick(env);
+  check('swing tick: a quiet minute does not push', [pushes.length, t2.swings[0].reason], [0, 'quiet']);
+  check('swing tick: a quiet minute writes nothing', KV.ops.put, 0);
+  check('swing tick: a quiet minute reads twice (subscriptions, projections cache)', KV.ops.get, 2);
+  check('swing tick: projections come from the cache, not a refetch', calls.projections, 1);
+  check('swing tick: scoring settings are not refetched within the week', calls.league, 1);
+
+  world.mine = 40;                                   // a 30-point swing
+  const t3 = await tick(env);
+  check('swing tick: a big swing pushes once', [pushes.length, t3.swings[0].push], [1, true]);
+  const msg = await pending();
+  ok('swing tick: the notification says the new chance and where it came from',
+    /^\d+% to win$/.test(msg.title) && /^Up from \d+%\./.test(msg.body) && msg.tag === 'gz-swing', JSON.stringify(msg));
+
+  await tick(env); await tick(env);
+  check('swing tick: the same swing does not push again on later polls', pushes.length, 1);
+
+  // A lineup change brings in a starter the cache has never seen: one refetch.
+  world.starters = ['1001', 'WAS', '3003'];
+  await tick(env);
+  check('swing tick: a new starter triggers one projections refetch', calls.projections, 2);
+  await tick(env);
+  check('swing tick: and not one per minute after that', calls.projections, 2);
+
+  // A starter Sleeper does not project: no forecast, said out loud, no push.
+  world.starters = ['1001', '7777'];
+  const t4 = await tick(env);
+  ok('swing tick: an unprojectable starter names itself and does not push',
+    /7777/.test(t4.swings[0].reason || '') && pushes.length === 1, JSON.stringify(t4.swings));
+  world.starters = ['1001', 'WAS'];
+
+  // The test route runs the same chain on demand and puts the number on the
+  // lock screen - without moving the swing baseline.
+  const before = JSON.stringify(onlySub(KV).rec.swing);
+  pushes.length = 0;
+  const tested = await (await post('/test', { endpoint: ENDPOINT })).json();
+  ok('test route: reports the live forecast for the linked matchup',
+    tested.ok && tested.matchup?.linked && /% to win/.test(tested.matchup?.text || ''), JSON.stringify(tested));
+  const tmsg = await pending();
+  ok('test route: the test notification carries the matchup line', /Matchup now: \d+% to win/.test(tmsg.body), tmsg.body);
+  check('test route: pressing it does not move the swing baseline', JSON.stringify(onlySub(KV).rec.swing), before);
+  check('test route: sent exactly one push', pushes.length, 1);
+
+  // Pre-game: a live game two minutes in is still the model's pre bucket.
+  {
+    const KV2 = makeKV();
+    const env2 = { GZ: KV2, ...secrets };
+    world.mine = 10; world.period = 1; world.clock = '13:00';
+    await post('/subscribe', {
+      subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } }, bets: [],
+      matchup: { leagueId: LEAGUE, rosterId: 1 },
+    }, env2);
+    pushes.length = 0;
+    const a = await tick(env2);
+    world.mine = 30;
+    const bb = await tick(env2);
+    check('swing tick: never alerts in the pre-game bucket, however the score moves',
+      [a.swings[0].reason, bb.swings[0].reason, pushes.length], ['pre-game', 'pre-game', 0]);
+    world.period = 3; world.clock = '7:30';
+  }
+
+  // Thresholds set wrong switch the feature off, and /health says which.
+  const offHealth = await (await worker.fetch(new Request('https://w/health'), { ...env, SWING_LOW: 'thirty' })).json();
+  ok('health: an unreadable threshold is named and swing alerts read off',
+    offHealth.swing?.on === false && /SWING_LOW/.test(offHealth.swing.invalid.join()), JSON.stringify(offHealth.swing));
+  const onHealth = await (await worker.fetch(new Request('https://w/health'), env)).json();
+  check('health: reports the swing thresholds in force',
+    onHealth.swing, { on: true, lowPct: 30, highPct: 70, movePct: 20, cooldownMin: 3 });
+  const offTick = await tick({ ...env, SWING_LOW: 'thirty' });
+  ok('swing tick: with a bad threshold the tick says so instead of guessing', !!offTick.swings[0]?.off,
+    JSON.stringify(offTick.swings));
+
+  const unlinked = await (await post('/matchup', { endpoint: ENDPOINT, matchup: null })).json();
+  check('matchup: null unlinks', [unlinked.linked, onlySub(KV).rec.matchup], [false, null]);
+
+  globalThis.fetch = prevFetch;
+}
+
+/* ------------------------------------ matchup swing: the real upstream */
+
+// The Worker takes position, team and injury tag off Sleeper's projection
+// rows instead of the 14.6 MB player dictionary. That is only safe while the
+// rows carry them, so check the live endpoint for this week every run.
+{
+  const wk = mod.weekOf(sb);
+  if (!wk) {
+    ok('upstream: ESPN scoreboard names a week (offseason: nothing to check)', true);
+  } else {
+    const qs = new URLSearchParams({ season_type: wk.type });
+    for (const pos of ['QB', 'RB', 'WR', 'TE', 'K', 'DEF']) qs.append('position[]', pos);
+    const list = await (await fetch(`https://api.sleeper.app/projections/nfl/${wk.season}/${wk.week}?${qs}`)).json();
+    ok('upstream: Sleeper projects this week', Array.isArray(list) && list.length > 1000, `${list?.length} rows`);
+    const teamed = list.filter((r) => r.team || r.player?.team);
+    ok('upstream: every row with a team carries a position',
+      teamed.length > 500 && teamed.every((r) => r.player?.position), `${teamed.length} rows with a team`);
+    ok('upstream: rows carry an injury_status field',
+      teamed.every((r) => r.player && 'injury_status' in r.player));
+    ok('upstream: every defence not on a bye is projected by team abbreviation',
+      teamed.filter((r) => r.player?.position === 'DEF').length >= 26,
+      `${teamed.filter((r) => r.player?.position === 'DEF').length} DEF rows (byes excluded)`);
+  }
 }
 
 console.log(`${pass} passed, ${failures.length} failed`);

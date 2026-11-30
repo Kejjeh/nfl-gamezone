@@ -11,8 +11,13 @@
 // disagree about whether a leg has hit.
 import * as core from '../../js/bets-core.js';
 import { sendPush } from './vapid.js';
+import {
+  swingConfig, decideSwing, swingMessage, buildForecast, slimProjections, pairFor,
+} from './swing.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
+const SLEEPER_API = 'https://api.sleeper.app/v1';
+const SLEEPER_PROJ = 'https://api.sleeper.app/projections/nfl';
 
 /* ------------------------------------------------------------------ http */
 
@@ -99,7 +104,20 @@ export default {
         !env.VAPID_SUBJECT && 'VAPID_SUBJECT',
         !env.GZ && 'GZ (KV namespace)',
       ].filter(Boolean);
-      return json({ ok: true, configured: missing.length === 0, missing }, env);
+      // Matchup swing alerts have settings of their own. A threshold that is
+      // set but unreadable turns them off, and is named here.
+      const sw = swingConfig(env);
+      return json({
+        ok: true,
+        configured: missing.length === 0,
+        missing,
+        swing: sw.cfg
+          ? {
+            on: true, lowPct: pctOf(sw.cfg.low), highPct: pctOf(sw.cfg.high),
+            movePct: pctOf(sw.cfg.move), cooldownMin: sw.cfg.cooldownMin,
+          }
+          : { on: false, invalid: sw.invalid },
+      }, env);
     }
 
     if (request.method !== 'POST') return json({ error: 'POST only' }, env, 405);
@@ -118,10 +136,30 @@ export default {
         // immediately announce everything that already happened today.
         lastSeen: {},
         primed: false,
+        matchup: matchupRef(body.matchup),
+        swing: null,
         updated: Date.now(),
       };
       await saveSubs(env, all);
       return json({ ok: true }, env);
+    }
+
+    // Which Sleeper matchup this device follows for swing alerts. The page
+    // sends it whenever the connected league or roster changes; null unlinks.
+    if (url.pathname === '/matchup') {
+      const ref = matchupRef(body.matchup);
+      if (body.matchup != null && !ref) return json({ error: 'bad matchup' }, env, 400);
+      const all = await loadSubs(env);
+      const rec = all[await idFor(body.endpoint || '')];
+      if (!rec) return json({ error: 'unknown subscription' }, env, 404);
+      const was = rec.matchup ? { leagueId: rec.matchup.leagueId, rosterId: rec.matchup.rosterId } : null;
+      if (JSON.stringify(was) !== JSON.stringify(ref)) {
+        rec.matchup = ref;
+        rec.swing = null;                  // a new matchup starts a new baseline
+        rec.updated = Date.now();
+        await saveSubs(env, all);
+      }
+      return json({ ok: true, linked: !!ref }, env);
     }
 
     if (url.pathname === '/bets') {
@@ -142,9 +180,16 @@ export default {
       const id = await idFor(body.endpoint || '');
       const rec = all[id];
       if (!rec) return json({ error: 'unknown subscription' }, env, 404);
+      // With a matchup linked, the test also runs the swing chain for real -
+      // Sleeper's live totals, the projections, the page's own model - and
+      // puts the number it got on the lock screen, so one press proves the
+      // whole path a swing alert takes. It never moves the swing baseline.
+      const matchup = rec.matchup ? await testForecast(env, rec) : { linked: false };
       rec.pending = {
         title: 'GameZone test',
-        body: 'Phone alerts are working. Real ones look like this.',
+        body: 'Phone alerts are working. Real ones look like this.'
+          + (matchup.text ? ` Matchup now: ${matchup.text}.` : '')
+          + (matchup.reason ? ` Matchup alerts: ${matchup.reason}.` : ''),
         tag: 'gz-test',
       };
       await saveSubs(env, all);
@@ -153,7 +198,7 @@ export default {
         delete all[id];
         await saveSubs(env, all);
       }
-      return json({ ok: out.state === 'ok', state: out.state, detail: out.detail },
+      return json({ ok: out.state === 'ok', state: out.state, detail: out.detail, matchup },
         env, out.state === 'ok' ? 200 : 502);
     }
 
@@ -199,6 +244,7 @@ export async function tick(env) {
   // writes and 1,000 list requests a day, and this cron fires 1,440 times.
   const scoreboard = await fetchJSON(`${ESPN}/scoreboard`);
   const games = normalizeGames(scoreboard);
+  const week = weekOf(scoreboard);
   const live = games.filter((g) => g.state === 'in');
 
   // Nothing is moving, so nothing can have changed.
@@ -241,6 +287,19 @@ export async function tick(env) {
     }
   }
 
+  // Matchup swing alerts. Their own try: a Sleeper outage must not cost
+  // anyone the bet alerts decided above.
+  const swings = [];
+  try {
+    for (const s of await swingTick(env, all, games, week, Date.now(), new Set(sending))) {
+      swings.push(s);
+      if (s.push && !sending.includes(s.id)) sending.push(s.id);
+    }
+  } catch (err) {
+    console.log('swing failed', String(err));
+    swings.push({ error: String(err) });
+  }
+
   // One write for every device, and only when a tracked number actually moved.
   // This used to be an unconditional put() per subscription per live minute,
   // which is what emptied the daily write quota.
@@ -259,7 +318,157 @@ export async function tick(env) {
   }
   if (dropped) await saveSubs(env, all);
 
-  return { live: live.length, subs: ids.length, wrote, results };
+  return { live: live.length, subs: ids.length, wrote, results, swings };
+}
+
+/* --------------------------------------------------------- matchup swing */
+
+const pctOf = (x) => Math.round(x * 1000) / 10;
+
+// Only what the Worker needs to find one Sleeper matchup. League ids are
+// digits; roster ids small integers. Anything else is refused, not stored.
+function matchupRef(m) {
+  if (!m || typeof m !== 'object') return null;
+  const leagueId = String(m.leagueId ?? '');
+  const rosterId = Number(m.rosterId);
+  if (!/^\d{6,24}$/.test(leagueId) || !Number.isInteger(rosterId) || rosterId < 1) return null;
+  return { leagueId, rosterId };
+}
+
+// The NFL week and season the scoreboard is showing - the week whose games
+// are live, which is the one a swing is about. Sleeper's own state.week is the
+// transaction week and has already rolled over by Tuesday.
+export function weekOf(sb) {
+  const week = Number(sb?.week?.number);
+  const season = Number(sb?.season?.year);
+  const type = { 2: 'regular', 3: 'post' }[Number(sb?.season?.type)] || null;
+  return Number.isInteger(week) && Number.isInteger(season) && type ? { week, season, type } : null;
+}
+
+// Projections move slowly (inactives land about 90 minutes before kickoff),
+// so they are refetched at most every ten minutes - the page's cadence - and
+// only the tracked starters' rows are kept, in one KV record. That is at most
+// six writes an hour, and only while games are live.
+const PROJ_KEY = 'wp:proj';
+const PROJ_MAX_AGE = 10 * 60 * 1000;
+
+async function projectionsFor(env, wk, wanted, now, { allowWrite = true } = {}) {
+  const key = `${wk.season}:${wk.type}:${wk.week}`;
+  const cached = await read(env, PROJ_KEY);
+  const fresh = !!cached && cached.key === key && now - cached.at < PROJ_MAX_AGE;
+  // A starter swapped in since the last fetch is missing from the cache, so
+  // fetch again for him. One already known to have no row stays in `none`
+  // until the cache expires, so a starter Sleeper does not project cannot turn
+  // this into a 236 KB fetch every minute.
+  const known = new Set([...Object.keys(cached?.rows || {}), ...(cached?.none || [])]);
+  if (fresh && [...wanted].every((pid) => known.has(pid))) return cached.rows;
+
+  const qs = new URLSearchParams({ season_type: wk.type });
+  for (const pos of ['QB', 'RB', 'WR', 'TE', 'K', 'DEF']) qs.append('position[]', pos);
+  const list = await fetchJSON(`${SLEEPER_PROJ}/${wk.season}/${wk.week}?${qs}`);
+  const want = new Set([...wanted, ...(fresh ? Object.keys(cached.rows) : [])]);
+  const rows = slimProjections(list, want);
+  if (allowWrite) {
+    const none = [...want].filter((pid) => !rows[pid]);
+    await env.GZ.put(PROJ_KEY, JSON.stringify({ key, at: now, rows, none }));
+  }
+  return rows;
+}
+
+// Every starter id a matchup pair names, empty slots excluded.
+const startersOf = (...ms) => ms.flatMap((m) => (m?.starters || []).map(String))
+  .filter((pid) => pid && pid !== '0');
+
+// What one league's matchup needs this tick: the live totals, every tick, and
+// the league's scoring settings once a week - kept on the subscription record,
+// so that is one write a week, not one a minute.
+async function leagueWeek(rec, wk, cache) {
+  const { leagueId } = rec.matchup;
+  if (!cache.has(leagueId)) {
+    cache.set(leagueId, fetchJSON(`${SLEEPER_API}/league/${leagueId}/matchups/${wk.week}`));
+  }
+  const list = await cache.get(leagueId);
+  const scoringKey = `${wk.season}:${wk.week}`;
+  if (rec.matchup.scoringKey !== scoringKey || !rec.matchup.scoring) {
+    const league = await fetchJSON(`${SLEEPER_API}/league/${leagueId}`);
+    rec.matchup = { ...rec.matchup, scoring: league?.scoring_settings || {}, scoringKey };
+  }
+  return pairFor(list, rec.matchup.rosterId);
+}
+
+// At most this many leagues a tick, so the run stays inside the free plan's
+// 50 subrequests: 1 scoreboard + up to 20 summaries + 2 per league + 1
+// projections.
+const MAX_LEAGUES = 5;
+
+async function swingTick(env, all, games, wk, now, betPushes = new Set()) {
+  const linked = Object.entries(all).filter(([, rec]) => rec.matchup);
+  if (!linked.length) return [];
+  const sw = swingConfig(env);
+  if (!sw.cfg) return [{ off: sw.invalid }];
+  if (!wk) return [{ skipped: 'no regular-season or playoff week on the scoreboard' }];
+
+  const leagues = [...new Set(linked.map(([, r]) => r.matchup.leagueId))].slice(0, MAX_LEAGUES);
+  const cache = new Map();
+  const pairs = [];
+  for (const [id, rec] of linked) {
+    if (!leagues.includes(rec.matchup.leagueId)) continue;
+    try {
+      pairs.push({ id, rec, ...(await leagueWeek(rec, wk, cache)) });
+    } catch (err) {
+      pairs.push({ id, rec, error: String(err) });
+    }
+  }
+
+  const ready = pairs.filter((x) => !x.error);
+  const wanted = new Set(ready.flatMap((x) => startersOf(x.mine, x.theirs)));
+  const rows = wanted.size ? await projectionsFor(env, wk, wanted, now) : {};
+
+  const out = [];
+  for (const x of pairs) {
+    if (x.error) { out.push({ id: x.id, error: x.error }); continue; }
+    const fc = buildForecast({
+      mine: x.mine, theirs: x.theirs, scoring: x.rec.matchup.scoring, rows, games,
+    });
+    if (fc.reason) { out.push({ id: x.id, reason: fc.reason }); continue; }
+    const d = decideSwing({ p: fc.result.p, phase: fc.phase, week: `${wk.season}:${wk.week}` },
+      x.rec.swing, sw.cfg, now);
+    // `next` is the stored object itself when nothing changed, so a quiet
+    // minute leaves the record - and the KV write decision in tick() - alone.
+    if (d.next !== x.rec.swing) x.rec.swing = d.next;
+    if (d.push) {
+      const msg = swingMessage({ p: fc.result.p, from: d.from, reason: d.reason }, sw.cfg);
+      // One push a tick per device. If a bet leg also moved this minute, the
+      // swing rides along in the same notification instead of replacing it.
+      x.rec.pending = betPushes.has(x.id) && x.rec.pending
+        ? { ...x.rec.pending, body: `${x.rec.pending.body} - ${msg.title}` }
+        : msg;
+    }
+    out.push({ id: x.id, push: d.push, reason: d.reason, p: fc.result.p, phase: fc.phase });
+  }
+  return out;
+}
+
+// The forecast for the test route: the cron's chain, on demand, whatever the
+// scoreboard says. It works on a copy of the record and never writes the
+// projections cache, so pressing the button cannot move the swing baseline.
+async function testForecast(env, rec) {
+  try {
+    const sb = await fetchJSON(`${ESPN}/scoreboard`);
+    const wk = weekOf(sb);
+    if (!wk) return { linked: true, reason: 'no regular-season or playoff week on the scoreboard' };
+    const scratch = { ...rec, matchup: { ...rec.matchup } };
+    const { mine, theirs } = await leagueWeek(scratch, wk, new Map());
+    const rows = await projectionsFor(env, wk, new Set(startersOf(mine, theirs)), Date.now(),
+      { allowWrite: false });
+    const fc = buildForecast({
+      mine, theirs, scoring: scratch.matchup.scoring, rows, games: normalizeGames(sb),
+    });
+    if (fc.reason) return { linked: true, week: wk.week, reason: fc.reason };
+    return { linked: true, week: wk.week, phase: fc.phase, p: fc.result.p, text: fc.text };
+  } catch (err) {
+    return { linked: true, reason: `forecast failed: ${String(err.message || err)}` };
+  }
 }
 
 // Decides what this subscription should be told and moves its baseline on.
@@ -311,7 +520,7 @@ async function fetchJSON(url) {
   return res.json();
 }
 
-// Only the fields the bet engine reads.
+// Only the fields the bet engine and the win probability read.
 export function normalizeGames(sb) {
   const out = [];
   for (const ev of sb?.events || []) {
@@ -325,6 +534,9 @@ export function normalizeGames(sb) {
       id: String(ev.id),
       state: (ev.status?.type || {}).state || 'pre',
       date: ev.date,
+      // How much of each game is left, for the win probability.
+      period: ev.status?.period ?? null,
+      clock: ev.status?.displayClock ?? null,
       home: side('home'),
       away: side('away'),
     });
