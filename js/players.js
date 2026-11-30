@@ -9,6 +9,7 @@
 // the ways the live leaders board can be.
 import { state } from './state.js';
 import * as season from './season.js';
+import * as dvpUi from './defvpos-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -302,6 +303,17 @@ export function render() {
 
   syncControls();
 
+  // Defences mode has its own data path and container (defvpos-ui.js).
+  const dvpMode = state.players.mode === 'dvp';
+  const dvpHost = $('#pl-dvp');
+  if (dvpHost) dvpHost.hidden = !dvpMode;
+  if (dvpMode) {
+    host.hidden = true;
+    const c = $('#pl-compare'); if (c) c.hidden = true;
+    dvpUi.render();
+    return;
+  }
+
   // Both halves of the view read the same rows; only the arrangement differs,
   // so the loading and error states below are shared and land in whichever
   // container is on screen.
@@ -356,8 +368,12 @@ function syncControls() {
   // that control nothing. The minimum-games control is the opposite: it only
   // means anything once a free agent is being judged as a replacement.
   const show = (sel, on) => { const el = $(sel); if (el) el.hidden = !on; };
-  show('#pl-pos', !compare);
-  show('#pl-own', !compare);
+  // Defences mode is per team, not per player: the search box filters teams
+  // and none of the player controls apply.
+  const dvpMode = p.mode === 'dvp';
+  show('#pl-pos', !compare && !dvpMode);
+  show('#pl-own', !compare && !dvpMode);
+  show('#pl-scope', !dvpMode);
   show('#pl-min', compare);
 
   const min = $('#pl-min-n');
@@ -411,6 +427,7 @@ export async function ensureLoaded() {
 export function wire() {
   const root = $('#players');
   if (!root) return;
+  dvpUi.wire();
 
   root.addEventListener('click', (e) => {
     const sortBtn = e.target.closest('[data-sort]');

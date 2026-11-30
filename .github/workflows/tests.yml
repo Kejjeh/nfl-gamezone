@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence and win-probability tests
+    name: Syntax check, bets, season, team-defence, win-probability and points-allowed tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -57,3 +57,10 @@ jobs:
       # elsewhere, with no network.
       - name: Win probability tests (offline)
         run: node tools/winprob-test.mjs
+
+      # Offline: a hand-checkable five-team league. Pins how points allowed by
+      # position are counted (only final games with stats, opponents checked
+      # against the schedule, byes kept apart from unknown teams) and how the
+      # playoff schedule is rated.
+      - name: Points allowed by position tests (offline)
+        run: node tools/defvpos-test.mjs
