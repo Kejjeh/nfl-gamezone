@@ -19,7 +19,7 @@ node tools/bets-test.mjs                        # bet settlement; offline. expec
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 158 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
-node tools/winprob-test.mjs                     # live win probability; offline. expect: 150 passed, 0 failed
+node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 274 passed, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
 npm test                                        # runs all five
@@ -49,14 +49,15 @@ npm test                                        # runs all five
 | `tools/defence-audit.mjs` | the same checks against a whole live slate; needs the network, so not in CI. The harness that found the Week 12 bug |
 | `tools/defence-fixtures-gen.mjs` | rebuilds `defence-fixtures.mjs` from the live endpoints. The fixtures are the only frozen real data in the repo with no other way back; `--drives` adds the play-by-play a fumble recovery or a blocked kick is counted from |
 | `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, Compare mode pairing your lineup against each slot's free agents, Bench (started vs best legal lineup per week), Luck (all-play vs actual record) and Trade (two sides on season per-game) (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
-| `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. Also the pure pieces the header needs: `buildSide()` (lineup ids -> starters, reporting unprojected ones), `shareToCome()`, `phaseOf()` and `describe()` (the words). Drawn by `matchup.js` |
+| `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. Also the pure pieces the header needs: `buildSide()` (lineup ids -> starters, reporting unprojected ones), `shareToCome()`, `phaseOf()` and `describe()` (the words), plus `eligible()` (roster slot -> positions), `lineupHoles()`, `startSit()` and `describeSwap()` for the header's start/sit popover. Drawn by `matchup.js` |
+| `js/preview.js` | the matchup preview's rows: both lineups slot by slot from two `buildSide()` results - projection, injury tag, game status with Sleeper's per-player points, `lineupHoles()` on both sides, the top `swing()` starters per side. Pure, tested in `tools/winprob-test.mjs`; drawn by `matchup.js` (the "Lineups" pill in the header) |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
 | `js/poller.js`, `js/state.js`, `js/store.js` | backoff scheduler, one state object + pub/sub, localStorage with TTL |
 | `js/alerts.js` | WebAudio chimes, flash, desktop notifications |
 | `js/bets-core.js`, `js/bets.js`, `js/bets-ui.js` | bet tracking: pure settlement logic incl. the frozen-settlement record (tested by `tools/bets-test.mjs`), state, UI |
 | `js/push.js` | web-push subscription for the Home Screen app (iOS 16.4+) |
-| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call |
+| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only. `src/lineup.js` is the lineup-lock reminder's pure half (kickoff windows, the lead time, who counts as a problem, the words); it imports `isOut` from `js/winprob.js` |
 | `ios/gamezone-widget.js` | Scriptable lock/home-screen widget (matchup, not a play feed) |
 | `tools/` | `bets-test.mjs`, `worker-test.mjs`, `vapid-keygen.mjs`, widget preview/scenario harnesses |
 
@@ -280,6 +281,37 @@ npm test                                        # runs all five
   number at all while more than 90% of both lineups' projected points are
   still to come (the study's "pre" bucket), and `winprob-test.mjs` asserts
   that pre-game text carries no digit.
+- **Start/sit is order only before kickoff**, by the same rule: `describeSwap()`
+  returns "helps"/"hurts" while the matchup is pre-game and whole points of win
+  chance only once it is live, and `winprob-test.mjs` asserts no pre-game swap
+  text carries a digit. A swap is legal only if neither player's game has
+  kicked off (`started` from `buildSide()`; Sleeper locks at kickoff), the
+  bench player is not out, and the slot's `roster_positions` label accepts his
+  position. An unknown label is matched exactly, never guessed - an illegal
+  suggestion is worse than none. `startSit()` refuses when the slot labels do
+  not line up one-to-one with the lineup.
+- **The matchup preview never computes a total.** `buildPreview()` hands each
+  side's `now` (Sleeper's `matchups` points) back untouched, and the per-player
+  numbers are Sleeper's `players_points`, shown per player only;
+  `winprob-test.mjs` asserts the totals are not the per-player sum. A starter
+  Sleeper has no number for reads a dash, never `0.0`, and one with no
+  projection row reads "no proj", never `proj 0.0`. The opponent's
+  Out/bye/empty warnings are the same `lineupHoles()` run on their side, under
+  the same "only while it can still be fixed" rule. Swing markers are
+  `leaderboard()`'s top three per side above 0.01, a rank and a word pre-game
+  ("swings it most"), whole points live. Slot names appear only when
+  `slotLabels` lines up with *both* lineups.
+- **A no-game starter, or one tagged Out before his kickoff, is outside
+  `shareToCome()`**, in both sums: his projection is neither played nor to
+  come. One tagged Out after he played stays in (his points are banked); counted in the total alone, two Out starters before any kickoff
+  dropped the share under 90% and the header showed "69% to win" pre-game
+  (seen in a synthetic league while building the preview; asserted now).
+- **A lineup hole is only flagged while it can still be fixed**: not after
+  that player's kickoff, and nothing at all once no game in the slate is left
+  to kick off (a pinned finished week would otherwise flag its empty slots).
+  The desktop notification is once per player or empty slot per week, stored
+  under `outAlerts:<season>:<type>:<week>`, and only marked sent when a
+  notification can actually be shown.
 - **The header bar is P(win) when there is a forecast**, and the old
   points-share split only when there is not. A forecast that cannot be built
   (projections failed, no player cache, no scoreboard yet) says why in the
@@ -297,6 +329,36 @@ npm test                                        # runs all five
   (missing fields degrade, never throw the whole feed).
 - Contrast is measured: all three text steps clear WCAG AA. Re-measure if you touch `--fg-*`.
 - Sleeper's API is free for non-commercial use only. This stays a personal dashboard.
+- **The matchup swing alert reuses the page's model; never fork it.** `worker/src/swing.js`
+  imports `js/winprob.js` and `js/config.js`, so the Worker's dependency graph now
+  reaches `js/season.js` and its imports. Wrangler bundles that itself; the dashboard
+  bundle (`tools/bundle-worker.mjs`) takes only `scoreWith` from `season.js` and
+  refuses if that function ever touches page state. A new import in any of those
+  modules has to resolve in the bundler or it stops - add the module to its
+  `MODULES` list, in dependency order. Thresholds (`SWING_*` in `wrangler.toml`,
+  defaults 30/70/20 points/3 min) are the owner's call, not constants to tune;
+  an unreadable one switches the feature off and `/health` names it. It never
+  alerts in the model's pre-game bucket, and moves are measured from the last
+  push, not the last poll - that is what makes one swing one push. The Worker
+  reads position, team and injury off Sleeper's projection rows, not the player
+  dictionary; `worker-test.mjs` checks the live rows still carry them.
+- **The lineup-lock reminder never sends an all-clear and never sends on a
+  failed check.** `worker/src/lineup.js` decides; `lockTick()` in
+  `worker/src/index.js` fetches. A device is marked done for a window only
+  after a check that succeeded (pushed or clean), so a Sleeper or ESPN
+  failure is retried next minute and shows on `/health` as
+  `lock.last.outcome: "failed"`. "Out" is `isOut()` from `js/winprob.js` -
+  do not grow a second list. A bye is "his team has no game on the week's
+  scoreboard", which works because bye players still have projection rows
+  with their team (measured week 13, 2026); bye *defences* have no row, so a
+  starter id that is a team abbreviation stands in for one. A starter with no
+  row is named "could not check", never skipped. Windows group kickoffs under
+  90 minutes apart (`WINDOW_GAP_MIN`). `LOCK_LEAD_MIN` in `wrangler.toml` is
+  the owner's call, not a constant to tune; an unreadable one switches the
+  feature off and `/health` names it. Deciding whether a window is due uses
+  only the scoreboard, so a quiet tick still costs no KV - keep it that way.
+- `worker/dist/gamezone-push.bundle.js` is generated (`node tools/bundle-worker.mjs`);
+  never hand-edit it, and check a rebuild with `GZ_WORKER=bundle node tools/worker-test.mjs`.
 - Secrets: the push Worker's VAPID private key. `tools/vapid-keygen.mjs` writes it to `worker/.vapid-private.json` (gitignored); it belongs only in the Worker as `wrangler secret` `VAPID_PRIVATE_JWK`, and the local file is deleted afterwards (`worker/README.md`). Never commit, print or paste it. The user's Sleeper username lives in browser localStorage (`gamezone:` prefix); never commit one.
 - `.claude/launch.json` is tracked even though `.gitignore` lists it. Leave it.
 - Don't read `docs/screenshot.jpg` (binary).
@@ -313,7 +375,7 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | Touching the slip parser in `bets-core.js`, or adding a sportsbook format | `sop-parse-real-samples` |
 | Changing what ESPN or Sleeper endpoints are relied on, or the bridge's matching key | `sop-verify-upstream` |
 | Touching `season.js` scoring, the weekly cache key, or the player table's columns, where a wrong number ranks a waiver pickup and looks fine | `sop-fail-loud`, then re-run the per-week check against Sleeper |
-| Anything in `worker/` or `js/push.js`, where only the phone can confirm it worked | `sop-prove-remote-delivery` |
+| Anything in `worker/` or `js/push.js`, where only the phone can confirm it worked | `sop-prove-remote-delivery`; deploy-and-verify steps for the swing alert are in `worker/README.md` ("Deploying the swing alert") |
 | Proving a feed, panel or phone-layout change works in the running page (`gamezone` launch config, `?week=8` when nothing is live) | `run` |
 | Extending tests beyond bets/worker (e.g. `scoring.js` against known Sleeper totals) | `engineering:testing-strategy` |
 | Fixing a scoring or bridge bug once a test harness exists | `tdd` |
