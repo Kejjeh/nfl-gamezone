@@ -294,6 +294,95 @@ shown. Checked in the browser against a synthetic league over a pinned week
 with games set pre-game, live and final, at desktop, 375×812 and 812×375; it
 has not been run against a connected league.
 
+## Playoff odds
+
+The stats panel's **Playoffs** tab appears once a league is connected. It shows
+the standings with three numbers beside each team: P(makes the playoffs),
+P(first-round bye) and P(finishes first). It is a Monte Carlo of the rest of
+the regular season, built in `js/playoffs.js` and drawn by `js/playoffs-ui.js`.
+
+**Method (the owner's choice).** Each team's score in each remaining week is
+drawn from its own season so far. Projections are not used. The weeks
+already played use Sleeper's `matchups` `points`, never a recomputed number.
+
+**What it reads.** It reads `league.settings`, `/rosters` and `/matchups/<w>`
+for every regular-season week, about 16 requests of about 2 KB each. It
+loads when the tab opens and then at most hourly, or when you press Refresh.
+
+### What was measured (2026-11-30)
+
+- **Future weeks are already paired.** `/matchups/<w>` for weeks not yet
+  played returns every roster with its `matchup_id` and `points: 0`, through
+  the playoff weeks. The remaining schedule is read from there.
+- **The record rebuilds exactly.** Wins, losses, ties and points for were
+  rebuilt from `matchups` over weeks 1 to `last_scored_leg`. They matched
+  every roster's `settings` on 48 teams in four public 2026 leagues: 10, 12
+  and 14 teams, plus a 12-team league with the median game
+  (`league_average_match: 1`). The median game is booked as one more result
+  against the midpoint of the week's two middle scores. `buildSeason()`
+  repeats this check on every load. If the check fails, the tab refuses and
+  names the rosters that disagree.
+- **A week counts once Sleeper books it.** That happens when
+  `last_scored_leg` moves, which is also when the roster W/L moves (on
+  Tuesday). On 2026-11-30, week 12 already had points, but `last_scored_leg`
+  was 11 and the rosters still showed 11 games.
+- **Seeding is wins, then points for.** Three finished 2025 six-team brackets
+  all seeded this way, with seeds 1-2 on a bye. One had a four-way tie at 9
+  wins, ordered exactly by points for. No league exposes a tiebreak setting.
+- **The format comes from `playoff_week_start` and `playoff_teams`.** The
+  regular season ends the week before `playoff_week_start`. If either field
+  is missing or 0, the tab says so. Of 17 leagues measured, 6 had no
+  playoffs set.
+
+### Fail loud, never guessed
+
+- **Missing playoff fields.** If either field is missing, the tab shows the
+  reason instead of odds.
+- **Divisions.** These are refused, because how Sleeper seeds division
+  winners has not been measured.
+- **`playoff_seed_type` other than 0.** Also refused, for the same reason.
+- **Byes.** Byes come from a measured table: 6 teams get 2, and a
+  power-of-two bracket gets none. For any other size the bye column is
+  dropped and the caption says why.
+- **Bad schedule data.** These are all errors:
+  - a missing week;
+  - a matchup with more or fewer than two teams;
+  - a roster with no `matchup_id`;
+  - fewer than two booked weeks for any team.
+- **Rounding.** A probability shows as 100% or 0% only when every simulation
+  agreed. Otherwise it shows >99% or <1%, never rounded into a clinch. The
+  caption also says that 100% is not a mathematical clinch.
+
+### Open choices (issue #9)
+
+The defaults are stated in the tab's caption. Each one is awaiting the
+owner's call, with its measured effect in
+[issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
+
+| Choice | Default | Measured effect of the alternative |
+|---|---|---|
+| Score distribution | normal(mean, SD) of the team's booked weeks | resampling its own scores moves P(playoffs) by up to 5.7 pts |
+| Tiebreak | points for | decides the last spot in 48-65% of simulations |
+| Simulations | 10,000, seeded, 32-72 ms | 100,000 moves any P(playoffs) by at most 0.9 pts |
+| Week in progress | simulated whole until booked | conditioning on points so far would reuse `winprob.js` |
+
+### Tests
+
+`node tools/playoffs-test.mjs` runs offline with a fixed seed, on hand-built
+leagues small enough to check on paper:
+
+- A clinched team reads exactly 100%, and an eliminated team exactly 0%.
+- In a symmetric eight-team league, the odds sum exactly to 6 spots, 2 byes
+  and 1 top seed, and each team is within 2 pts of 6/8, 2/8 and 1/8.
+- Median games are booked as Sleeper books them.
+- Every refusal names its cause.
+
+The rosters' records in the fixtures are typed by hand, not derived, so the
+cross-check is tested against an independent answer. Each of five planted
+bugs makes the test fail: an off-by-one cut, the tiebreak reversed, the
+median dropped, the record check disabled, and ties not counted as half a
+win. The test runs in `npm test` and in CI.
+
 ## The season player table
 
 Press `t`, or the table icon in the header, for a full-window sortable table of

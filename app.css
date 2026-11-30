@@ -2234,3 +2234,40 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
   #weeknav button { width: 30px; height: 30px; }
   #wk-label { min-width: 38px; }
 }
+
+/* =============================================================================
+   Playoffs: the standings with each team's odds beside them. The dashed line
+   is today's cut, so a reader sees who is in now and who is likely in later.
+   ========================================================================== */
+
+.po-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--s2); margin-bottom: var(--s2);
+}
+.po-head h3 {
+  margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--fg-2);
+}
+table.po-table {
+  width: 100%; border-collapse: collapse; table-layout: fixed;
+  font-size: var(--t-sm);
+}
+.po-table th {
+  font-size: var(--t-xs); font-weight: 600; color: var(--fg-3);
+  text-align: right; padding: 4px 3px; white-space: nowrap;
+}
+.po-table td {
+  padding: 6px 3px; text-align: right; color: var(--fg-2);
+  border-top: 1px solid var(--line); white-space: nowrap;
+}
+.po-table .po-rank { width: 20px; color: var(--fg-3); text-align: left; }
+.po-table .po-team {
+  text-align: left; color: var(--fg); width: auto;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.po-table .po-p { width: 46px; }
+.po-table td.po-p { color: var(--fg); font-weight: 600; }
+.po-table .po-rec { width: 40px; }
+.po-table tr.po-mine td { background: var(--surface-2); }
+.po-table tr.po-mine .po-team { color: var(--mine); }
+.po-table tr.po-cut td { border-bottom: 1px dashed var(--line-strong); }
