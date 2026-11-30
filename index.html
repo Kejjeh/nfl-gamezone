@@ -111,6 +111,9 @@
     <div class="pl-chips" id="pl-mode" role="group" aria-label="Arrangement">
       <button type="button" data-mode="table" aria-pressed="true">Table</button>
       <button type="button" data-mode="compare" aria-pressed="false">Compare</button>
+      <!-- How far Sleeper's pre-game projections were from the points scored
+           (js/projacc.js, js/projacc-view.js). -->
+      <button type="button" data-mode="proj" aria-pressed="false">Proj</button>
     </div>
 
     <div class="pl-chips" id="pl-scope" role="group" aria-label="Scope">
@@ -152,6 +155,7 @@
   <div class="pl-meta" id="pl-meta" role="status"></div>
   <div class="pl-wrap" id="pl-table"></div>
   <div class="pl-compare" id="pl-compare" hidden></div>
+  <div class="pl-wrap" id="pl-proj" hidden></div>
 </section>
 
 <!-- Phone navigation. A phone cannot show three panes at once, so it shows

@@ -1771,6 +1771,36 @@ table.pl-table {
 .pl-table th.is-on { color: var(--fg); }
 .pl-arrow { font-size: 9px; line-height: 1; }
 
+/* Projection accuracy (js/projacc-view.js): two small tables in the same
+   scrolling wrap, headed by the population chips and the beat-rate lines. */
+.pa { padding-bottom: var(--s4); }
+.pa-top {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4);
+}
+.pa-stat { display: flex; align-items: baseline; gap: var(--s2); font-size: var(--t-sm); color: var(--fg-3); }
+.pa-k { color: var(--fg-2); }
+.pa-v { color: var(--fg); font-weight: 600; font-size: var(--t-md); }
+.pa-warn {
+  margin: 0; padding: var(--s2) var(--s4) var(--s2) calc(var(--s4) + 14px);
+  font-size: var(--t-xs); color: var(--fg-3);
+}
+.pa-h {
+  margin: var(--s3) 0 0; padding: var(--s2) var(--s4);
+  font-size: var(--t-xs); font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--fg-2);
+}
+.pa-note { margin: 0; padding: 0 var(--s4) var(--s2); font-size: var(--t-xs); color: var(--fg-3); }
+/* Sticky headers belong to the one big table in the other modes; here two
+   tables share a scroller and a stuck first header would cover the second. */
+.pa-table thead th { position: static; }
+.pa-table th.pl-c-num { text-align: right; }
+.pa-table .pl-c-team { margin-left: 6px; }
+.pa-retry {
+  margin: var(--s2) var(--s4); padding: 4px 10px; border-radius: var(--r-sm);
+  font: inherit; font-size: var(--t-xs); color: var(--fg); background: var(--surface-2);
+}
+
 .pl-table td {
   padding: 7px var(--s3);
   border-bottom: 1px solid var(--line);

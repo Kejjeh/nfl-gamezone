@@ -20,12 +20,13 @@ node tools/season-test.mjs                      # season scoring + compare; offl
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
 node tools/winprob-test.mjs                     # live win probability; offline. expect: 150 passed, 0 failed
+node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
-npm test                                        # runs all five
+npm test                                        # runs all six
 ```
 
-- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs` and `winprob-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
+- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs` and `projacc-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs` and `winprob-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
@@ -50,6 +51,7 @@ npm test                                        # runs all five
 | `tools/defence-fixtures-gen.mjs` | rebuilds `defence-fixtures.mjs` from the live endpoints. The fixtures are the only frozen real data in the repo with no other way back; `--drives` adds the play-by-play a fumble recovery or a blocked kick is counted from |
 | `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, or Compare mode pairing your lineup against each slot's free agents (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
 | `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. Also the pure pieces the header needs: `buildSide()` (lineup ids -> starters, reporting unprojected ones), `shareToCome()`, `phaseOf()` and `describe()` (the words). Drawn by `matchup.js` |
+| `js/projacc.js`, `js/projacc-view.js` | projection accuracy: Sleeper's pre-game projection against the points scored, per finished week, under the league's rules (bias, MAE, beat share by position and player; league starters or everyone projected >= 1). Pure logic tested by `tools/projacc-test.mjs` on real week-9 rows (`tools/projacc-fixtures.mjs`); the view is the **Proj** mode of the player table |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
 | `js/poller.js`, `js/state.js`, `js/store.js` | backoff scheduler, one state object + pub/sub, localStorage with TTL |
@@ -251,6 +253,28 @@ npm test                                        # runs all five
   `pts_ppr`, week 12), but only this form carries `injury_status`, which
   `isOut()` needs: 7 week-12 Out/IR players still had over half a point
   projected. ~236 KB gzipped per fetch, so at ten minutes it is ~0.4 KB/s.
+- **A finished week's projections are still the pre-game ones - measured, not
+  assumed - and the timestamps cannot tell you.** Every row of a finished week
+  is restamped together the Tuesday after Monday night, so `updated_at` says
+  nothing. The numbers do: weeks 9-11 run at MAE ~5 and correlation ~0.5-0.6
+  against the results, and players hurt on their first snaps keep their full
+  projection. `projacc.looksRevised()` withholds any week whose MAE drops under
+  1 point; do not remove it to make a table appear. Details in the README,
+  "Projection accuracy".
+- **Projection accuracy pairs only finished weeks** - those before Sleeper's
+  transaction `week`, not `display_week`, which on a Sunday is the week in
+  progress and would pair every Monday-night player with a zero. A projected
+  player with a game and no stats row scored 0 and counts as a miss; a
+  projection row with no `game_id` is bye filler and is dropped. The row's
+  `injury_status` is today's, not game day's, so it is ignored there.
+- **Six scored keys are never projected**, not two: `st_ff`, `st_fum_rec`,
+  `def_st_td`, `def_st_ff`, `def_st_fum_rec`, `fum_rec_td` (week 9, 419 rows
+  with a game). `projacc.unprojectedKeys()` names them in the UI. A defence is
+  projected into one points-allowed band only, so `pts_allow_*` counts as one
+  family there.
+- **The Proj tables reuse `.pl-table`, whose phone rule hides columns 6 and
+  8**, so the by-player table puts Proj/g and Pts/g in those places on
+  purpose. Reorder the columns and check 375x812.
 - **The phone media query lives in two places** (`app.css` twice and `PHONE` in `js/main.js`);
   all copies must stay identical. Specificity bit once: `body.panel-closed main` outranked the
   phone rule. Check a phone change at 375x812 and sideways (812x375).
@@ -283,6 +307,7 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | Any commit | `safe-commit` |
 | Opening or merging a PR / independent review before merge | `sop-ship-pr` / `code-review` |
 | Touching `winprob.js`, its constants, or the projections path, where a wrong number reads as a confident percentage | `sop-fail-loud`, then re-run `winprob-test.mjs` |
+| Touching `projacc.js` or its view, where a wrong pairing reads as a confident bias | `sop-fail-loud`, then `projacc-test.mjs`, and open Proj mode with `/` to see weeks still pass the revision guard |
 | A change makes this guide or the README's measured numbers untrue | `sop-project-guide` |
 
 ## Before you finish any task

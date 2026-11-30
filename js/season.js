@@ -136,7 +136,7 @@ async function loadWeek(week, current, tag) {
 // user cares about. Failures degrade to a shorter season rather than an empty
 // table: a missing week costs that column, not the view.
 export async function loadSeason(onWeek) {
-  const { display } = await nflWeeks();
+  const { display, week: txWeek } = await nflWeeks();
   const tag = rulesTag();
   const weeks = new Map();
 
@@ -151,6 +151,10 @@ export async function loadSeason(onWeek) {
 
   state.season.weeks = weeks;
   state.season.through = display;
+  // Sleeper's transaction week when these files were read. A week is only
+  // final in this map if it was already over then: a map loaded on a Monday
+  // night has no row for the Monday-night players (projacc-view.js).
+  state.season.txWeek = txWeek;
   state.season.rulesTag = tag;      // what these numbers were scored under
   state.season.loaded = true;
   return weeks;

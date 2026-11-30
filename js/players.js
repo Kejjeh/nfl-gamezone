@@ -9,6 +9,7 @@
 // the ways the live leaders board can be.
 import { state } from './state.js';
 import * as season from './season.js';
+import * as projView from './projacc-view.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -306,11 +307,15 @@ export function render() {
   // so the loading and error states below are shared and land in whichever
   // container is on screen.
   const compare = state.players.mode === 'compare';
+  const proj = state.players.mode === 'proj';
   const cmp = $('#pl-compare');
-  host.hidden = compare;                     // #pl-table is itself the .pl-wrap
+  const pj = $('#pl-proj');
+  host.hidden = compare || proj;             // #pl-table is itself the .pl-wrap
   if (cmp) cmp.hidden = !compare;
+  if (pj) pj.hidden = !proj;
   const place = (html) => {
-    if (compare && cmp) cmp.innerHTML = html;
+    if (proj && pj) pj.innerHTML = html;
+    else if (compare && cmp) cmp.innerHTML = html;
     else host.innerHTML = html;
     $('#pl-meta').textContent = '';
   };
@@ -329,6 +334,7 @@ export function render() {
   }
 
   if (compare) { renderCompare(); return; }
+  if (proj) { projView.render(pj); projView.ensure(); return; }
 
   const all = scoped();
   const filtered = season.filterRows(all, state.players);
@@ -356,9 +362,13 @@ function syncControls() {
   // that control nothing. The minimum-games control is the opposite: it only
   // means anything once a free agent is being judged as a replacement.
   const show = (sel, on) => { const el = $(sel); if (el) el.hidden = !on; };
+  // Projection accuracy keeps position and search, and judges a player only
+  // on the minimum sample, like Compare; the week scope means nothing to it.
+  const proj = p.mode === 'proj';
   show('#pl-pos', !compare);
-  show('#pl-own', !compare);
-  show('#pl-min', compare);
+  show('#pl-own', !compare && !proj);
+  show('#pl-min', compare || proj);
+  show('#pl-scope', !proj);
 
   const min = $('#pl-min-n');
   if (min && min.value !== String(p.minGames)) min.value = String(p.minGames);
@@ -404,6 +414,10 @@ export async function ensureLoaded() {
     invalidate();
     render();
   }
+  // A league that connected while the files were loading changed the rules
+  // under them, and onSleeperChange skipped its reset because nothing was
+  // loaded yet. Rescore now rather than show points under the old rules.
+  if (s.loaded && s.rulesTag !== season.rulesTag()) onSleeperChange();
 }
 
 /* ---------- wiring ---------- */
@@ -413,6 +427,7 @@ export function wire() {
   if (!root) return;
 
   root.addEventListener('click', (e) => {
+    if (projView.onClick(e)) return;
     const sortBtn = e.target.closest('[data-sort]');
     if (sortBtn) {
       const key = sortBtn.dataset.sort;
