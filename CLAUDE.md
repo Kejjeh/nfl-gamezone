@@ -21,12 +21,14 @@ node tools/defence-test.mjs                     # team-defence counting; offline
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
 node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 274 passed, 0 failed
 node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 80 passed, 0 failed
+node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
+node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
-npm test                                        # runs all six
+npm test                                        # runs all seven
 ```
 
-- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs` and `playoffs-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
+- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs` and `history-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs` and `winprob-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
@@ -52,6 +54,7 @@ npm test                                        # runs all six
 | `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, Compare mode pairing your lineup against each slot's free agents, waiver alerts (strip + header badge, Sleeper trending adds as context), Bench (started vs best legal lineup per week), Luck (all-play vs actual record) and Trade (two sides on season per-game) (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
 | `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. Also the pure pieces the header needs: `buildSide()` (lineup ids -> starters, reporting unprojected ones), `shareToCome()`, `phaseOf()` and `describe()` (the words), plus `eligible()` (roster slot -> positions), `lineupHoles()`, `startSit()` and `describeSwap()` for the header's start/sit popover. Drawn by `matchup.js` |
 | `js/preview.js` | the matchup preview's rows: both lineups slot by slot from two `buildSide()` results - projection, injury tag, game status with Sleeper's per-player points, `lineupHoles()` on both sides, the top `swing()` starters per side. Pure, tested in `tools/winprob-test.mjs`; drawn by `matchup.js` (the "Lineups" pill in the header) |
+| `js/history.js`, `js/history-ui.js` | league history: walks `previous_league_id` back through every finished season, reduces each to teams, games and champion, and aggregates all-time records, a head-to-head grid and a champions list (`history.js`, pure, tested by `tools/history-test.mjs`, audited live by `tools/history-audit.mjs`). The panel's History tab, loaded on first open and cached per finished season (`history-ui.js`) |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/playoffs.js`, `js/playoffs-ui.js` | playoff odds for the connected league (the panel's Playoffs tab). `playoffs.js` is the pure part, tested by `tools/playoffs-test.mjs`: it reads the format, rebuilds the season and checks it against Sleeper's own record, then runs a seeded Monte Carlo. `playoffs-ui.js` is the loader and the table. Reads only Sleeper's `league`, `rosters` and `matchups`; no ESPN, no projections |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
@@ -152,6 +155,32 @@ npm test                                        # runs all six
   normally a defender, so both sources agree and both are wrong. None has
   occurred in weeks 1-12. It is the same confusion as the `fumblesLost` gap,
   one step further on.
+- **League history matches managers by `user_id` (the roster's `owner_id`),
+  never by team name or `roster_id`.** Measured across 20 finished public
+  seasons: team names changed for 129 of 229 returning managers, the same
+  manager moved `roster_id` in 2 of 229 season pairs, and a `roster_id` was
+  held by a *different* owner in 14 of 241 - so a roster_id join hands one
+  person's record to another. An unowned roster is keyed
+  `orphan:<league>:<roster>` and shown as such; a manager not in the current
+  league is tagged *left*. Neither is ever merged into anyone.
+- **History standings are Sleeper's `roster.settings`; head-to-head is the
+  matchups.** W/L/T rebuilt from matchups matched settings 244/244, points for
+  242/244, so the settings are truth. Champion = winners-bracket `p === 1`
+  winner (agreed with `metadata.latest_league_winner_roster_id` 20/20). Bracket
+  round r is week `playoff_week_start + r - 1`; `playoff_round_type: 1` makes
+  only the final two weeks. Round type 2 was never seen, so its playoff games
+  are left out with a note - do not guess it. Losers-bracket games are not
+  counted. A playoff game is decided by the bracket's `w`, not the points, so
+  a tie on points still goes to the team Sleeper advanced.
+- **A finished season is cached for a year (`hist:v1:<league_id>`), reduced
+  to ~11 KB.** Only a `status: complete` season with **no notes** is cached:
+  a note can be a transient gap (an empty week), and a year is too long to
+  keep one. A failed load caches nothing. The walk starts at the connected
+  league itself once it is `complete` (January until renewal), else at its
+  `previous_league_id`. The tab aggregates at render time, because who has
+  "left" depends on the current rosters, which a league switch replaces. If the reduced shape changes, bump
+  `HISTORY_CACHE_VERSION` in `history.js`, or old entries are read in the new
+  shape. First open costs ~21 calls and ~44 KB gzipped per finished season.
 - **A settled bet is frozen onto its record, never recomputed.** `legProgress`
   resolves against the *current* scoreboard, so once the week rolls over the
   game is gone, every leg reads `unknown` and a won bet reads `open` forever.
@@ -410,6 +439,7 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | A play is missing, a starter isn't flagged, Diagnostics shows a scoring mismatch on a final game, a poller stalls | `diagnosing-bugs` |
 | Changing `scoring.js`, `bridge.js`, `boxscore.js` or ESPN/Sleeper parsing, where a wrong number or a silently unlinked player looks fine on screen | `sop-fail-loud` |
 | Touching `teamDefence()` in `espn.js`, or any of a defence's counts | `sop-fail-loud`, then `defence-test.mjs` and `defence-audit.mjs` over weeks 1-11 - the 65 expected failures are the three named gaps and nothing else. Only settled weeks count: Sleeper was still correcting week 12 sack numbers between two runs minutes apart |
+| Touching `history.js` (manager keys, bracket weeks, the cache shape) | `sop-fail-loud`, then `history-test.mjs` and `history-audit.mjs` on a few public league chains (never commit a league id) |
 | Touching the slip parser in `bets-core.js`, or adding a sportsbook format | `sop-parse-real-samples` |
 | Changing what ESPN or Sleeper endpoints are relied on, or the bridge's matching key | `sop-verify-upstream` |
 | Touching `season.js` scoring, the weekly cache key, or the player table's columns, where a wrong number ranks a waiver pickup and looks fine | `sop-fail-loud`, then re-run the per-week check against Sleeper |

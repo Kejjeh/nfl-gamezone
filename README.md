@@ -933,6 +933,98 @@ empties the feed with no visible cause is indistinguishable from a broken app.
 `◆ 3` for your opponent's. The rail is the surface you scan to decide where to
 look, and without these it said nothing about your team.
 
+## League history
+
+A **History** tab sits in the stats panel once a league is connected. It walks
+Sleeper's `previous_league_id` chain back through every past season of the
+league and shows three views:
+
+- **Records**: seasons, W-L(-T), win percentage, regular-season points for and
+  titles per manager, all time.
+- **Head-to-head**: a grid of every manager against every other, from every
+  regular-season game and every winners-bracket game. A cell is the row's
+  record against the column; on a desktop, hovering it shows the points each
+  way and how many of the games were playoff games.
+- **Champions**: each season's champion and runner-up.
+
+Only finished seasons are counted. The season in progress has its own tabs.
+Once it ends, the connected league counts as the newest finished season
+straight away, without waiting for the league to renew.
+The logic is `js/history.js` and the tab is `js/history-ui.js`.
+
+### A manager is a Sleeper account, not a team or a roster
+
+Measured on 2026-11-30 across 20 finished seasons in 8 public league chains
+(never this league):
+
+| Candidate key | What happened between consecutive seasons |
+|---|---|
+| team name | changed for **129 of 229** returning managers |
+| `roster_id` | moved for the same manager in **2 of 229** pairs, and was held by a **different** owner in **14 of 241** |
+| `user_id` | the identity itself. Every roster owner was in its league's user list (0 missing) |
+
+A `roster_id` join fails both ways: it splits one manager in two, and it hands
+one person's seasons to someone else. So results are filed under the roster's
+`owner_id`. A roster with no owner (1 in 28 seasons) gets a key made from its
+league and roster number, which no person can share. It shows as "Unowned
+roster N (year)" with a *no owner* tag. A manager who is not in the current
+league is still listed, with a *left* tag. Neither is ever merged into someone
+else.
+
+### Where each number comes from
+
+- **Wins, losses, ties and points for** are the roster's own `settings`, that
+  is, Sleeper's final standings. Rebuilt from the regular-season matchups they
+  agree on W/L/T for **244 of 244** team-seasons, median leagues included.
+  Points for agree on 242 of 244, so Sleeper's own figure is used.
+  `tools/history-audit.mjs` repeats the W/L check live.
+- **Champion and runner-up** are the winner and loser of the winners-bracket
+  game with `p === 1`. That agreed with the league's own
+  `metadata.latest_league_winner_roster_id` on **20 of 20** seasons. If they
+  ever disagree, the tab says so.
+- **Head-to-head** pairs the regular season by `matchup_id`. For the playoffs
+  the bracket says who met whom, and the weeks' matchups give the score. Round
+  `r` is played in week `playoff_week_start + r - 1`. With
+  `playoff_round_type: 1` the final spans that week and the next, and the two
+  are summed. All 154 bracket games measured paired up this way. The
+  bracket's winner decides a playoff game, so a tie on points goes to the team
+  Sleeper advanced (the higher seed). A tied regular-season game is a tie. Round type 2
+  (every round two weeks) was not seen, so those playoff games are left out
+  with a note instead of guessed. Losers-bracket games are not counted.
+- A median league's extra game each week is against no manager, so it is in
+  the standings and not in the grid.
+
+Anything that cannot be paired, such as a matchup with three rosters, a score
+that is not a number, or a missing week, is left out and counted in a note
+under the tab. A user who owns two rosters in one season, or a roster with no
+wins or losses, stops that season with an error. A season that fails to load
+stops the walk, because the link to the season before it lives in the one that
+failed. Nothing that failed is cached, and neither is a season that loaded
+with a note: an empty week may be a transient fault, and a year is too long to
+keep one. A **Retry** button appears after a failure.
+
+### What it costs
+
+About **21 calls and 44 KB gzipped per finished season** (138 KB raw):
+`/league/{id}`, `/rosters`, `/users`, `/winners_bracket`, and `/matchups/{w}`
+for every regular and playoff week. Measured over the same 20 seasons: 428
+calls, 883 KB gzipped. A five-season league costs about 220 KB the first time
+the tab opens. It loads only then, never at boot.
+
+A finished season never changes, so each one is reduced to about **11 KB**
+(teams, games, champion, notes) and kept in `localStorage` for a year under
+`hist:v1:<league_id>`. Every later open costs no request. The raw payloads are
+never stored.
+
+### Known limits
+
+- A roster whose ownership changed mid-season is credited entirely to its
+  owner at the season's end. Sleeper keeps only the final `owner_id`.
+- Co-owners are not credited. The roster's results go to its primary owner.
+  A manager who is now a co-owner in the league is not tagged *left*.
+- A manager is named by their current display name if they are still in the
+  league, and otherwise by the name in their most recent season.
+
 ## The day's plays
 
 Each game's play log is pulled **whole once, then tailed**. The tail alone is a
@@ -1332,7 +1424,8 @@ new plays are announced without stealing focus.
 
 Your Sleeper username, your settings and your bets live in this browser's
 `localStorage`. They are never committed, and nothing goes anywhere except
-Sleeper's and ESPN's own public APIs.
+Sleeper's and ESPN's own public APIs. The History tab keeps past seasons'
+scores and your leaguemates' display names there too, in the same browser.
 
 Two things to know if you switch on phone alerts:
 

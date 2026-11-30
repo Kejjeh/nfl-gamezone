@@ -11,6 +11,7 @@ import * as feed from './feed.js';
 import * as betsUI from './bets-ui.js';
 import * as bets from './bets.js';
 import * as mu from './matchup.js';
+import * as historyUI from './history-ui.js';
 import * as playoffsUI from './playoffs-ui.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
@@ -307,7 +308,7 @@ export function render() {
   const hasTeam = !!state.sleeper.leagueId;
   let tab = state.panel.tab;
   if (tab === 'game' && !game) tab = 'leaders';
-  if ((tab === 'team' || tab === 'playoffs') && !hasTeam) tab = 'leaders';
+  if ((tab === 'team' || tab === 'playoffs' || tab === 'history') && !hasTeam) tab = 'leaders';
 
   const tabs = `
     <div class="panel-tabs" role="group" aria-label="Panel view">
@@ -315,6 +316,7 @@ export function render() {
       <button type="button" data-tab="leaders" aria-pressed="${tab === 'leaders'}">Leaders</button>
       ${hasTeam ? `<button type="button" data-tab="playoffs" aria-pressed="${tab === 'playoffs'}">Playoffs</button>` : ''}
       <button type="button" data-tab="bets" aria-pressed="${tab === 'bets'}">Bets${state.bets.length ? ` <i>${state.bets.length}</i>` : ''}</button>
+      ${hasTeam ? `<button type="button" data-tab="history" aria-pressed="${tab === 'history'}">History</button>` : ''}
       ${game ? `<button type="button" data-tab="game" aria-pressed="${tab === 'game'}">${esc(game.away.abbr)} @ ${esc(game.home.abbr)}</button>` : ''}
     </div>`;
 
@@ -322,6 +324,7 @@ export function render() {
              : tab === 'team' ? renderTeam()
              : tab === 'bets' ? betsUI.render()
              : tab === 'playoffs' ? playoffsUI.render(render)
+             : tab === 'history' ? historyUI.render(render)
              : renderLeaders();
 
   el.innerHTML = `<div class="panel-head">${tabs}</div>
@@ -337,6 +340,17 @@ export function wire() {
     if (tabBtn) {
       state.panel.tab = tabBtn.dataset.tab;
       state.panel.userPicked = true;
+      render();
+      return;
+    }
+    const histBtn = e.target.closest('[data-histsub]');
+    if (histBtn) {
+      historyUI.setSub(histBtn.dataset.histsub);
+      render();
+      return;
+    }
+    if (e.target.closest('[data-histretry]')) {
+      historyUI.retry();
       render();
       return;
     }
