@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence and win-probability tests
+    name: Syntax check, bets, season, team-defence, win-probability and playoff-odds tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -57,3 +57,9 @@ jobs:
       # elsewhere, with no network.
       - name: Win probability tests (offline)
         run: node tools/winprob-test.mjs
+
+      # Offline: hand-built leagues with a fixed seed. Clinched and eliminated
+      # teams must read exactly 100% and 0%, and a symmetric league's odds
+      # must sum to the number of spots, byes and top seeds.
+      - name: Playoff odds tests (offline)
+        run: node tools/playoffs-test.mjs
