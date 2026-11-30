@@ -169,9 +169,10 @@ export async function syncMatchup() {
     await post('/matchup', { endpoint: sub.endpoint, matchup: ref });
     sentMatchup = key;
   } catch (err) {
-    // A Worker that predates swing alerts answers 404. Do not ask it again
+    // A Worker that predates swing alerts answers 404, and one that refuses
+    // the ids answers 400; neither changes by asking again. Do not ask
     // every 30 s; the next league change or test press will.
-    if (/returned 404/.test(String(err?.message))) sentMatchup = key;
+    if (/returned 40[04]/.test(String(err?.message))) sentMatchup = key;
     console.warn('[push] matchup sync failed', err);
   }
 }

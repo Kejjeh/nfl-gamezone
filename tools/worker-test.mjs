@@ -511,9 +511,22 @@ if (target) {
   try { decideSwing({ p: NaN, phase: 'live', week: W }, null, cfg, at(0)); } catch (e) { threw = true; }
   ok('swing: a NaN probability throws instead of reading as a quiet afternoon', threw);
 
-  check('swing: message for a crossing',
+  check('swing: message for a crossing names the line',
     swingMessage({ p: 0.742, from: 0.48, reason: 'crossed high' }, cfg),
-    { title: '74% to win', body: 'Up from 48%. Crossed 70%.', tag: 'gz-swing' });
+    { title: '74% to win', body: 'Crossed 70%.', tag: 'gz-swing' });
+  // Push at 74%, drift to 60%, back to 72%: a fresh crossing whose `from` is
+  // the 74% push. It must not read "Down from 74%" on the way up.
+  {
+    let s3 = decideSwing({ p: 0.5, phase: 'live', week: W }, null, cfg, at(0)).next;
+    const steps = [0.74, 0.6, 0.72].map((p, i) => {
+      const r = decideSwing({ p, phase: 'live', week: W }, s3, cfg, at(10 * (i + 1)));
+      s3 = r.next;
+      return r;
+    });
+    const last = steps[2];
+    const body = last.push ? swingMessage({ p: 0.72, from: last.from, reason: last.reason }, cfg).body : '';
+    ok('swing: a re-crossing after a drift never says it went down', last.push && !/Down/.test(body), body);
+  }
   check('swing: message for a fall',
     swingMessage({ p: 0.31, from: 0.55, reason: 'moved' }, cfg).body, 'Down from 55%.');
   check('swing: message never says 100%', swingMessage({ p: 0.999, from: 0.7, reason: 'moved' }, cfg).title, '99% to win');
@@ -673,8 +686,8 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
   const t3 = await tick(env);
   check('swing tick: a big swing pushes once', [pushes.length, t3.swings[0].push], [1, true]);
   const msg = await pending();
-  ok('swing tick: the notification says the new chance and where it came from',
-    /^\d+% to win$/.test(msg.title) && /^Up from \d+%\./.test(msg.body) && msg.tag === 'gz-swing', JSON.stringify(msg));
+  ok('swing tick: the notification says the new chance and the line it crossed',
+    /^\d+% to win$/.test(msg.title) && msg.body === 'Crossed 70%.' && msg.tag === 'gz-swing', JSON.stringify(msg));
 
   await tick(env); await tick(env);
   check('swing tick: the same swing does not push again on later polls', pushes.length, 1);

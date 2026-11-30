@@ -143,9 +143,15 @@ export function decideSwing(reading, prev, cfg, now) {
 // cannot make.
 const pct = (p) => Math.min(99, Math.max(1, Math.round(p * 100)));
 
+//
+// `from` is the last push (or the baseline), not the last reading. For a move
+// that is exactly the comparison that fired, so "Up from 48%" is true. For a
+// crossing it is not: push at 74%, drift to 60%, climb back to 72% - that is a
+// fresh crossing, and "Down from 74%" would point the wrong way. A crossing
+// names only the line, and the number in the title says the rest.
 export function swingMessage({ p, from, reason }, cfg) {
   const now = pct(p);
-  const was = from == null ? null : pct(from);
+  const was = from == null || reason !== 'moved' ? null : pct(from);
   const dir = was == null ? '' : now > was ? `Up from ${was}%` : `Down from ${was}%`;
   const line = reason === 'crossed high' ? `Crossed ${Math.round(cfg.high * 100)}%.`
     : reason === 'crossed low' ? `Below ${Math.round(cfg.low * 100)}%.`

@@ -388,7 +388,7 @@ async function leagueWeek(rec, wk, cache) {
     cache.set(leagueId, fetchJSON(`${SLEEPER_API}/league/${leagueId}/matchups/${wk.week}`));
   }
   const list = await cache.get(leagueId);
-  const scoringKey = `${wk.season}:${wk.week}`;
+  const scoringKey = `${wk.season}:${wk.type}:${wk.week}`;
   if (rec.matchup.scoringKey !== scoringKey || !rec.matchup.scoring) {
     const league = await fetchJSON(`${SLEEPER_API}/league/${leagueId}`);
     rec.matchup = { ...rec.matchup, scoring: league?.scoring_settings || {}, scoringKey };
@@ -431,7 +431,7 @@ async function swingTick(env, all, games, wk, now, betPushes = new Set()) {
       mine: x.mine, theirs: x.theirs, scoring: x.rec.matchup.scoring, rows, games,
     });
     if (fc.reason) { out.push({ id: x.id, reason: fc.reason }); continue; }
-    const d = decideSwing({ p: fc.result.p, phase: fc.phase, week: `${wk.season}:${wk.week}` },
+    const d = decideSwing({ p: fc.result.p, phase: fc.phase, week: `${wk.season}:${wk.type}:${wk.week}` },
       x.rec.swing, sw.cfg, now);
     // `next` is the stored object itself when nothing changed, so a quiet
     // minute leaves the record - and the KV write decision in tick() - alone.

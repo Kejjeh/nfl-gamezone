@@ -186,6 +186,18 @@ notification; and the free plan's 10 ms CPU limit has not been measured
 against a full Sunday with the projections parse (about 8 ms in Node, once
 per ten minutes) on top of the box-score summaries.
 
+Two more, found in review and left as they are:
+
+- **Leagues that start individual defensive players get no swing alerts.**
+  Projections are fetched for QB/RB/WR/TE/K/DEF only, the page's own set, so
+  a DL/LB/DB starter has no row and the forecast refuses every week. The test
+  notification says so.
+- **A `/matchup` that lands while a cron tick is running can be lost**: the
+  tick saves the subscription record it read before the link arrived. Every
+  route here has always read-modify-written the one record this way. If the
+  test notification has no matchup line, press it again: `/test` resends the
+  link first.
+
 ## How it works
 
 ```
