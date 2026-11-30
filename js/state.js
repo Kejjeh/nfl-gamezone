@@ -50,14 +50,21 @@ export const state = {
 
   // Season-long fantasy numbers, summed from Sleeper's weekly stat files.
   // `weeks` is week number -> { sleeperPlayerId: leaguePoints }; `through` is
-  // the last week it holds. Loaded on first open of the Players view, not at
-  // boot - the live feed does not need it and it is ~600 KB.
+  // the last week it holds. Loaded on first open of the Players view, or in
+  // the background once a league is connected (the waiver badge needs it) -
+  // not at boot otherwise: the live feed does not need it and it is ~600 KB.
   // `rulesTag` records which scoring settings these points were computed
   // under, so a league connecting mid-session can tell that what is already
   // loaded is now wrong.
   season: {
     weeks: new Map(), through: 0, loaded: false, loading: false,
     error: null, rulesTag: null,
+    // Sleeper's transaction week: weeks before it are finished (season.js
+    // completedWeeks). The bench and luck tools read only those.
+    nflWeek: 0,
+    // Every completed week's league matchups, for the bench and luck tools.
+    // `key` is league:weeks, so a new league or a new week refetches.
+    matchups: { key: null, loadingKey: null, weeks: new Map(), loading: false, error: null },
   },
 
   // The Players view: a full-window sortable table of every fantasy-relevant
@@ -70,6 +77,14 @@ export const state = {
   players: {
     mode: 'table', week: null, pos: 'all', own: 'all', q: '',
     sort: 'pts', dir: 'desc', slot: 0, minGames: 3,
+    // 'bench', 'luck' and 'trade' are the other three modes. `benchWeek` is
+    // the week whose best lineup is shown; `trade` holds Sleeper ids per side.
+    benchWeek: null, trade: { give: [], get: [] },
+    // Sleeper's trending adds (season.parseTrending): Map(id -> { rank,
+    // count }), context for the waiver alerts and the table. null until
+    // loaded; `trendingError` says why it is missing rather than reading as
+    // "nobody is trending".
+    trending: null, trendingError: null,
   },
 
   // 'feed' (the live three-column dashboard) or 'players'.

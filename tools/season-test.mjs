@@ -329,6 +329,308 @@ check('and the league rules reproduce a real week',
   check('and the original rules tag the same again', season.rulesTag(), league);
 }
 
+/* ------------------------------------------------- bench: optimal lineup */
+
+// Worked by hand. A wrong optimum is the whole failure mode of the bench
+// tool: it reads as a plausible number of points left on the bench.
+{
+  const P = (id, pos, pts) => ({ id, pos, pts });
+  const opt = (slots, pool) => season.optimalLineup(slots, pool);
+
+  const pool = [
+    P('q1', 'QB', 20), P('q2', 'QB', 25),
+    P('r1', 'RB', 15), P('r2', 'RB', 9), P('r3', 'RB', 12),
+    P('w1', 'WR', 7), P('w2', 'WR', 30), P('w3', 'WR', 11),
+    P('t1', 'TE', 14), P('k1', 'K', 8), P('d1', 'DEF', 4),
+  ];
+  const std = ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'FLEX', 'K', 'DEF'];
+  const best = opt(std, pool);
+  // QB 25, RB 15+12, WR 30+11, TE 14, FLEX r2 9 (beats w1 7), K 8, DEF 4
+  check('the optimum takes the best at every slot', best.total, 128);
+  check('FLEX takes the best leftover RB/WR/TE',
+    best.lineup.find((e) => e.slot === 'FLEX')?.id, 'r2');
+  check('every slot is filled', best.lineup.filter((e) => e.id).length, 9);
+  check('the lineup keeps the league slot order', best.lineup.map((e) => e.slot), std);
+
+  // FLEX goes to a tight end when he is the best leftover.
+  const teFlex = opt(['RB', 'WR', 'TE', 'FLEX'],
+    [P('r', 'RB', 5), P('w', 'WR', 5), P('t1', 'TE', 10), P('t2', 'TE', 9), P('w2', 'WR', 3)]);
+  check('a second tight end can win the FLEX', [teFlex.total, teFlex.lineup[3].id], [29, 't2']);
+
+  // A kicker can never fill a FLEX, however many points he scored.
+  const noK = opt(['FLEX'], [P('k', 'K', 40), P('w', 'WR', 2)]);
+  check('a kicker is never a flex', [noK.total, noK.lineup[0].id], [2, 'w']);
+
+  // A slot with no eligible player stays empty rather than borrowing one.
+  const empty = opt(['QB', 'K'], [P('q', 'QB', 10)]);
+  check('a slot nobody can fill stays empty',
+    empty.lineup.map((e) => e.id), ['q', null]);
+  check('and adds nothing', empty.total, 10);
+
+  // Slots are filled even by a negative scorer: an empty slot is legal in
+  // Sleeper, but "best lineup" here means the best full lineup, the one a
+  // manager could actually have set.
+  const neg = opt(['DEF'], [P('d', 'DEF', -3)]);
+  check('a fillable slot is filled even at a loss', [neg.total, neg.lineup[0].id], [-3, 'd']);
+
+  // Greedy slot-by-slot fails here: filling W/R first with the 10-point WR
+  // leaves the W/T slot only the 1-point TE. The optimum puts the RB in W/R.
+  const cross = opt(['WRRB_FLEX', 'REC_FLEX'],
+    [P('w', 'WR', 10), P('r', 'RB', 9), P('t', 'TE', 1)]);
+  check('overlapping flex kinds find the true optimum', cross.total, 19);
+
+  // SUPER_FLEX takes a second quarterback.
+  const sf = opt(['QB', 'SUPER_FLEX'], [P('q1', 'QB', 20), P('q2', 'QB', 18), P('w', 'WR', 12)]);
+  check('a superflex takes a second QB', sf.total, 38);
+
+  // A player with no known position can be placed nowhere and is reported,
+  // not silently dropped: he may be the reason the optimum reads low.
+  const unk = opt(['WR'], [P('w', 'WR', 5), P('x', '', 30)]);
+  check('an unplaceable player is reported', [unk.total, unk.unplaced], [5, ['x']]);
+
+  check('no slots, no lineup', opt([], pool).total, 0);
+  check('no players, every slot empty', opt(['QB', 'RB'], []).lineup.map((e) => e.id), [null, null]);
+}
+
+/* ---------------------------------------------------- bench: one week */
+
+{
+  const posOf = (id) => ({ q: 'QB', r1: 'RB', r2: 'RB', w: 'WR', gone: '' })[id] ?? '';
+  const slots = ['QB', 'RB', 'FLEX'];
+  // Sleeper said 30. The manager started q (12) and r1 (6) and left FLEX
+  // empty ("0"); r2 scored 15 on the bench, w was on a bye (no stats row).
+  const entry = { roster_id: 2, points: 18, starters: ['q', 'r1', '0'], players: ['q', 'r1', 'r2', 'w'] };
+  const weekPts = { q: 12, r1: 6, r2: 15 };
+  const wk = season.benchWeek({ entry, slots, weekPts, posOf });
+
+  check('the actual total is Sleeper\'s, not a sum', wk.actual, 18);
+  check('the optimum starts the benched back', wk.optimal, 33);
+  check('points left on the bench', wk.lost, 15);
+  check('a bye player scores zero rather than vanishing', wk.lineup.map((e) => e.id), ['q', 'r2', 'r1']);
+  check('who actually started is known', [...wk.started].sort(), ['q', 'r1']);
+  check('a week that agrees with Sleeper carries no drift', wk.drift, 0);
+
+  // Our dot product of the starters disagrees with what Sleeper awarded -
+  // a stat correction, say. The bench number is then on two bases and the
+  // week must say so rather than print a confident figure.
+  const off = season.benchWeek({ entry: { ...entry, points: 20 }, slots, weekPts, posOf });
+  check('a week our scoring disagrees on is flagged', off.drift, -2);
+
+  // A starter we cannot place puts the optimum below what was started.
+  const lost = season.benchWeek({
+    entry: { points: 30, starters: ['q', 'gone', '0'], players: ['q', 'gone'] },
+    slots, weekPts: { q: 12, gone: 18 }, posOf,
+  });
+  check('an unplaceable player is named', lost.unplaced, ['gone']);
+  check('and the impossible negative is not shown as a bench figure', lost.lost, null);
+
+  // The quiet case: an unplaceable player who scored on the BENCH leaves the
+  // optimum understated but still above the actual, so neither the drift nor
+  // the negative-gap check would notice. It has to flag on its own.
+  const quiet = season.benchWeek({
+    entry: { points: 12, starters: ['q', '0', '0'], players: ['q', 'gone'] },
+    slots, weekPts: { q: 12, gone: 18 }, posOf,
+  });
+  check('a scoring player we cannot place flags the week', [quiet.lost, quiet.flagged], [0, true]);
+  const idle = season.benchWeek({
+    entry: { points: 12, starters: ['q', '0', '0'], players: ['q', 'gone'] },
+    slots, weekPts: { q: 12 }, posOf,
+  });
+  check('one who scored nothing does not', idle.flagged, false);
+
+  // A starter whose position no slot takes (an IDP in a league with no IDP
+  // slot the code knows, say) means our position data disagrees with what
+  // Sleeper let him start at. The optimum can no longer be trusted.
+  const idp = season.benchWeek({
+    entry: { points: 12, starters: ['q', 'lb', '0'], players: ['q', 'lb'] },
+    slots, weekPts: { q: 12 }, posOf: (id) => ({ q: 'QB', lb: 'LB' })[id],
+  });
+  check('a started player no slot accepts is named and flags the week',
+    [idp.ineligible, idp.flagged], [['lb'], true]);
+  const benchK = season.benchWeek({
+    entry: { points: 12, starters: ['q', '0', '0'], players: ['q', 'k'] },
+    slots, weekPts: { q: 12, k: 9 }, posOf: (id) => ({ q: 'QB', k: 'K' })[id],
+  });
+  check('a benched player no slot accepts is simply not startable', benchK.flagged, false);
+
+  check('a matchup with no points is no week at all',
+    season.benchWeek({ entry: { starters: [], players: [] }, slots, weekPts, posOf }), null);
+
+  const totals = season.benchTotals([wk, off, lost, null]);
+  check('season totals sum only the clean weeks',
+    [totals.weeks, totals.actual, totals.optimal, totals.lost, totals.flagged], [1, 18, 33, 15, 2]);
+}
+
+/* ------------------------------------------------- luck: all-play record */
+
+{
+  const E = (roster_id, matchup_id, points) => ({ roster_id, matchup_id, points });
+  const weeks = new Map([
+    // A beats B, C beats D. All-play: A 3-0, C 2-1, B 1-2, D 0-3.
+    [1, [E(1, 1, 120), E(2, 1, 100), E(3, 2, 110), E(4, 2, 90)]],
+    // B and C tie on the nose, and B loses its real game to A's 140.
+    // The second number carries float noise that must not break the tie.
+    [2, [E(1, 1, 140), E(2, 1, 105.3), E(3, 2, 105.30000000001), E(4, 2, 60)]],
+  ]);
+  const { teams, weeks: n, skipped } = season.allPlay(weeks);
+  const t = (id) => teams.get(id);
+  const rec = (r) => [r.w, r.l, r.t];
+  const ap = (r) => [r.apW, r.apL, r.apT];
+
+  check('two weeks counted', [n, skipped], [2, []]);
+  check('the actual record pairs by matchup_id', [rec(t(1)), rec(t(2)), rec(t(3)), rec(t(4))],
+    [[2, 0, 0], [0, 2, 0], [2, 0, 0], [0, 2, 0]]);
+  check('all-play ranks against every other team', ap(t(1)), [6, 0, 0]);
+  check('an all-play tie is a tie, float noise and all', [ap(t(2)), ap(t(3))], [[2, 3, 1], [3, 2, 1]]);
+  check('all-play win % counts a tie as half', t(2).apPct, 0.4167);
+  check('actual win %', t(3).pct, 1);
+  // C went 2-0 scoring like a .583 team: lucky by +0.417.
+  check('luck is actual minus all-play', t(3).luck, 0.4167);
+  check('the luckless team reads negative', t(2).luck, -0.4167);
+
+  // A real head-to-head tie.
+  const tie = season.allPlay(new Map([[1, [E(1, 1, 99.5), E(2, 1, 99.5)]]]));
+  check('a head-to-head tie is recorded as one', rec(tie.teams.get(1)), [0, 0, 1]);
+
+  // A team with no opponent that week (no matchup_id) still ranks against
+  // the field but has no real game.
+  const bye = season.allPlay(new Map([[1, [E(1, 1, 100), E(2, 1, 80), E(3, null, 120)]]]));
+  check('no matchup_id: all-play only', [rec(bye.teams.get(3)), ap(bye.teams.get(3))], [[0, 0, 0], [2, 0, 0]]);
+  check('and no actual win % rather than zero', bye.teams.get(3).pct, null);
+
+  // A week where any score is missing is skipped whole and named, not
+  // ranked with a hole that hands everyone a free win.
+  const holey = season.allPlay(new Map([[1, [E(1, 1, 100), E(2, 1, null)]], [2, [E(1, 1, 90), E(2, 1, 95)]]]));
+  check('a week with a missing score is skipped and named', [holey.weeks, holey.skipped], [1, [1]]);
+  check('and the rest still count', rec(holey.teams.get(2)), [1, 0, 0]);
+}
+
+/* ------------------------------------------------- which weeks are over */
+
+{
+  const all = new Map([1, 2, 3, 4].map((w) => [w, {}]));
+  // Tuesday: the transaction week has moved on to 4, display_week still 3.
+  check('Tuesday: last week is complete', season.completedWeeks({ through: 3, nflWeek: 4, weeks: all }), [1, 2, 3]);
+  // Sunday of week 4: both say 4, and week 4 is still being played.
+  check('mid-week: the week in play is left out', season.completedWeeks({ through: 4, nflWeek: 4, weeks: all }), [1, 2, 3]);
+  // Thursday: display_week lags behind the game being played.
+  check('display_week lagging caps it', season.completedWeeks({ through: 2, nflWeek: 4, weeks: all }), [1, 2]);
+  check('a week whose stats failed to load is left out',
+    season.completedWeeks({ through: 3, nflWeek: 4, weeks: new Map([[1, {}], [3, {}]]) }), [1, 3]);
+  check('week 1 in play: nothing is over', season.completedWeeks({ through: 1, nflWeek: 1, weeks: all }), []);
+}
+
+/* ----------------------------------------------------- trade: one side */
+
+{
+  // From the buildRows fixture: Cy Quarter '3' 22.5 ppg over 2 games, Al Back
+  // '1' 6.0 over 3, Di End '4' 0.0 over 1.
+  const side = season.tradeSide(['3', '1', '4', 'nobody'], byId, 2);
+  check('per-game sums only the players with enough games', side.ppg, 28.5);
+  check('season points sum everyone named', side.pts, 63);
+  check('the short sample is named, not silently dropped', side.short, ['4']);
+  check('an id with no stats row is named too', side.missing, ['nobody']);
+  check('the side keeps its players in the order picked', side.rows.map((r) => r.id), ['3', '1', '4']);
+  check('a lower minimum counts him', season.tradeSide(['3', '4'], byId, 1).ppg, 22.5);
+  check('an empty side is zero, with nothing to flag',
+    season.tradeSide([], byId, 3), { rows: [], pts: 0, ppg: 0, counted: 0, short: [], missing: [] });
+}
+
+/* --------------------------------------------------- waiver alerts */
+
+// A free agent is flagged when his season points per game beat the weakest
+// starter whose slot could take him - Compare mode's basis and Compare mode's
+// minGames, nothing new. Rows here are hand-built in buildRows' shape.
+{
+  const R = (id, pos, ppg, games, owner = null) => ({ id, name: `P${id}`, pos, team: 'X', ppg, games, owner });
+  const mine = { label: 'You', mine: true };
+  const rival = { label: 'Rival', mine: false };
+  const pool = [
+    R('qb1', 'QB', 18, 9, mine),
+    R('rb1', 'RB', 14, 9, mine),
+    R('wr1', 'WR', 12, 9, mine),
+    R('wr2', 'WR', 7, 9, mine),       // weakest WR-eligible starter (sits at FLEX)
+    R('te1', 'TE', 9, 9, mine),
+    R('k1', 'K', 8, 9, mine),
+    R('faWR', 'WR', 9.5, 5),          // beats wr2 by 2.5
+    R('faTE', 'TE', 10, 4),           // beats te1 by 1, and wr2 at FLEX by 3
+    R('faRB', 'RB', 20, 1),           // one big week: under minGames 3
+    R('faQB', 'QB', 17, 9),           // does not beat qb1
+    R('faK', 'K', 8, 9),              // ties k1: a tie is not an upgrade
+    R('taken', 'WR', 30, 9, rival),   // rostered elsewhere, never offered
+    R('faNull', 'WR', null, 0),       // no per-game at all
+  ];
+  const byIdW = new Map(pool.map((r) => [r.id, r]));
+  const slotsW = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'K'];
+  const rosterW = { starters: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', 'k1'], players: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', 'k1'] };
+  const { starters: st } = season.lineupFor({ roster: rosterW, slots: slotsW, byId: byIdW });
+  const alerts = season.waiverAlerts({ rows: pool, starters: st, minGames: 3 });
+  const brief = (list) => list.map((a) => [a.fa.id, a.beats.id, a.gap]);
+
+  check('free agents who beat the weakest eligible starter, biggest gap first',
+    brief(alerts), [['faTE', 'wr2', 3], ['faWR', 'wr2', 2.5]]);
+  check('the beaten starter carries his slot and lineup index, which Compare selects by',
+    [alerts[0].beats.slot, alerts[0].beats.index], ['FLEX', 4]);
+  check('a lower minimum lets the one-week wonder in, against the weakest RB-eligible starter',
+    brief(season.waiverAlerts({ rows: pool, starters: st, minGames: 1 }))[0], ['faRB', 'wr2', 13]);
+  check('nobody beats a strong lineup',
+    season.waiverAlerts({ rows: pool.filter((r) => r.owner || r.id === 'faQB'), starters: st, minGames: 1 }), []);
+
+  // An empty slot is worth zero, as in Compare: anyone who can fill it gains
+  // his whole score.
+  const holey = season.lineupFor({ roster: { ...rosterW, starters: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', '0'] }, slots: slotsW, byId: byIdW }).starters;
+  const k = season.waiverAlerts({ rows: pool, starters: holey, minGames: 3 }).find((a) => a.fa.id === 'faK');
+  check('an empty slot is beaten by anyone eligible', [k?.beats.id, k?.beats.ppg, k?.gap], [null, 0, 8]);
+
+  // A starter with no stats row (out all season) is also worth zero.
+  const ghost = season.lineupFor({ roster: { ...rosterW, starters: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', 'gone'] }, slots: slotsW, byId: byIdW }).starters;
+  const g = season.waiverAlerts({ rows: pool, starters: ghost, minGames: 3 }).find((a) => a.fa.id === 'faK');
+  check('a starter with no stats reads as zero, and is named', [g?.beats.id, g?.gap], ['gone', 8]);
+
+  check('no starters means no alerts', season.waiverAlerts({ rows: pool, starters: [], minGames: 1 }), []);
+  check('a free agent no starting slot takes is never flagged',
+    season.waiverAlerts({ rows: [R('d', 'DEF', 40, 9)], starters: st, minGames: 1 }), []);
+}
+
+/* --------------------------------------------------- trending adds */
+
+// Sleeper's /players/nfl/trending/add, in the shape measured 2026-11-30:
+// [{ player_id, count }], most-added first, defences as team abbreviations.
+{
+  const real = [{ count: 469404, player_id: '2505' }, { count: 385884, player_id: '9482' }, { count: 7974, player_id: 'WAS' }];
+  const t = season.parseTrending(real);
+  check('trending keeps each player\'s rank and count', t.get('9482'), { rank: 2, count: 385884 });
+  check('a defence trends under its abbreviation', t.get('WAS')?.rank, 3);
+  check('an untrending player is absent', t.has('1'), false);
+  check('an empty list is an empty index, not an error', season.parseTrending([]).size, 0);
+  // A changed payload must not read as "nobody is trending".
+  const throws = (v) => { try { season.parseTrending(v); return false; } catch { return true; } };
+  check('a non-list payload fails loud', throws({ error: 'x' }), true);
+  check('a row without a player id fails loud', throws([{ count: 3 }]), true);
+  check('a row with a non-numeric count fails loud', throws([{ player_id: '1', count: '3' }]), true);
+
+  const R = (id, pos, ppg) => ({ id, name: id, pos, team: 'X', ppg, games: 9, owner: null });
+  const st = [{ slot: 'WR', id: 'w', row: { ppg: 5 } }];
+  const a = season.waiverAlerts({ rows: [R('9482', 'WR', 8), R('x', 'WR', 7)], starters: st, minGames: 1, trending: t });
+  check('an alert carries the trending rank, or null',
+    a.map((x) => [x.fa.id, x.trending]), [['9482', 2], ['x', null]]);
+  // Context only: trending never changes who is flagged or the order.
+  check('trending does not reorder alerts',
+    season.waiverAlerts({ rows: [R('x', 'WR', 9), R('9482', 'WR', 8)], starters: st, minGames: 1, trending: t }).map((x) => x.fa.id),
+    ['x', '9482']);
+}
+
+/* --------------------------------------- waiver alerts: notify once a week */
+
+{
+  const A = (id) => ({ fa: { id } });
+  check('every alert is new to an empty record', season.unnotified([A('1'), A('2')], []).map((a) => a.fa.id), ['1', '2']);
+  check('a player already notified is not again', season.unnotified([A('1'), A('2')], ['1']).map((a) => a.fa.id), ['2']);
+  check('nothing new, nothing to send', season.unnotified([A('1')], ['1', '9']), []);
+  check('the record key is per league and week',
+    season.waiverSeenKey('L1', 12), `waiverSeen:${2026}:L1:12`);
+}
+
 /* ----------------------------------------------------------------- report */
 
 console.log(`${pass} passed, ${failures.length} failed`);

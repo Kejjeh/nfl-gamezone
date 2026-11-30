@@ -21,7 +21,8 @@ poll, and a push.
 
 It imports **the same `js/bets-core.js` the site uses**, rather than
 reimplementing settlement, so the phone and the browser can never disagree
-about whether a leg has hit.
+about whether a leg has hit. The matchup swing alert does the same with the
+page's win-probability model, `js/winprob.js`.
 
 ## Cost
 
@@ -132,10 +133,127 @@ Check it is alive:
 curl https://gamezone-push.<your-subdomain>.workers.dev/health
 ```
 
-`{"ok":true,"configured":true,"missing":[]}` means every secret and the KV
-binding are in place. Anything listed in `missing` is a step that did not
-take - the Worker will still answer and still run its cron, it just will not
-get a push accepted.
+`"configured":true,"missing":[]` means every secret and the KV binding are
+in place. Anything listed in `missing` is a step that did not take - the Worker
+will still answer and still run its cron, it just will not get a push
+accepted. The same reply carries `"swing"`: the thresholds in force
+(`{"on":true,"lowPct":30,"highPct":70,"movePct":20,"cooldownMin":3}`), or
+`{"on":false,"invalid":[...]}` naming a `SWING_*` value in `wrangler.toml`
+that could not be read. And `"lock"`: the lineup-lock lead time in force,
+`last` - what the most recent reminder check did (`sent`, `clean` or
+`failed` with the reason, and since when) - and `lastScoreboardFailure`, the
+most recent time ESPN's scoreboard would not load.
+
+## Matchup swing alerts
+
+Besides bet legs, the Worker pushes when your live chance of winning your
+Sleeper matchup swings: it **crosses 30% or 70%**, or **moves 20 points since
+the last push**. Those defaults are a judgement call and the owner's to
+change - `SWING_*` in `wrangler.toml`, explained there.
+
+- **Same model as the header.** `src/swing.js` imports `js/winprob.js` and
+  calls its `buildSide`, `pWin`, `shareToCome` and `phaseOf`. It never
+  reimplements the number.
+- **Never pre-game.** While over 90% of both lineups' projected points are
+  still to come - the model's own "pre" bucket, where its held-out log loss
+  is 0.663 against a coin flip's 0.693 - nothing is sent and no baseline is
+  taken. The first live reading of the week is a silent baseline, so turning
+  alerts on at 80% does not announce that you are at 80%.
+- **One swing, one push.** A move is measured from the *last push*, not the
+  last poll; a 5-point hysteresis band stops 69% <-> 71% from re-crossing;
+  and no two swing pushes are closer than 3 minutes. A swing still true when
+  the cooldown ends is sent then. `tools/worker-test.mjs` drives 41 polls
+  climbing 50% -> 90% and expects exactly 2 pushes.
+- **What it fetches**, only while a game is live and only for subscriptions
+  with a linked matchup: Sleeper's `/league/<id>/matchups/<week>` every tick
+  (the live totals), the league's scoring settings once a week, and
+  `api.sleeper.app/projections/...` at most every ten minutes. Position, team
+  and injury tag come off the projection rows, so the 14.6 MB player
+  dictionary is never needed. Only the tracked starters' rows are kept, in
+  one KV record (`wp:proj`): at most six writes an hour during games. A
+  quiet minute writes nothing.
+- **The week is ESPN's**, from the scoreboard whose games are live, not
+  Sleeper's `state.week`, which is the transaction week and has already
+  rolled over by Tuesday.
+- **What it needs from the page**: the league id and your roster id, no
+  username. `js/push.js` sends them to `POST /matchup` once a league is
+  connected and again whenever it changes.
+- **It refuses rather than guesses.** A starter with no projection row would
+  read as finished, so the forecast is skipped and the tick result names him.
+  No scoring settings, no opponent, an unreadable threshold: the same.
+
+Known limits: the swing is computed once a minute on the cron, so a swing
+and its reversal inside one minute are never seen; the push carries no
+payload, so a bet alert and a swing in the same minute share one
+notification; and the free plan's 10 ms CPU limit has not been measured
+against a full Sunday with the projections parse (about 8 ms in Node, once
+per ten minutes) on top of the box-score summaries.
+
+Two more, found in review and left as they are:
+
+- **Leagues that start individual defensive players get no swing alerts.**
+  Projections are fetched for QB/RB/WR/TE/K/DEF only, the page's own set, so
+  a DL/LB/DB starter has no row and the forecast refuses every week. The test
+  notification says so.
+- **A `/matchup` that lands while a cron tick is running can be lost**: the
+  tick saves the subscription record it read before the link arrived. Every
+  route here has always read-modify-written the one record this way. If the
+  test notification has no matchup line, press it again: `/test` resends the
+  link first.
+
+## Lineup-lock reminders
+
+About an hour before each **kickoff window** - Thursday, Sunday early, late
+and night, Monday, and any other slot the scoreboard carries (Saturdays,
+London, Christmas) - one push names every starter who will score nothing as
+things stand:
+
+- **Out** - the page's own rule, `isOut()` from `js/winprob.js`: Out, IR,
+  Doubtful, Sus, PUP, NA and the rest of its list. The tag is in the push:
+  `Ruth Out (IR)`. Questionable is not on the list.
+- **On a bye** - his team is on no game on ESPN's scoreboard for the week.
+- **On no team** - Sleeper has him on no NFL team.
+- **An empty slot** (`"0"` in Sleeper's `starters`).
+- **Could not check** - no projection row and not a defence. Named, never
+  skipped, so a starter the check cannot see never lets the lineup read as
+  clean.
+
+A clean lineup sends nothing. The lead time is `LOCK_LEAD_MIN` in
+`wrangler.toml` - **the owner's call**, default 60, `"off"` to stop them.
+
+- **Windows** are the scoreboard's kickoffs grouped so that any two less than
+  90 minutes apart share one: Sunday's 4:05 and 4:25 are one late window, not
+  two pushes. The reminder is due from `LOCK_LEAD_MIN` before the first
+  kickoff until that kickoff; past it, nothing is sent.
+- **Which starters count.** Those whose game kicks off in this window or a
+  later one and has not started. A player who locked on Thursday is not in
+  Sunday's reminder; a Sunday starter tagged Out shows up in Thursday's
+  already, and again on Sunday if he is still in the lineup. A bye or an
+  empty slot is named in every window until it is fixed.
+- **Exactly one push per window per device.** A device is marked done for a
+  window (`lock` on its record) only once its check succeeded, pushed or
+  clean. Relinking a matchup clears the mark.
+- **It fails loud, never green.** If Sleeper's matchups or projections, or
+  ESPN's scoreboard, will not load, nothing is sent, nothing is marked, the
+  next minute tries again, and `/health` shows `"outcome":"failed"` with the
+  reason. There is no "all clear" push to send by mistake.
+- **The injury tag** comes from `api.sleeper.app/projections/nfl/<season>/<week>`,
+  the same rows the page and the swing alert read - fetched fresh for the
+  check, not from the swing alert's ten-minute cache, because an inactive tag
+  that landed five minutes ago is the point. Names come off the same rows. A
+  player on a bye still has a row, with his team and no real stats
+  (measured week 13: all 108 bye-team rows); a **defence** on a bye has none,
+  so a starter id that is a team abbreviation stands in for its own row.
+  `worker-test.mjs` checks the live rows still carry names and bye players.
+- **Cost.** Deciding whether a window is due needs only the scoreboard the
+  cron already fetches, so a quiet minute still costs no KV. In a due window:
+  one matchups fetch per linked league plus one projections fetch, once; then
+  one KV read a minute until kickoff, and the outcome for `/health` written
+  only when it changes.
+
+Known limit: the projections fetch covers QB/RB/WR/TE/K/DEF, the page's set,
+so a league that starts individual defensive players will see those starters
+named as "could not check" in every reminder.
 
 ## How it works
 
@@ -168,10 +286,11 @@ already hit.
 |---|---|
 | `POST /subscribe` | `{subscription, bets}` — store a new subscription |
 | `POST /bets` | `{endpoint, bets}` — the site calls this whenever bets change |
-| `POST /test` | `{endpoint}` - send one alert now, to a subscription already stored |
+| `POST /matchup` | `{endpoint, matchup}` - which Sleeper matchup (`{leagueId, rosterId}`, or `null` to unlink) this device follows for swing alerts |
+| `POST /test` | `{endpoint}` - send one alert now, to a subscription already stored. With a matchup linked it also runs the swing chain (Sleeper, projections, model) and puts the live number in the notification and in the reply's `matchup` field, without moving the swing baseline; and runs the lineup-lock check against every starter whose game has not started, putting the result in the notification (`Lineup: ...`) and the reply's `lineup` field, without marking any window as reminded |
 | `POST /pending` | `{endpoint}` — the service worker fetches, and clears, the message |
 | `POST /unsubscribe` | `{endpoint}` |
-| `GET /health` | whether the secrets are set |
+| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome |
 
 A `404`/`410` from the push service means the subscription is dead, and it is
 deleted.
@@ -190,5 +309,53 @@ out with a VAPID `Authorization` header and the right message; checks the
 message is consumed so it cannot show twice; and checks a `410` drops the
 subscription.
 
+The swing alert has its own sections: the decision rules offline (defaults,
+pre-game, baseline, crossing, hysteresis, cooldown, a new week, NaN), the two
+sides assembled from projection rows (WAS/WSH, a starter with no row), the
+whole cron path against stubbed ESPN and Sleeper with KV operations counted,
+and one live check that Sleeper's projection rows still carry position, team
+and injury tag. The lineup-lock reminder likewise: windows, the lead time,
+who counts (Out/IR, bye, no team, empty, unreadable, locked) and the words
+offline; then the cron path - one push per window, a clean lineup silent,
+projections or scoreboard down sending nothing and showing on `/health`, the
+test route marking nothing - and a live check that projection rows carry
+names and that bye teams' players still have rows. `GZ_WORKER=bundle node tools/worker-test.mjs` runs the same
+suite against the flattened bundle.
+
 What it cannot cover is the last hop. Whether an iPhone actually buzzes is
 something only an iPhone can tell you.
+
+## Deploying the swing alert, and checking it on the phone
+
+1. `node tools/worker-test.mjs` reads `0 failed`.
+2. Deploy: `cd worker && npx wrangler deploy`. Or, by browser, rebuild the
+   bundle with `node tools/bundle-worker.mjs`, check it with
+   `GZ_WORKER=bundle node tools/worker-test.mjs`, and paste it per
+   DEPLOY-BY-BROWSER.md. The Worker now also imports `js/winprob.js`,
+   `js/winprob-consts.js`, `js/config.js` and `scoreWith` from `js/season.js`.
+3. `curl https://gamezone-push.<subdomain>.workers.dev/health` shows
+   `"configured":true` and `"swing":{"on":true,...}`. Right after a deploy a
+   secret can read missing for a few seconds; check again before debugging.
+4. Let Pages publish the new `js/push.js`, open the Home Screen app with the
+   league connected, and wait 30 seconds (that is when it sends `/matchup`).
+5. Settings -> **Send a test alert**. The notification should end with
+   `Matchup now: 64% to win.` (or `Pre-game: ...`, or `Won`/`Lost` on a
+   finished week). If it says `Matchup alerts: <reason>`, the reason is what
+   is missing. If it has no matchup line at all, the page has not linked a
+   league yet.
+6. The first real swing alert needs a live game past the pre-game bucket.
+
+### And the lineup-lock reminder
+
+1. `/health` shows `"lock":{"on":true,"leadMin":60,...}`. `last` is `null`
+   until the first window comes due.
+2. Settings -> **Send a test alert**. With a league linked the notification
+   ends `Lineup: nothing to fix (N unlocked starters checked).` or
+   `Lineup: Lineup: 2 starters to fix. <names>.` - the same check the cron
+   runs, against every starter whose game has not started. `Lineup: check
+   failed, ...` names what did not load.
+3. The real one arrives `LOCK_LEAD_MIN` before the next window's first
+   kickoff, and only if something needs fixing. Afterwards `/health` reads
+   `"last":{"outcome":"sent",...}` or `"clean"` for that window. To see one
+   without waiting for a real injury, leave a slot empty before a window
+   and watch the phone an hour before kickoff.

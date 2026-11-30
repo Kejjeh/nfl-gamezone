@@ -1,0 +1,134 @@
+// The Playoffs tab: loads what js/playoffs.js needs from Sleeper and draws
+// the odds. All the arithmetic is in playoffs.js; this file only fetches,
+// caches and prints, and says out loud whenever it cannot.
+import { state } from './state.js';
+import * as sleeper from './sleeper.js';
+import * as po from './playoffs.js';
+
+// The owner's open choices (dist, tiebreak, sims) are stated under the table
+// and tracked here, so the caption and the issue cannot drift apart.
+const DECISIONS_URL = 'https://github.com/Kejjeh/nfl-gamezone/issues/9';
+
+// One result per league. Odds only move when Sleeper books a week (once,
+// early in the week), so an hour is plenty; the tab's Refresh button forces it.
+const MAX_AGE = 60 * 60 * 1000;
+let cur = { leagueId: null, at: 0, loading: false, error: null, fmt: null, season: null, odds: null };
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// Marks the load as started synchronously, so a second render in the same
+// tick sees `loading` and does not start another one.
+// Each start takes a new token and only the latest may write its result:
+// a Refresh pressed mid-load, or A -> B -> A, would otherwise let an older
+// load for the same league land last and overwrite the newer answer.
+let seq = 0;
+function start(leagueId, onChange) {
+  const token = ++seq;
+  cur = { token, leagueId, at: Date.now(), loading: true, error: null, fmt: null, season: null, odds: null };
+  queueMicrotask(() => load(leagueId, token, onChange));
+}
+
+async function load(leagueId, token, onChange) {
+  onChange();
+  try {
+    // Fresh league and rosters, not the copies taken at connect: the booked
+    // week and the record both move on Tuesday, and a stale pair would fail
+    // the record check for a reason that is not a bug.
+    const [league, rosters] = await Promise.all([sleeper.getLeague(leagueId), sleeper.getRosters(leagueId)]);
+    const fmt = po.readFormat(league);
+    if (!fmt.ok) throw new Error(`Sleeper's settings do not give a playoff format we can use: ${fmt.reason}.`);
+    const weeks = [];
+    for (let w = fmt.firstWeek; w <= fmt.regEnd; w++) weeks.push(w);
+    const rows = await Promise.all(weeks.map((w) => sleeper.getMatchups(leagueId, w)));
+    const season = po.buildSeason(fmt, new Map(weeks.map((w, i) => [w, rows[i]])), rosters);
+    const odds = po.simulate(fmt, season);
+    if (cur.token !== token) return;                // superseded meanwhile
+    cur = { ...cur, loading: false, fmt, season, odds, rosters };
+  } catch (e) {
+    if (cur.token !== token) return;
+    console.warn('playoff odds:', e);
+    cur = { ...cur, loading: false, error: e.message || String(e) };
+  }
+  onChange();
+}
+
+// Exact 0 and 1 are kept for "every simulation"; anything short of that is
+// never rounded up into one, so a 99.96% does not read as a clinch.
+function pct(p) {
+  if (p == null) return '—';
+  if (p === 1) return '100%';
+  if (p === 0) return '0%';
+  if (p >= 0.995) return '>99%';
+  if (p < 0.005) return '<1%';
+  return `${Math.round(p * 100)}%`;
+}
+
+const weeksLabel = (a, b) => (a === b ? `week ${a}` : `weeks ${a}–${b}`);
+
+export function render(onChange) {
+  const s = state.sleeper;
+  if (!s.leagueId) return `<div class="panel-empty">Connect Sleeper to see playoff odds.</div>`;
+  if (cur.leagueId !== s.leagueId || (!cur.loading && Date.now() - cur.at > MAX_AGE)) {
+    start(s.leagueId, onChange);
+    return `<div class="panel-empty">Loading the league&rsquo;s schedule&hellip;</div>`;
+  }
+  if (cur.loading) return `<div class="panel-empty">Loading the league&rsquo;s schedule&hellip;</div>`;
+  if (cur.error) {
+    return `<div class="panel-empty">No playoff odds.<br>${esc(cur.error)}
+      <br><button type="button" class="chip" data-po-refresh>Try again</button></div>`;
+  }
+
+  const { fmt, season, odds } = cur;
+  const showBye = fmt.byes != null && fmt.byes > 0;
+  const name = (id) => sleeper.rosterLabel(id);
+  const rows = odds.map((r, i) => `
+    <tr class="${r.id === s.myRosterId ? 'po-mine' : ''}${i === fmt.playoffTeams - 1 ? ' po-cut' : ''}">
+      <td class="po-rank num">${i + 1}</td>
+      <td class="po-team" title="${esc(name(r.id))}">${esc(name(r.id))}</td>
+      <td class="num">${r.w}-${r.l}${r.t ? `-${r.t}` : ''}</td>
+      <td class="num po-pf">${r.pf.toFixed(0)}</td>
+      <td class="num po-p">${pct(r.make)}</td>
+      ${showBye ? `<td class="num po-p">${pct(r.bye)}</td>` : ''}
+      <td class="num po-p">${pct(r.top)}</td>
+    </tr>`).join('');
+
+  const left = season.remaining;
+  const booked = fmt.lastScored >= fmt.firstWeek ? weeksLabel(fmt.firstWeek, fmt.lastScored) : 'no weeks';
+  const what = left.length
+    ? `${po.DEFAULTS.sims.toLocaleString()} simulations of ${weeksLabel(left[0].week, left.at(-1).week)}.
+       Each team&rsquo;s weekly score is drawn from a normal curve with its own
+       mean and spread over ${booked} (Sleeper&rsquo;s booked points; no projections).
+       ${fmt.current === left[0].week ? `Week ${left[0].week} is simulated whole until Sleeper books it; its points so far are not used.` : ''}`
+    : `The regular season is over: this is the final table, not a forecast.`;
+  const notes = [
+    what,
+    `Ties on record are broken on points for, as Sleeper&rsquo;s own brackets do.`,
+    `Top ${fmt.playoffTeams} make it${fmt.median ? '; the weekly median game counts as a second result, as it does on Sleeper' : ''}.`,
+    showBye ? `Seeds 1–${fmt.byes} get a bye.`
+      : fmt.byes == null ? `No bye column: a ${fmt.playoffTeams}-team Sleeper bracket&rsquo;s byes have not been measured.` : '',
+    `100% and 0% mean every simulation, not a mathematical clinch.`,
+    `The score model, tiebreak, simulation count and in-progress week are defaults awaiting the owner&rsquo;s call
+     (<a href="${DECISIONS_URL}" target="_blank" rel="noopener">open decisions</a>).`,
+  ].filter(Boolean);
+
+  return `<section class="po">
+      <div class="po-head"><h3>Playoff odds</h3>
+        <button type="button" class="chip" data-po-refresh>Refresh</button></div>
+      <table class="po-table">
+        <thead><tr>
+          <th class="po-rank"></th><th class="po-team">Team</th><th class="po-rec">W-L</th><th class="po-rec">PF</th>
+          <th class="po-p" title="Makes the playoffs">Playoffs</th>${showBye ? '<th class="po-p" title="Gets a first-round bye">Bye</th>' : ''}<th class="po-p" title="Finishes the regular season first">#1</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <p class="ld-note">${notes.join(' ')}</p>
+    </section>`;
+}
+
+export function wire(el, onChange) {
+  el.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-po-refresh]')) return;
+    if (state.sleeper.leagueId) start(state.sleeper.leagueId, onChange);
+  });
+}
