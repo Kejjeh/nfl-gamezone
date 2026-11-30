@@ -151,6 +151,7 @@ export async function loadSeason(onWeek) {
 
   state.season.weeks = weeks;
   state.season.through = display;
+  state.season.nflWeek = (await nflWeeks()).week;
   state.season.rulesTag = tag;      // what these numbers were scored under
   state.season.loaded = true;
   return weeks;
@@ -174,6 +175,50 @@ export function pruneCache(keepTag = null) {
     console.warn('[season] cache prune failed', e);
     return 0;
   }
+}
+
+/* ---------- league matchups, every completed week ---------- */
+
+// The weeks whose games are all over. `week` is Sleeper's transaction week,
+// which is the next week from Tuesday on and the current one while it is
+// being played, so everything before it is finished; `through` (display_week)
+// caps it because there are no scored stats past that. The bench and luck
+// tools read only these - a week in progress would read as a bad week.
+export function completedWeeks({ through, nflWeek, weeks }) {
+  const last = Math.min(through || 0, (nflWeek || 1) - 1);
+  const out = [];
+  for (let w = 1; w <= last; w += 1) if (!weeks || weeks.has(w)) out.push(w);
+  return out;
+}
+
+// One league's matchups for the given weeks, slimmed to the five fields the
+// tools read. These are Sleeper's own numbers and are never rescored, so the
+// cache key is the league and the week, not the scoring rules. Sleeper's stat
+// corrections land in the days after a game, so the newest finished week is
+// kept for six hours and only older ones for a week - otherwise Luck would
+// rank pre-correction scores with nothing to say so (Bench's drift check
+// would catch it; Luck has no second source).
+export async function loadMatchups(leagueId, weeks) {
+  const out = new Map();
+  const newest = Math.max(0, ...weeks);
+  for (const w of weeks) {
+    const key = `mu:${SEASON}:${leagueId}:${w}`;
+    let rows = store.get(key);
+    if (!rows) {
+      const raw = await getJson(`/league/${leagueId}/matchups/${w}`);
+      if (!Array.isArray(raw)) throw new Error(`Sleeper matchups for week ${w} were not a list`);
+      rows = raw.map((m) => ({
+        roster_id: m.roster_id,
+        matchup_id: m.matchup_id ?? null,
+        points: typeof m.points === 'number' ? m.points : null,
+        starters: (m.starters || []).map(String),
+        players: (m.players || []).map(String),
+      }));
+      store.set(key, rows, w === newest ? 6 * 36e5 : 7 * 864e5);
+    }
+    out.set(w, rows);
+  }
+  return out;
 }
 
 /* ---------- ownership ---------- */
@@ -361,6 +406,329 @@ export function upgradeGap(mineRow, candidates, by = 'ppg') {
   if (best == null) return null;
   const have = mineRow ? (mineRow[by] ?? 0) : 0;
   return Math.round((best - have) * 100) / 100;
+}
+
+/* ------------------------------------------------------- waiver alerts */
+
+// Free agents worth a claim: those whose season points per game beat the
+// weakest starter in any slot that could take them. The basis is exactly
+// Compare mode's - season per-game, `minGames` on the free agent only, an
+// empty slot or a starter with no stats row worth zero - so an alert never
+// disagrees with what Compare shows for the same slot. A tie is not an
+// upgrade. Each free agent is flagged once, against his weakest eligible
+// starter, biggest gap first.
+//
+// starters: lineupFor()'s `starters` ([{ slot, id, row }]).
+export function waiverAlerts({ rows, starters, minGames = 1, trending = null }) {
+  const seats = starters.map((s, index) => ({
+    index,
+    slot: s.slot,
+    id: s.id ?? null,
+    row: s.row ?? null,
+    ppg: s.row?.ppg ?? 0,
+    accept: positionsForSlot(s.slot),
+  }));
+  const out = [];
+  for (const fa of rows) {
+    // A null ppg compared with `>` is false, which would hide him quietly;
+    // he has no games, so he cannot pass minGames anyway, but say it here.
+    if (fa.owner || fa.ppg == null || fa.games < minGames) continue;
+    let weakest = null;
+    for (const s of seats) {
+      if (!s.accept.has(fa.pos)) continue;
+      if (!weakest || s.ppg < weakest.ppg) weakest = s;
+    }
+    if (!weakest || !(fa.ppg > weakest.ppg)) continue;
+    out.push({
+      fa,
+      beats: { index: weakest.index, slot: weakest.slot, id: weakest.id, row: weakest.row, ppg: weakest.ppg },
+      gap: cents(fa.ppg - weakest.ppg),
+      // Context, never a ranking input: Sleeper-wide adds say what other
+      // leagues are doing, not what this player will score here.
+      trending: trending?.get(String(fa.id))?.rank ?? null,
+    });
+  }
+  out.sort((a, b) => b.gap - a.gap || b.fa.ppg - a.fa.ppg || String(a.fa.id).localeCompare(String(b.fa.id)));
+  return out;
+}
+
+// Sleeper's trending adds -> Map(player id -> { rank, count }). Measured
+// 2026-11-30: [{ player_id, count }] most-added first, team defences as bare
+// abbreviations, `limit` capped at 100, `lookback_hours` defaulting to 24.
+// A payload in any other shape throws: an empty index would read as "nobody
+// is trending", which is a plausible wrong answer.
+export function parseTrending(list) {
+  if (!Array.isArray(list)) throw new Error('Sleeper trending adds were not a list');
+  const out = new Map();
+  list.forEach((x, i) => {
+    if (!x || typeof x.player_id !== 'string' || !x.player_id || typeof x.count !== 'number') {
+      throw new Error(`Sleeper trending row ${i} is not { player_id, count }`);
+    }
+    if (!out.has(x.player_id)) out.set(x.player_id, { rank: i + 1, count: x.count });
+  });
+  return out;
+}
+
+export const TRENDING_PATH = '/players/nfl/trending/add?lookback_hours=24&limit=100';
+
+// Fetched at most every ten minutes: the CDN serves it with s-maxage=600, so
+// asking sooner returns the same list. ~0.8 KB gzipped.
+export async function loadTrending() {
+  const cached = store.get('trendingAdds');
+  if (cached) return parseTrending(cached);
+  const raw = await getJson(TRENDING_PATH);
+  const parsed = parseTrending(raw);          // validate before caching
+  store.set('trendingAdds', raw, 6e5);
+  return parsed;
+}
+
+// A desktop notification goes out once per player per week. The record of
+// who has been announced is kept per league and week, so a new week (or a
+// new league) starts clean.
+export const waiverSeenKey = (leagueId, week) => `waiverSeen:${SEASON}:${leagueId}:${week}`;
+
+export function unnotified(alerts, seen) {
+  const had = new Set((seen || []).map(String));
+  return alerts.filter((a) => !had.has(String(a.fa.id)));
+}
+
+/* ------------------------------------------- bench: the best legal lineup */
+
+const cents = (v) => Math.round(v * 100) / 100;
+
+// The highest-scoring lineup a manager could have set from `pool` into
+// `slots` (roster_positions without BN/IR/TAXI). Exact, not greedy: filling
+// slots one at a time goes wrong as soon as two flex kinds overlap without
+// nesting (W/R and W/T), which a slot-by-slot greedy cannot see.
+//
+// Within one position only the top-k scorers are ever worth starting, so the
+// search is over how many of each position start - a few thousand
+// combinations at most - with Hall's condition deciding whether those counts
+// fit the slots. Objective: fill as many slots as can be filled, then score
+// the most. A fillable slot is filled even by a negative scorer, because the
+// comparison is against a lineup the manager could actually have set.
+//
+// pool: [{ id, pos, pts }]. A player with no position is returned in
+// `unplaced` rather than dropped, because he may be why the optimum reads low.
+export function optimalLineup(slots, pool) {
+  const accept = slots.map((s) => positionsForSlot(s));
+  const unplaced = [];
+  const ineligible = [];     // a known position no slot takes
+  const byPos = new Map();
+  for (const p of pool) {
+    if (!p.pos) { unplaced.push(p.id); continue; }
+    if (!accept.some((a) => a.has(p.pos))) { ineligible.push(p.id); continue; }
+    if (!byPos.has(p.pos)) byPos.set(p.pos, []);
+    byPos.get(p.pos).push(p);
+  }
+  const positions = [...byPos.keys()];
+  for (const p of positions) byPos.get(p).sort((a, b) => b.pts - a.pts);
+
+  // slots able to take at least one position in `mask`, for every mask
+  const room = [];
+  for (let mask = 0; mask < (1 << positions.length); mask += 1) {
+    room[mask] = accept.filter((a) => positions.some((p, i) => (mask & (1 << i)) && a.has(p))).length;
+  }
+  const fits = (counts) => {
+    for (let mask = 1; mask < room.length; mask += 1) {
+      let need = 0;
+      for (let i = 0; i < positions.length; i += 1) if (mask & (1 << i)) need += counts[i];
+      if (need > room[mask]) return false;
+    }
+    return true;
+  };
+
+  const cap = positions.map((p, i) => Math.min(byPos.get(p).length, room[1 << i]));
+  const prefix = positions.map((p) => {
+    const out = [0];
+    for (const pl of byPos.get(p)) out.push(out[out.length - 1] + pl.pts);
+    return out;
+  });
+
+  let best = { filled: 0, pts: 0, counts: positions.map(() => 0) };
+  const counts = positions.map(() => 0);
+  const walk = (i, filled, pts) => {
+    if (filled > slots.length) return;
+    if (i === positions.length) {
+      const p = cents(pts);
+      if ((filled > best.filled || (filled === best.filled && p > best.pts)) && fits(counts)) {
+        best = { filled, pts: p, counts: counts.slice() };
+      }
+      return;
+    }
+    for (let k = 0; k <= cap[i]; k += 1) {
+      counts[i] = k;
+      walk(i + 1, filled + k, pts + prefix[i][k]);
+    }
+    counts[i] = 0;
+  };
+  walk(0, 0, 0);
+
+  // Seat the chosen players. Best scorer first, each into the most specific
+  // free slot that takes him, so a back lands at RB before FLEX; only when no
+  // free slot fits does he displace someone who can move (Kuhn's augmenting
+  // path). The counts already passed Hall's condition, so everyone is seated.
+  const chosen = positions.flatMap((p, i) => byPos.get(p).slice(0, best.counts[i]))
+    .sort((a, b) => b.pts - a.pts);
+  const order = slots.map((_, i) => i).sort((a, b) => accept[a].size - accept[b].size || a - b);
+  const seat = slots.map(() => null);
+  const tryPlace = (pl, seen) => {
+    for (const s of order) if (!seat[s] && accept[s].has(pl.pos)) { seat[s] = pl; return true; }
+    for (const s of order) {
+      if (seen.has(s) || !accept[s].has(pl.pos)) continue;
+      seen.add(s);
+      const was = seat[s];
+      seat[s] = pl;
+      if (tryPlace(was, seen)) return true;
+      seat[s] = was;
+    }
+    return false;
+  };
+  for (const pl of chosen) {
+    if (!tryPlace(pl, new Set())) throw new Error(`optimalLineup: could not seat ${pl.id} after the counts fit`);
+  }
+
+  return {
+    total: best.pts,
+    lineup: slots.map((slot, i) => ({ slot, id: seat[i]?.id ?? null, pts: seat[i]?.pts ?? null })),
+    unplaced,
+    ineligible,
+  };
+}
+
+// One week of one roster: the lineup started against the best it could have
+// started. `entry` is that roster's row from Sleeper's matchups for the week,
+// whose `players` is the roster as it stood that week (not today's) and whose
+// `points` is what the league awarded. `weekPts` is that week's scored map,
+// `posOf(id)` a position.
+//
+// `actual` is Sleeper's `points` and never a sum of starters. The sum is
+// computed anyway, as a check: `drift` is ours minus Sleeper's, and a week
+// where they differ (a stat correction after the file was cached, say) puts
+// the optimum and the actual on two different bases, so it is flagged and
+// left out of the season total rather than printed as a confident figure.
+// An optimum below the actual is impossible on one basis - the started lineup
+// is itself legal - so it means a player could not be placed, and `lost` is
+// null rather than negative.
+export function benchWeek({ entry, slots, weekPts, posOf }) {
+  if (!entry || typeof entry.points !== 'number') return null;
+
+  const started = new Set((entry.starters || []).map(String).filter((id) => id && id !== '0'));
+  const ids = [...new Set([...(entry.players || []), ...started].map(String))];
+  const pool = ids.map((id) => ({ id, pos: posOf(id) || '', pts: weekPts?.[id] ?? 0 }));
+  const best = optimalLineup(slots, pool);
+
+  let sum = 0;
+  for (const id of started) sum += weekPts?.[id] ?? 0;
+  const actual = cents(entry.points);
+  const drift = cents(sum - actual);
+  const gap = cents(best.total - actual);
+  // Sleeper let him start, so some slot took him; that no slot here does
+  // means our position for him is wrong (a second eligibility the slim
+  // dictionary does not carry, or a slot kind this code does not know), and
+  // the optimum is built on that wrong position. A benched one is just a
+  // player who could not have started.
+  const ineligible = best.ineligible.filter((id) => started.has(id));
+
+  return {
+    actual,
+    optimal: best.total,
+    lost: gap < 0 ? null : gap,
+    lineup: best.lineup,
+    started,
+    unplaced: best.unplaced,
+    ineligible,
+    drift,
+    // An unplaceable player who scored could have been in the optimum, so
+    // the figure is a floor, not the answer - even when it looks sane.
+    flagged: Math.abs(drift) > 0.01 || gap < 0 || ineligible.length > 0
+      || best.unplaced.some((id) => (weekPts?.[id] ?? 0) !== 0),
+  };
+}
+
+// Season sums over the weeks that are on one basis. `flagged` counts the
+// weeks left out, so the view can say the total is partial.
+export function benchTotals(weeks) {
+  const out = { weeks: 0, actual: 0, optimal: 0, lost: 0, flagged: 0 };
+  for (const w of weeks) {
+    if (!w) continue;
+    if (w.flagged) { out.flagged += 1; continue; }
+    out.weeks += 1;
+    out.actual = cents(out.actual + w.actual);
+    out.optimal = cents(out.optimal + w.optimal);
+    out.lost = cents(out.lost + w.lost);
+  }
+  return out;
+}
+
+/* --------------------------------------------- luck: the all-play record */
+
+// Every team's score each week ranked against every other team's, beside the
+// record its actual opponents gave it. Sleeper's matchup `points` only:
+// nothing here is scored by this code. Scores are compared in whole cents so
+// float noise cannot turn a tie into a win.
+//
+// weeks: Map(week -> [{ roster_id, matchup_id, points }]). A week with any
+// missing score is skipped whole and named in `skipped`: ranking around a
+// hole would hand every other team a free all-play win.
+export function allPlay(weeks) {
+  const teams = new Map();
+  const team = (id) => {
+    if (!teams.has(id)) teams.set(id, { id, w: 0, l: 0, t: 0, apW: 0, apL: 0, apT: 0 });
+    return teams.get(id);
+  };
+  const skipped = [];
+  let counted = 0;
+
+  for (const [week, entries] of weeks) {
+    if (!entries?.length || entries.some((e) => typeof e.points !== 'number')) { skipped.push(week); continue; }
+    counted += 1;
+    const c = entries.map((e) => ({ e, p: Math.round(e.points * 100) }));
+    for (const a of c) {
+      const r = team(a.e.roster_id);
+      for (const b of c) {
+        if (b === a) continue;
+        if (a.p > b.p) r.apW += 1; else if (a.p < b.p) r.apL += 1; else r.apT += 1;
+      }
+      if (a.e.matchup_id == null) continue;
+      const opp = c.find((b) => b !== a && b.e.matchup_id === a.e.matchup_id);
+      if (!opp) continue;
+      if (a.p > opp.p) r.w += 1; else if (a.p < opp.p) r.l += 1; else r.t += 1;
+    }
+  }
+
+  const pct = (w, l, t) => (w + l + t ? Math.round(((w + t / 2) / (w + l + t)) * 1e4) / 1e4 : null);
+  for (const r of teams.values()) {
+    r.pct = pct(r.w, r.l, r.t);
+    r.apPct = pct(r.apW, r.apL, r.apT);
+    r.luck = r.pct == null || r.apPct == null ? null : Math.round((r.pct - r.apPct) * 1e4) / 1e4;
+  }
+  return { teams, weeks: counted, skipped };
+}
+
+/* --------------------------------------------------- trade: one side */
+
+// One side of a trade on the basis Compare mode uses: season points per game,
+// because a trade, like a waiver claim, is about the rest of the season.
+// `ppg` sums only players with at least `minGames`; the rest are named in
+// `short` rather than dropped, since leaving a player out of a total is
+// exactly the quiet wrong answer a trade checker must not give. An id with no
+// stats row at all is named in `missing`.
+export function tradeSide(ids, byId, minGames = 1) {
+  const out = { rows: [], pts: 0, ppg: 0, counted: 0, short: [], missing: [] };
+  for (const id of ids) {
+    const r = byId.get(String(id));
+    if (!r) { out.missing.push(String(id)); continue; }
+    out.rows.push(r);
+    out.pts = cents(out.pts + r.pts);
+    if (r.games >= minGames && r.ppg != null) {
+      out.ppg = cents(out.ppg + r.ppg);
+      out.counted += 1;
+    } else {
+      out.short.push(r.id);
+    }
+  }
+  return out;
 }
 
 export function sortRows(rows, key = 'pts', dir = 'desc') {

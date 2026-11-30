@@ -76,14 +76,20 @@ will deploy the placeholder — that is expected, you replace the code next.
 
 **4. Replace the code.** Open the Worker → **Edit code** (or **< > Edit**).
 
-The file to paste is `worker/dist/gamezone-push.bundle.js` — about 41 KB.
+The file to paste is `worker/dist/gamezone-push.bundle.js` — about 93 KB
+since it carries the win-probability model for matchup swing alerts.
 **Do not type it.** Read the file, put its contents on the clipboard, click
 into the editor, select all (`ctrl+a`), paste (`ctrl+v`), then **Deploy**.
 
-That bundle is three ES modules flattened into one, because the dashboard
+That bundle is the Worker's ES modules flattened into one, because the dashboard
 editor takes a single file. If you see `import` or `require` errors after
-pasting, the paste truncated — check the last line is `export { authHeaders,
-sendPush, tick, normalizeGames };` and redo it.
+pasting, the paste truncated — check the last line starts `export { authHeaders,`
+and ends `normalizeGames };`, and redo it.
+
+The matchup swing thresholds (`SWING_LOW`, `SWING_HIGH`, `SWING_MOVE`,
+`SWING_COOLDOWN_MIN` in `wrangler.toml`) are optional here: with none set the
+Worker uses 30 / 70 / 20 / 3. To change one, add it under **Settings →
+Variables** as a plain Text variable, a whole percentage like `25`.
 
 **5. Bind the KV namespace.** Worker → **Settings → Bindings → Add → KV
 namespace**. Variable name `GZ`, namespace the one from step 2. Save.
