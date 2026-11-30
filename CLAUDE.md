@@ -16,7 +16,7 @@ Read the relevant README section before changing the behaviour it describes.
 python -m http.server 8765              # serve; open http://localhost:8765 (file:// does NOT work: ES modules)
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 102 passed, 0 failed
-node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 156 passed, 0 failed
+node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 158 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
 node tools/winprob-test.mjs                     # live win probability; offline. expect: 150 passed, 0 failed
@@ -223,17 +223,29 @@ npm test                                        # runs all five
   even at a loss, since the comparison is with a lineup the manager could have
   set. A player with no position (gone from the slim dictionary) is returned in
   `unplaced`. If he scored, the week flags, because the optimum could have used
-  him.
+  him. A *starter* whose position no slot accepts (`ineligible`) also flags: the
+  slim dictionary carries one position, so a multi-eligible player or an
+  unknown slot kind shows up here.
+- **A matchup's `players` includes IR and taxi**, and Sleeper keeps no
+  week-by-week record of either. The best lineup therefore does not exclude
+  them. It marks any bench pick who is on IR or taxi *now*. Excluding by
+  today's status would be wrong for every earlier week.
 - **Luck uses Sleeper's matchup scores only**, compared in whole cents, over
   regular-season weeks (`< playoff_week_start`). A week with any missing score
   is skipped whole. The head-to-head record is checked against
   `roster.settings` wins/losses/ties, except in a median league
   (`league_average_match`), where those carry games pairs cannot see.
 - **Trade counts only players with `minGames` in its per-game sums**, and names
-  the rest (`short`) rather than dropping them silently.
+  the rest (`short`) rather than dropping them silently. The verdict needs a
+  counted player on both sides, and it is never coloured while anyone is left
+  out.
 - **League matchups are cached per league and week** (`mu:<season>:<league>:<week>`),
   slimmed to five fields. They are Sleeper's numbers, never rescored, so the
-  rules tag is not in that key, unlike `wkpts:`.
+  rules tag is not in that key, unlike `wkpts:`. The newest finished week is
+  kept six hours, because corrections land in the days after a game. In
+  `players.js`, a load that finishes after a league switch is discarded
+  (`loadingKey`), or it would draw one league's weeks with another's roster
+  ids.
 - **Sleeper's projections and its stats files are not the same vocabulary**,
   and two keys a league scores are missing from projections entirely. Measured
   2026-11-15 on week 9 (3,305 projection rows): projections carry `fgm_50p`

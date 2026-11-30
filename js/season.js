@@ -193,10 +193,14 @@ export function completedWeeks({ through, nflWeek, weeks }) {
 
 // One league's matchups for the given weeks, slimmed to the five fields the
 // tools read. These are Sleeper's own numbers and are never rescored, so the
-// cache key is the league and the week, not the scoring rules. A finished
-// week is kept for a week; Sleeper's stat corrections land within days.
+// cache key is the league and the week, not the scoring rules. Sleeper's stat
+// corrections land in the days after a game, so the newest finished week is
+// kept for six hours and only older ones for a week - otherwise Luck would
+// rank pre-correction scores with nothing to say so (Bench's drift check
+// would catch it; Luck has no second source).
 export async function loadMatchups(leagueId, weeks) {
   const out = new Map();
+  const newest = Math.max(0, ...weeks);
   for (const w of weeks) {
     const key = `mu:${SEASON}:${leagueId}:${w}`;
     let rows = store.get(key);
@@ -210,7 +214,7 @@ export async function loadMatchups(leagueId, weeks) {
         starters: (m.starters || []).map(String),
         players: (m.players || []).map(String),
       }));
-      store.set(key, rows, 7 * 864e5);
+      store.set(key, rows, w === newest ? 6 * 36e5 : 7 * 864e5);
     }
     out.set(w, rows);
   }
@@ -425,10 +429,11 @@ const cents = (v) => Math.round(v * 100) / 100;
 export function optimalLineup(slots, pool) {
   const accept = slots.map((s) => positionsForSlot(s));
   const unplaced = [];
+  const ineligible = [];     // a known position no slot takes
   const byPos = new Map();
   for (const p of pool) {
     if (!p.pos) { unplaced.push(p.id); continue; }
-    if (!accept.some((a) => a.has(p.pos))) continue;
+    if (!accept.some((a) => a.has(p.pos))) { ineligible.push(p.id); continue; }
     if (!byPos.has(p.pos)) byPos.set(p.pos, []);
     byPos.get(p.pos).push(p);
   }
@@ -503,6 +508,7 @@ export function optimalLineup(slots, pool) {
     total: best.pts,
     lineup: slots.map((slot, i) => ({ slot, id: seat[i]?.id ?? null, pts: seat[i]?.pts ?? null })),
     unplaced,
+    ineligible,
   };
 }
 
@@ -533,6 +539,12 @@ export function benchWeek({ entry, slots, weekPts, posOf }) {
   const actual = cents(entry.points);
   const drift = cents(sum - actual);
   const gap = cents(best.total - actual);
+  // Sleeper let him start, so some slot took him; that no slot here does
+  // means our position for him is wrong (a second eligibility the slim
+  // dictionary does not carry, or a slot kind this code does not know), and
+  // the optimum is built on that wrong position. A benched one is just a
+  // player who could not have started.
+  const ineligible = best.ineligible.filter((id) => started.has(id));
 
   return {
     actual,
@@ -541,10 +553,11 @@ export function benchWeek({ entry, slots, weekPts, posOf }) {
     lineup: best.lineup,
     started,
     unplaced: best.unplaced,
+    ineligible,
     drift,
     // An unplaceable player who scored could have been in the optimum, so
     // the figure is a floor, not the answer - even when it looks sane.
-    flagged: Math.abs(drift) > 0.01 || gap < 0
+    flagged: Math.abs(drift) > 0.01 || gap < 0 || ineligible.length > 0
       || best.unplaced.some((id) => (weekPts?.[id] ?? 0) !== 0),
   };
 }

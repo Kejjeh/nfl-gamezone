@@ -63,7 +63,7 @@ export const state = {
     nflWeek: 0,
     // Every completed week's league matchups, for the bench and luck tools.
     // `key` is league:weeks, so a new league or a new week refetches.
-    matchups: { key: null, weeks: new Map(), loading: false, error: null },
+    matchups: { key: null, loadingKey: null, weeks: new Map(), loading: false, error: null },
   },
 
   // The Players view: a full-window sortable table of every fantasy-relevant

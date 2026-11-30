@@ -320,30 +320,45 @@ const scoringNote = () => (season.usingLeagueRules()
 
 // Every completed week's league matchups, fetched the first time a tool that
 // needs them is opened. Keyed on the league and the list of weeks, so a new
-// league or a newly finished week refetches and nothing else does.
-async function ensureMatchups() {
+// league or a reloaded season with a newly finished week refetches and
+// nothing else does. (The week list moves only when the season reloads.)
+function wantedKey() {
   const s = state.season;
-  const mu = s.matchups;
   const lid = state.sleeper.leagueId;
-  if (!lid || !s.loaded || mu.loading) return;
+  if (!lid || !s.loaded) return null;
   const weeks = season.completedWeeks({ through: s.through, nflWeek: s.nflWeek, weeks: s.weeks });
-  const key = `${lid}:${weeks.join(',')}`;
-  if (mu.key === key) return;
+  return { key: `${lid}:${weeks.join(',')}`, lid, weeks };
+}
 
+async function ensureMatchups() {
+  const want = wantedKey();
+  const mu = state.season.matchups;
+  if (!want || mu.key === want.key || mu.loadingKey === want.key) return;
+
+  // Whatever is in flight for another key is abandoned rather than awaited:
+  // its result is discarded below when it lands.
+  mu.loadingKey = want.key;
   mu.loading = true;
   mu.error = null;
   render();
+  let weeks = new Map();
+  let error = null;
   try {
-    mu.weeks = await season.loadMatchups(lid, weeks);
+    weeks = await season.loadMatchups(want.lid, want.weeks);
   } catch (e) {
     console.error('[players] matchups load failed', e);
-    mu.error = e.message || String(e);
-    mu.weeks = new Map();
-  } finally {
-    mu.key = key;                // an error is shown, not retried on every render
-    mu.loading = false;
-    render();
+    error = e.message || String(e);
   }
+  // A league switched while this was loading: these are the old league's
+  // matchups, and drawing them against the new league's roster ids and
+  // slots would print another league's weeks as yours.
+  if (state.season.matchups !== mu || mu.loadingKey !== want.key) return;
+  mu.weeks = weeks;
+  mu.error = error;            // shown, not retried on every render
+  mu.key = want.key;
+  mu.loadingKey = null;
+  mu.loading = false;
+  render();
 }
 
 // The shared preamble of the two tools that read league matchups. Returns the
@@ -354,7 +369,7 @@ function matchupGate(what) {
       <span class="pl-sub">It is built from your league's weekly matchups.</span></p>`;
   }
   const mu = state.season.matchups;
-  if (mu.loading || mu.key == null) {
+  if (mu.loading || mu.key !== wantedKey()?.key) {
     ensureMatchups();
     return `<p class="pl-msg">Loading your league's matchups…
       <span class="pl-sub">one request per completed week</span></p>`;
@@ -405,8 +420,13 @@ function flagText(res) {
       weekly stat file but Sleeper awarded ${res.actual.toFixed(2)}, most likely a stat
       correction since the file was cached.`);
   }
+  if (res.ineligible.length) {
+    bits.push(`${res.ineligible.map((id) => playerLabel(id).name).join(', ')} started at a
+      position no slot here accepts, so this view has his position wrong (a second
+      eligibility, or a slot kind it does not know).`);
+  }
   const scoring = res.unplaced.filter((id) => (state.season.weeks.get(res.week)?.[id] ?? 0) !== 0);
-  if (scoring.length || res.lost == null) {
+  if (scoring.length || (res.lost == null && !res.ineligible.length)) {
     const who = (scoring.length ? scoring : res.unplaced).map((id) => playerLabel(id).name).join(', ');
     bits.push(`${who || 'A player'} could not be placed in a slot (no current position),
       so the best lineup may read low.`);
@@ -463,13 +483,20 @@ function renderBench(host) {
   const r = sel.res;
   const wkPts = state.season.weeks.get(sel.week) || {};
   const inBest = new Set(r.lineup.map((e) => e.id).filter(Boolean));
+  // A matchup's `players` is the whole roster that week, IR and taxi
+  // included, and Sleeper keeps no record of who was on IR in which week -
+  // only who is there now. So a bench pick who is on IR or taxi today is
+  // marked rather than dropped: he may not have been startable that week.
+  const mine = myRoster();
+  const parked = new Set([...(mine?.reserve || []), ...(mine?.taxi || [])].map(String));
   const bestRows = r.lineup.map((e) => {
     const who = e.id ? playerLabel(e.id) : { name: 'Empty', sub: 'nobody eligible' };
     const benched = e.id && !r.started.has(e.id);
+    const sub = benched && parked.has(e.id) ? `${who.sub} · on IR/taxi now; may not have been startable` : who.sub;
     return `<li><span class="cm-row is-static">
         <span class="cm-slot">${esc(slotName(e.slot))}</span>
         <span class="cm-who"><span class="cm-name">${esc(who.name)}</span>
-          <span class="cm-sub">${esc(who.sub)}</span></span>
+          <span class="cm-sub">${esc(sub)}</span></span>
         <span class="cm-n num">${e.id ? n1(e.pts) : '·'}</span>
         <span class="cm-n num"></span>
         <span class="cm-gap${benched ? ' is-lost' : ''}">${benched ? 'BN' : ''}</span>
@@ -622,15 +649,25 @@ function renderTrade(host) {
       ${side.rows.length ? `<ol class="cm-list">${sideRows(which, side)}</ol>`
         : `<p class="pl-note">Add players from the list with ${which === 'give' ? 'Give' : 'Get'}.</p>`}
       <div class="cm-sep cm-total">PPG ${side.ppg.toFixed(1)} over ${side.counted} player${side.counted === 1 ? '' : 's'}${
-        side.short.length ? ` · ${side.short.length} under ${minG} games not counted` : ''} · season ${side.pts.toFixed(1)} pts</div>`;
+        side.short.length ? ` · ${side.short.length} under ${minG} games not counted` : ''} · season ${side.pts.toFixed(1)} pts${
+        side.missing.length ? ` · ${side.missing.length} with no stats this season, not counted` : ''}</div>`;
 
+  // The comparison is between counted players only, and says so whenever
+  // anyone was left out: a side reading 0.0 because its only player is under
+  // the minimum is not a side worth nothing, and a green "+10" over it would
+  // be the confident wrong answer this view exists to avoid.
   const delta = Math.round((B.ppg - A.ppg) * 10) / 10;
+  const short = A.short.length + B.short.length;
+  const comparable = A.counted && B.counted;
   const verdict = !A.rows.length || !B.rows.length
     ? 'Put players on both sides to compare.'
+    : !comparable
+    ? `Nothing to compare yet: ${A.counted ? 'the get' : 'the give'} side has no player with ${minG}+ games. Lower Min games to count them.`
     : `You get ${delta > 0 ? '+' : ''}${delta.toFixed(1)} points per game${
-      A.rows.length !== B.rows.length
-        ? ` in a ${A.rows.length}-for-${B.rows.length}; per-game sums assume every player starts, so the side with more players reads high`
-        : ''}.`;
+      A.counted !== B.counted
+        ? ` in a ${A.counted}-for-${B.counted}; per-game sums assume every player starts, so the side with more players reads high`
+        : ''}${short ? `, leaving out ${short} player${short === 1 ? '' : 's'} under ${minG} games` : ''}.`;
+  const tone = !comparable || short ? '' : delta > 0 ? ' is-up' : delta < 0 ? ' is-down' : '';
 
   const pool = season.sortRows(season.filterRows(all, { q: state.players.q }), 'ppg', 'desc')
     .filter((r) => !picked.has(r.id));
@@ -648,7 +685,7 @@ function renderTrade(host) {
 
   host.innerHTML = `<div class="pl-compare">
       <div class="cm-side">
-        <p class="tr-verdict${!A.rows.length || !B.rows.length ? '' : delta > 0 ? ' is-up' : delta < 0 ? ' is-down' : ''}">${esc(verdict)}
+        <p class="tr-verdict${tone}">${esc(verdict)}
           ${picked.size ? '<button type="button" class="tr-clear" data-trade-clear>Clear</button>' : ''}</p>
         ${sideBlock('give', 'You give', A)}
         ${sideBlock('get', 'You get', B)}
@@ -909,9 +946,12 @@ export function wire() {
 // cannot see a race it was never told about.
 export function onSleeperChange() {
   invalidate();                               // ownership, at minimum
-  // A different league has different matchups; let the key decide.
-  if (state.season.matchups.key && !state.season.matchups.key.startsWith(`${state.sleeper.leagueId}:`)) {
-    state.season.matchups = { key: null, weeks: new Map(), loading: false, error: null };
+  // A different league has different matchups. A fresh object also orphans
+  // any load in flight for the old league, which then discards its result.
+  const mu = state.season.matchups;
+  const held = mu.loadingKey || mu.key;
+  if (held && !held.startsWith(`${state.sleeper.leagueId}:`)) {
+    state.season.matchups = { key: null, loadingKey: null, weeks: new Map(), loading: false, error: null };
   }
 
   const tag = season.rulesTag();

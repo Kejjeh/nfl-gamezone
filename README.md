@@ -310,6 +310,14 @@ that week's best lineup with **BN** on everyone who was on your bench, then the
 starters who lost their places. A week where the best lineup would have beaten
 the opponent's real score says *best lineup wins*.
 
+Two limits come from the data, not the code. A week's `players` includes IR
+and taxi, and Sleeper records no week-by-week history of either, so a bench
+pick who is on IR or taxi *today* is marked "may not have been startable"
+rather than dropped. Dropping him by today's status would be wrong for every
+earlier week. And the player dictionary holds one position per player, so a
+starter at a position no slot here accepts flags the week rather than
+silently lowering the best lineup.
+
 **Luck: the all-play record.** Each completed regular-season week (before
 `playoff_week_start`), every team's Sleeper score is ranked against every other
 team's. The resulting all-play record and rate sit beside the head-to-head
@@ -331,8 +339,9 @@ points and per-game totals. **Minimum games** applies. A player under it is
 listed and greyed and named in the side's total line, but not counted in the
 per-game sum, because a two-game sample doesn't measure the rest of a season.
 In an uneven trade (2-for-1), the line says the per-game sum assumes every
-player starts, so the side with more players reads high. The view doesn't tell
-you whether to accept.
+player starts, so the side with more players reads high. The verdict needs a
+counted player on both sides, and it isn't coloured while anyone is left out.
+The view doesn't tell you whether to accept.
 
 ### Fantasy points are a dot product
 
@@ -395,7 +404,7 @@ The table's figure is his actual production. Compare per week, not per season.
 | `/stats/nfl/regular/2026/{week}` | 67 KB | once per week of the season, on first open |
 | `/state/nfl` | 0.1 KB | once, cached 5 minutes |
 | `/league/{id}/rosters` | 1.9 KB | already fetched for the dashboard |
-| `/league/{id}/matchups/{week}` | not measured | once per completed week, the first time Bench or Luck opens; slimmed to five fields and cached a week (`mu:` keys) |
+| `/league/{id}/matchups/{week}` | not measured | once per completed week, the first time Bench or Luck opens; slimmed to five fields and cached a week, the newest finished week six hours (`mu:` keys) |
 
 About 600 KB on first open, which is why it loads when the view is first opened
 rather than at boot — the live feed never needs any of it. Weeks before the

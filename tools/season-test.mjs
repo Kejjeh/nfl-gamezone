@@ -438,6 +438,21 @@ check('and the league rules reproduce a real week',
   });
   check('one who scored nothing does not', idle.flagged, false);
 
+  // A starter whose position no slot takes (an IDP in a league with no IDP
+  // slot the code knows, say) means our position data disagrees with what
+  // Sleeper let him start at. The optimum can no longer be trusted.
+  const idp = season.benchWeek({
+    entry: { points: 12, starters: ['q', 'lb', '0'], players: ['q', 'lb'] },
+    slots, weekPts: { q: 12 }, posOf: (id) => ({ q: 'QB', lb: 'LB' })[id],
+  });
+  check('a started player no slot accepts is named and flags the week',
+    [idp.ineligible, idp.flagged], [['lb'], true]);
+  const benchK = season.benchWeek({
+    entry: { points: 12, starters: ['q', '0', '0'], players: ['q', 'k'] },
+    slots, weekPts: { q: 12, k: 9 }, posOf: (id) => ({ q: 'QB', k: 'K' })[id],
+  });
+  check('a benched player no slot accepts is simply not startable', benchK.flagged, false);
+
   check('a matchup with no points is no week at all',
     season.benchWeek({ entry: { starters: [], players: [] }, slots, weekPts, posOf }), null);
 
