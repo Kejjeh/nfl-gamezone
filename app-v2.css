@@ -1,0 +1,360 @@
+/* =============================================================================
+   NFL GameZone - the new look (2026-11-30)
+
+   Loaded after app.css. EVERY rule here is scoped to html.ui-v2, which the
+   inline script in index.html sets before first paint unless Settings ->
+   "Classic look" is on. With the class off this file matches nothing, so the
+   classic look is exactly app.css as it was. Keep it that way: an unscoped
+   rule here would leak into the classic look.
+
+   What changes:
+   - A matchup hero under the header: both scores large, the win-chance bar,
+     and (live) a sparkline of your win chance through the day (matchup.js).
+   - Games move from the side column to a horizontal strip of tiles above
+     the feed, so the feed gets the full width beside the panel.
+   - The feed filter moves from the header to the chip row over the feed
+     (main.js, placeFilters()).
+   - One colour language: lime is always yours, orange always theirs.
+     Lime/orange also differ in lightness, so they hold apart for
+     colour-blind readers.
+   - Cards: rounded, tinted borders instead of a coloured left rule.
+
+   Layout rules sit in a DESKTOP query that is the exact complement of the
+   phone query in app.css and main.js:
+     phone   = (max-width: 700px), (max-height: 500px) and (max-width: 900px)
+     desktop = (min-width: 701px) and (min-height: 501px), (min-width: 901px)
+   It has to be the complement, not "anything else": html.ui-v2 selectors
+   outrank app.css's phone rules, so a layout rule outside the query would
+   override the phone layout. Change the phone query and this one together.
+   On a phone only the skin (colours, type, cards) changes.
+   ========================================================================== */
+
+html.ui-v2 {
+  --bg:        #0a0d12;
+  --surface:   #11161e;
+  --surface-2: #161c26;
+  --surface-3: #1e2733;
+
+  --line:        rgba(255, 255, 255, 0.075);
+  --line-strong: rgba(255, 255, 255, 0.15);
+
+  /* Measured against --surface (#11161e): 15.2, 7.9 and 5.4 : 1, so all
+     three clear WCAG AA like the classic steps do. */
+  --fg:   #e8ecf2;
+  --fg-2: #a3adbb;
+  --fg-3: #8a95a5;
+
+  --score:  #ffd25a;
+  --turn:   #b79cff;
+  --rz:     #ff5d5d;
+  --mine:   #b6f36a;
+  --opp:    #ff8a4c;
+  --accent: #5aa9ff;
+  --warn:   #ff7a59;
+
+  --r-sm: 7px; --r-md: 12px; --r-lg: 18px;
+
+  --display: "Space Grotesk", var(--sans);
+}
+
+html.ui-v2 body { background: var(--bg); }
+
+/* Numbers that matter get the display face; tabular so they never reflow. */
+html.ui-v2 .mu-pts,
+html.ui-v2 .g-score,
+html.ui-v2 .ld-val,
+html.ui-v2 .bx-pts,
+html.ui-v2 .p-fan .pt {
+  font-family: var(--display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- header -- */
+
+html.ui-v2 header { background: var(--bg); }
+html.ui-v2 .brand { font-family: var(--display); font-weight: 700; font-size: 18px; letter-spacing: -0.02em; }
+html.ui-v2 .brand-dot { width: 9px; height: 9px; }
+html.ui-v2 .brand-dot.live { box-shadow: 0 0 0 4px color-mix(in srgb, var(--mine) 20%, transparent); }
+
+html.ui-v2 .icon-btn[aria-pressed="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Lime and orange name the two sides everywhere. */
+html.ui-v2 .mu > .mu-side:first-of-type .mu-label { color: var(--mine); }
+html.ui-v2 .mu > .mu-side:last-of-type .mu-label { color: var(--opp); }
+html.ui-v2 .mu-bar { background: color-mix(in srgb, var(--opp) 55%, var(--surface-3)); }
+html.ui-v2 .mu-bar i { background: var(--mine); }
+
+/* The sparkline is a desktop extra; on a phone the header has no room. */
+html.ui-v2 .mu-spark { display: none; }
+
+html.ui-v2 #mnav button[aria-pressed="true"] svg { color: var(--mine); }
+
+/* ------------------------------------------------------------------ feed -- */
+
+html.ui-v2 .p { border-radius: var(--r-md); }
+
+html.ui-v2 .p--note {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+/* Key and scoring plays: a tinted border all round instead of a coloured
+   rule down the left edge. */
+html.ui-v2 .p--key::before,
+html.ui-v2 .p--score::before { display: none; }
+
+html.ui-v2 .p--key {
+  background: var(--surface);
+  padding-left: var(--s3);
+  border: 1px solid color-mix(in srgb, var(--tier, var(--fg-3)) 40%, transparent);
+}
+
+html.ui-v2 .p--score {
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--team, #888) 16%, var(--surface)),
+    var(--surface) 58%
+  );
+  padding: var(--s3) var(--s4);
+  box-shadow: none;
+  border: 1px solid var(--line-strong);
+}
+html.ui-v2 .p--score.p--mine { border-color: color-mix(in srgb, var(--mine) 45%, transparent); }
+html.ui-v2 .p--score.p--opp  { border-color: color-mix(in srgb, var(--opp) 40%, transparent); }
+html.ui-v2 .p--score .p-text { font-size: 15.5px; }
+
+@keyframes v2glow {
+  0%   { box-shadow: 0 0 0 2px color-mix(in srgb, var(--score) 60%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+html.ui-v2 .p--score.is-new { animation: enter 0.26s var(--ease), v2glow 1.6s var(--ease); }
+
+html.ui-v2 .tag { border-radius: 5px; padding: 2px 6px; }
+html.ui-v2 .tag--td { color: #2a1d00; }
+html.ui-v2 .tag--wp { color: #b9dbff; }
+
+/* "Your starter Chase 24.6" becomes a pill in the side's colour. */
+html.ui-v2 .p-fan { margin-top: 8px; }
+html.ui-v2 .fan-badge { border-radius: 999px; padding: 3px 9px; font-size: 10px; }
+html.ui-v2 .p--mine .p-fan .pt { color: var(--mine); }
+html.ui-v2 .p--opp .p-fan .pt { color: var(--opp); }
+
+html.ui-v2 .chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: #b9dbff;
+}
+
+/* ------------------------------------------------------------- game rail -- */
+
+html.ui-v2 .g-fan-mine { color: var(--mine); }
+html.ui-v2 .g-fan-opp { color: var(--opp); }
+html.ui-v2 .g-poss { background: var(--score); }
+
+/* ----------------------------------------------------------------- panel -- */
+
+html.ui-v2 .panel-tabs button[aria-pressed="true"] { background: var(--surface-3); color: var(--fg); }
+html.ui-v2 .bx-table th.fp, html.ui-v2 .bx-table td.fp { color: var(--mine); }
+
+/* -------------------------------------------------------------- overlays -- */
+
+html.ui-v2 .overlay .card { border-radius: var(--r-lg); }
+html.ui-v2 .switch[aria-pressed="true"] { background: var(--mine); }
+
+/* =============================================================================
+   Desktop layout. The exact complement of the phone query - see the top.
+   ========================================================================== */
+
+@media (min-width: 701px) and (min-height: 501px), (min-width: 901px) {
+
+  /* --- header: one row of controls, then the matchup hero on its own --- */
+  html.ui-v2 header {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: var(--s3);
+    padding: var(--s3) var(--s5) var(--s4);
+    border-bottom: 0;
+  }
+  html.ui-v2 #matchup { order: 3; flex: 1 1 100%; }
+
+  html.ui-v2 #weeknav {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: 3px;
+  }
+  html.ui-v2 .icon-btn {
+    width: 38px; height: 38px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+  html.ui-v2 .icon-btn svg { width: 18px; height: 18px; }
+
+  /* --- the hero --- */
+  html.ui-v2 .mu {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "me   mid  mid  them"
+      "me   ss   pv   them"
+      "me   meta meta them";
+    align-items: center;
+    column-gap: var(--s2);
+    row-gap: 6px;
+    padding: var(--s4) var(--s5);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    overflow: visible;
+  }
+  html.ui-v2 .mu > .mu-side:first-of-type { grid-area: me; }
+  html.ui-v2 .mu > .mu-mid { grid-area: mid; }
+  html.ui-v2 .mu > #mu-ss { grid-area: ss; justify-self: end; }
+  html.ui-v2 .mu > #mu-pv { grid-area: pv; justify-self: start; }
+  html.ui-v2 .mu > .mu-meta { grid-area: meta; text-align: center; }
+  html.ui-v2 .mu > .mu-side:last-of-type {
+    grid-area: them;
+    justify-self: end;
+    align-items: flex-end;
+    text-align: right;
+    /* Markup is points-then-name on this side; reversed, both sides read
+       name over points. */
+    flex-direction: column-reverse;
+  }
+
+  html.ui-v2 .mu-side { flex-direction: column; align-items: flex-start; gap: 2px; }
+  html.ui-v2 .mu-who { max-width: none; gap: 2px; }
+  html.ui-v2 .mu-label {
+    max-width: 260px;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  html.ui-v2 .mu-left { font-size: var(--t-sm); color: var(--fg-2); }
+  html.ui-v2 .mu-pts {
+    font-size: 48px;
+    line-height: 1.05;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+
+  html.ui-v2 .mu-mid { min-width: 340px; max-width: 460px; gap: 6px; }
+  html.ui-v2 .mu-bar { height: 8px; border-radius: 4px; }
+  html.ui-v2 .mu-bar i { border-radius: 4px; }
+  html.ui-v2 .mu-wp { font-size: var(--t-md); color: var(--fg); font-weight: 600; cursor: help; }
+  html.ui-v2 .mu-wp-none { color: var(--fg-2); font-weight: 500; }
+  html.ui-v2 .mu-most { font-size: var(--t-sm); color: var(--fg-2); }
+  html.ui-v2 .mu-ss { max-width: 220px; padding: 5px 12px; font-size: var(--t-sm); background: var(--surface-2); }
+  html.ui-v2 .mu-meta { display: block; }
+
+  html.ui-v2 .mu-spark { display: block; width: 100%; height: 44px; }
+
+  html.ui-v2 .mu-empty {
+    width: 100%;
+    padding: var(--s4) var(--s5);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    font-size: var(--t-md);
+  }
+
+  /* --- main: games across the top, feed and panel below --- */
+  html.ui-v2 main,
+  html.ui-v2 body.panel-closed main {
+    grid-template-columns: minmax(0, 1fr) var(--panel-w);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  html.ui-v2 body.panel-closed main { grid-template-columns: minmax(0, 1fr); }
+
+  html.ui-v2 #rail {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px var(--s5) var(--s4);
+    background: var(--bg);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface-3) transparent;
+  }
+  html.ui-v2 #rail .sec-label {
+    flex: 0 0 auto;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    padding: 0 2px;
+    text-align: center;
+  }
+  html.ui-v2 #rail .skel-row { flex: 0 0 176px; }
+
+  html.ui-v2 .g {
+    flex: 0 0 180px;
+    width: 180px;
+    margin: 0;
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+  html.ui-v2 .g:hover { background: var(--surface-2); }
+  html.ui-v2 .g[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); }
+  html.ui-v2 .g[aria-pressed="true"]::before { display: none; }
+  html.ui-v2 .g-score { font-size: var(--t-lg); font-weight: 700; }
+  html.ui-v2 .g-foot { padding-left: 0; margin-top: 6px; }
+
+  /* --- feed column: the filter and chips sit over the feed --- */
+  html.ui-v2 #type-filters {
+    align-items: center;
+    gap: 6px;
+    padding: var(--s3) var(--s5);
+    border-bottom: 0;
+  }
+  html.ui-v2 #type-filters #filters {
+    display: flex;
+    gap: 6px;
+    padding: 0;
+    margin-right: var(--s2);
+    background: none;
+    border: 0;
+  }
+  html.ui-v2 #type-filters #filters button {
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    color: var(--fg-2);
+    font-size: var(--t-base);
+    font-weight: 600;
+  }
+  html.ui-v2 #type-filters #filters button:hover { color: var(--fg); }
+  html.ui-v2 #type-filters #filters button[aria-pressed="true"] {
+    background: var(--fg);
+    border-color: var(--fg);
+    color: var(--bg);
+  }
+
+  html.ui-v2 #feed { padding: var(--s1) var(--s5) var(--s6); }
+
+  /* --- panel: a card beside the feed --- */
+  html.ui-v2 #panel {
+    margin: var(--s3) var(--s5) var(--s4) 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    overflow: hidden;
+  }
+
+  /* Below 1180px the panel slides over the feed (app.css); the grid drops
+     its column and the card margins go. */
+  @media (max-width: 1180px) {
+    html.ui-v2 main,
+    html.ui-v2 body.panel-closed main { grid-template-columns: minmax(0, 1fr); }
+    html.ui-v2 #panel { margin: 0; border-radius: 0; border-width: 0 0 0 1px; }
+  }
+}

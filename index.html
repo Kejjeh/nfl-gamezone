@@ -8,6 +8,20 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0b0e">
 <link rel="stylesheet" href="app.css">
+<!-- The new look. Every rule in app-v2.css is scoped to html.ui-v2, so the
+     classic look (Settings -> Classic look) is app.css alone, untouched. -->
+<link rel="stylesheet" href="app-v2.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&amp;display=swap">
+<script>
+  // Before first paint, so the page never flashes the other look. Reads the
+  // settings record js/store.js writes ({ v: settings, exp }).
+  try {
+    var gzs = JSON.parse(localStorage.getItem('gamezone:settings') || 'null');
+    if (!(gzs && gzs.v && gzs.v.classic)) document.documentElement.classList.add('ui-v2');
+  } catch (e) { document.documentElement.classList.add('ui-v2'); }
+</script>
 <link rel="preconnect" href="https://site.api.espn.com" crossorigin>
 <link rel="preconnect" href="https://sports.core.api.espn.com" crossorigin>
 <link rel="preconnect" href="https://api.sleeper.app" crossorigin>
@@ -244,6 +258,16 @@
       </div>
       <button type="button" class="switch" data-setting="sound"
               aria-pressed="false" aria-label="Sound"></button>
+    </div>
+
+    <div class="toggle">
+      <div>
+        <div class="t-name">Classic look</div>
+        <div class="t-desc">The previous layout: games in a side column, matchup in a
+          single header line. Same data, same features.</div>
+      </div>
+      <button type="button" class="switch" data-setting="classic"
+              aria-pressed="false" aria-label="Classic look"></button>
     </div>
 
     <div class="toggle">

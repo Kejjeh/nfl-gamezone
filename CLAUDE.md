@@ -42,6 +42,7 @@ npm test                                        # runs all nine
 | File | Role |
 |---|---|
 | `index.html`, `app.css` | markup and all styles (desktop three columns; phone one pane + bottom bar) |
+| `app-v2.css` | the new look (default since 2026-11-30): matchup hero with a win-chance sparkline, games as a strip of tiles above the feed, filter over the feed, lime = yours / orange = theirs. Every rule is scoped to `html.ui-v2`; Settings -> "Classic look" removes the class, leaving `app.css` alone |
 | `js/main.js` | boot, wiring, settings dialog, Diagnostics (bridge coverage + scoring check vs Sleeper) |
 | `js/config.js` | endpoints, poll intervals, cache TTLs, feed caps, ESPN/Sleeper team-abbreviation aliases |
 | `js/teams.js` | the 32 franchises, baked in (ESPN's teams endpoint has no CORS header); colours lifted in HLS |
@@ -430,6 +431,7 @@ npm test                                        # runs all nine
 - **The Proj tables reuse `.pl-table`, whose phone rule hides columns 6 and
   8**, so the by-player table puts Proj/g and Pts/g in those places on
   purpose. Reorder the columns and check 375x812.
+- **The new look is a class, never a fork.** `html.ui-v2` is set before first paint by the inline script in `index.html` (it reads `settings.classic` from the `gamezone:settings` record) and kept in step by `applyLook()` in `main.js`. Every rule in `app-v2.css` must start with `html.ui-v2`, or it leaks into the classic look. Its layout rules sit in a desktop query that is the exact *complement* of the phone query, `(min-width: 701px) and (min-height: 501px), (min-width: 901px)`, because `html.ui-v2` selectors outrank `app.css`'s phone rules; change the phone query and that one together. In the new look `--header-h` is set from the header's real height (a ResizeObserver), and the filter moves into `#type-filters` on desktop too. Only after `feed.wire()`: that rebuilds the chip row and would delete a filter moved in earlier. The win-chance sparkline keeps live/settled readings only (never pre-game), per league, roster and week, under `wpHist:<season>:<type>:<week>:<league>:<roster>`; it is drawn from P(win) the header already computes, and nothing is fetched.
 - **The phone media query lives in two places** (`app.css` twice and `PHONE` in `js/main.js`);
   all copies must stay identical. Specificity bit once: `body.panel-closed main` outranked the
   phone rule. Check a phone change at 375x812 and sideways (812x375).
