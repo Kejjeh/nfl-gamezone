@@ -25,13 +25,14 @@ node tools/history-test.mjs                     # league history; offline. expec
 node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
 node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 67 passed, 0 failed
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
+node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
-npm test                                        # runs all ten
+npm test                                        # runs all eleven
 ```
 
-- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs` and `boxscore-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
+- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs`, `boxscore-test.mjs` and `names-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs`, `winprob-test.mjs` and `defvpos-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
@@ -87,6 +88,14 @@ npm test                                        # runs all ten
   from `python -m http.server`, and a plain reload kept serving the old
   `boxscore.js` after an edit. Check the new export exists in the page, or
   fetch the changed files with `{cache: 'reload'}` before reloading.
+- **A starter can have no NFL team, and still needs a name.** The slim
+  `sleeperPlayers` table keeps only players on a team (and defences), because
+  it is the bridge's input. Active players with `team: null` - about 6,700,
+  Aaron Rodgers among them on 2026-12-04 - go to a second table,
+  `sleeperTeamless` (name and position only), which only `playerName()` and
+  `playerPos()` read. Do not merge the two: a teamless name in the bridge's
+  input is one more candidate for a name-only match. Diagnostics still lists
+  such a starter as unlinked, as "(QB no NFL team)": he has no plays to link.
 - **Do not bridge players on Sleeper's `espn_id`.** It is null for about 74% of players
   (Ja'Marr Chase among them). If Diagnostics names an unlinked starter, add a case to the
   name index in `bridge.js`.
@@ -483,7 +492,7 @@ npm test                                        # runs all ten
 - **The Proj tables reuse `.pl-table`, whose phone rule hides columns 6 and
   8**, so the by-player table puts Proj/g and Pts/g in those places on
   purpose. Reorder the columns and check 375x812.
-- **The new look is a class, never a fork.** `html.ui-v2` is set before first paint by the inline script in `index.html` (it reads `settings.classic` from the `gamezone:settings` record) and kept in step by `applyLook()` in `main.js`. Every rule in `app-v2.css` must start with `html.ui-v2`, or it leaks into the classic look. Its layout rules sit in a desktop query that is the exact *complement* of the phone query, `(min-width: 701px) and (min-height: 501px), (min-width: 901px)`, because `html.ui-v2` selectors outrank `app.css`'s phone rules; change the phone query and that one together. In the new look `--header-h` is set from the header's real height (a ResizeObserver), and the filter moves into `#type-filters` on desktop too. Only after `feed.wire()`: that rebuilds the chip row and would delete a filter moved in earlier. The win-chance sparkline keeps live/settled readings only (never pre-game), per league, roster and week, under `wpHist:<season>:<type>:<week>:<league>:<roster>`; it is drawn from P(win) the header already computes, and nothing is fetched.
+- **The new look is a class, never a fork.** `html.ui-v2` is set before first paint by the inline script in `index.html` (it reads `settings.classic` from the `gamezone:settings` record) and kept in step by `applyLook()` in `main.js`. Every rule in `app-v2.css` must start with `html.ui-v2`, or it leaks into the classic look. Its layout rules sit in a desktop query that is the exact *complement* of the phone query, `(min-width: 701px) and (min-height: 501px), (min-width: 901px)`, because `html.ui-v2` selectors outrank `app.css`'s phone rules; change the phone query and that one together. On an upright phone, `(max-width: 700px) and (min-height: 501px)` (the upright half of the phone query), the hero stacks - sides, then bar and forecast in full, then the buttons - because one 375px row cut every piece of text to an ellipsis; sideways keeps the one-row strip. In the new look `--header-h` is set from the header's real height (a ResizeObserver), and the filter moves into `#type-filters` on desktop too. Only after `feed.wire()`: that rebuilds the chip row and would delete a filter moved in earlier. The win-chance sparkline keeps live/settled readings only (never pre-game), per league, roster and week, under `wpHist:<season>:<type>:<week>:<league>:<roster>`; it is drawn from P(win) the header already computes, and nothing is fetched.
 - **The phone media query lives in two places** (`app.css` twice and `PHONE` in `js/main.js`);
   all copies must stay identical. Specificity bit once: `body.panel-closed main` outranked the
   phone rule. Check a phone change at 375x812 and sideways (812x375).

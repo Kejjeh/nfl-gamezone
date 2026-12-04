@@ -384,6 +384,13 @@ async function initBridge() {
 
   try {
     await sleeper.loadPlayers();
+    // The header and the panel read names, positions and teams from the
+    // player list. On a day its cache has expired it lands well after they
+    // were first drawn, and with no game live the next matchup poll is slow,
+    // so the header said "Forecast waits for the player list" long after it
+    // had arrived. Draw them again now.
+    matchup.render();
+    panel.render();
     await bridge.build((done, total) => {
       state.bridge.progress = `${done}/${total}`;
     });
@@ -482,7 +489,7 @@ function renderDiag() {
   if (missing) {
     lines.push(missing.length
       ? `UNLINKED STARTERS (${missing.length}):\n  ` +
-        missing.map((m) => `${m.name} (${m.pos} ${m.team})`).join('\n  ')
+        missing.map((m) => `${m.name} (${[m.pos, m.team || 'no NFL team'].filter(Boolean).join(' ')})`).join('\n  ')
       : 'all league starters linked');
   }
 
@@ -747,7 +754,7 @@ function wireSettings() {
   });
 
   $('#set-reset').addEventListener('click', () => {
-    for (const k of ['espnTeams', 'espnRosters', 'sleeperPlayers']) store.del(k);
+    for (const k of ['espnTeams', 'espnRosters', 'sleeperPlayers', 'sleeperTeamless']) store.del(k);
     location.reload();
   });
 
