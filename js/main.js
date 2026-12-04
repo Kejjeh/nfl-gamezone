@@ -343,6 +343,10 @@ async function connectSleeper(username, leagueId) {
   // weekly files were already scored under the full-PPR defaults, this throws
   // them away and rescores them.
   players.onSleeperChange();
+  // The box scores usually land before the league, so the leaders board and
+  // Diagnostics were scored under the defaults. Rescore them under the
+  // league's own rules (a half-PPR league read 3/11 exact until this).
+  if (boxscore.rescoreIfRulesChanged()) panel.render();
   return league;
 }
 

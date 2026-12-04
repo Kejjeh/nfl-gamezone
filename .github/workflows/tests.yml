@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy and points-allowed tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed and box-score scoring tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -82,3 +82,9 @@ jobs:
       # playoff schedule is rated.
       - name: Points allowed by position tests (offline)
         run: node tools/defvpos-test.mjs
+
+      # Offline: a hand-built box score. The leaders board and Diagnostics must
+      # follow the league's scoring rules even when the box score landed first
+      # (a half-PPR league read 3/11 exact until it was rescored).
+      - name: Box-score scoring tests (offline)
+        run: node tools/boxscore-test.mjs
