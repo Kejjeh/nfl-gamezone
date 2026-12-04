@@ -395,6 +395,88 @@ const SAFETY_PLAY = /\bsafety\s*\.?\s*$/i;
 // occurred in weeks 1-12 and neither pattern above matches it, which is
 // correct - Sleeper scores it as `def_2pt`, a key this league does not set.
 
+// Fumble recoveries and blocked kicks come off the play-by-play, which rides in
+// the same `summary` payload as everything else here - neither needs a fetch of
+// its own. Both are measured in the block inside `teamDefence()` below.
+//
+// A play on special teams. Sleeper books a fumble recovered on a kick or punt
+// as `def_st_fum_rec`, a key full-PPR defaults do not score at all, so these
+// plays are excluded from the defensive count rather than added to it. Every
+// `Blocked ...` type matches this too, which is what keeps a blocked punt from
+// also reading as a fumble recovery.
+const ST_PLAY_TEXT = /\b(?:kickoff|punt|field\s*goal|extra\s*point)\b/i;
+
+// A blocked punt or field goal, by play type. The kicking team always has the
+// ball, so the block belongs to the other side.
+const BLOCKED_KICK_TEXT = /^\s*blocked\s/i;
+
+// A blocked conversion kick, which ESPN gives no play of its own: it is written
+// into the text of the touchdown play before it, under one of two wordings.
+// Both forms measured across weeks 1-12; four blocks in all, no false matches.
+const BLOCKED_CONVERSION = /\b(?:extra point is blocked|PAT blocked)\b/i;
+
+// A penalty enforced as "No Play" wipes out everything the play's text
+// describes, a recovery included. Sleeper credits none of them.
+const NO_PLAY = /-\s*No Play/i;
+
+// A play whose text opens with a kick is special teams whatever ESPN typed it:
+// "B.Gillikin punts 54 yards to DET 17" is typed `Fumble Recovery (Own)` for
+// what happened on the return.
+const KICK_OPENS_PLAY = /^\s*\S+\s+(?:punts?\b|kicks\s+\d+\s+yards)/i;
+
+// The gamebook writes six team codes ESPN's abbreviations do not use. Measured
+// over every recovery in weeks 1-12: these are the only ones that differ.
+const GAMEBOOK = { CLV: 'CLE', ARZ: 'ARI', BLT: 'BAL', HST: 'HOU', WAS: 'WSH', LA: 'LAR' };
+
+// Text before "the play was REVERSED." describes a ruling that was overturned.
+// Only what follows the marker happened, so the corrected narrative is what
+// gets walked - and it must start at its own first word, or a reversed punt
+// return stops looking like a punt.
+export function liveText(x) {
+  const m = [...String(x || '').matchAll(/was REVERSED\.?/gi)].pop();
+  return m ? x.slice(m.index + m[0].length) : String(x || '');
+}
+
+// Every fumble recovery in one play's text that belongs to a defence, as a
+// list of team ids.
+//
+// A play is a sequence of events and the ball can change hands several times
+// within it, so neither the play's type nor its end possession can stand in for
+// reading them in order. `holder` starts as the side that was on offence at the
+// snap; a punt, a kickoff and an interception each hand it over, a FUMBLES or
+// MUFFS records who dropped it, and a recovery credits the recovering side only
+// when that side is not the side that fumbled.
+export function recoveriesIn(live, startTeamId, ids, teamForCode) {
+  const other = (id) => ids.find((x) => x !== id);
+  const out = [];
+  let holder = startTeamId;
+  let fumbler = null;
+
+  const EVENTS = /\b(punts?\b|kicks\s+\d+\s+yards|INTERCEPTED by|FUMBLES|MUFFS|RECOVERED by\s+([A-Za-z]{2,3})-|recovered by\s+([A-Za-z]{2,3})-|and recovers\b)/g;
+  for (const m of String(live || '').matchAll(EVENTS)) {
+    const tok = m[1];
+    if (/^(?:punts?|kicks|INTERCEPTED)/i.test(tok)) { holder = other(holder) || holder; continue; }
+    if (/^(?:FUMBLES|MUFFS)$/i.test(tok)) { fumbler = holder; continue; }
+    // `holder` is already the fumbler here - FUMBLES sets it from holder and
+    // nothing between the two can change hands - so only the reset matters.
+    if (/^and recovers/i.test(tok)) { fumbler = null; continue; }
+
+    const by = teamForCode((m[2] || m[3] || '').toUpperCase());
+    // An unknown code cannot be credited to anybody. It is left out rather
+    // than guessed at, and the harnesses compare counts against Sleeper.
+    if (!by) { fumbler = null; continue; }
+    if (fumbler && by !== fumbler) out.push(by);
+    holder = by;
+    fumbler = null;
+  }
+  return out;
+}
+
+// The missing-play-by-play warning is worth seeing once, not once per game
+// per poll. The counts themselves read `null`, which is the reliable signal.
+let warnedNoPlays = false;
+let warnedNoCodes = false;
+
 export function teamDefence(d) {
   const num = (v) => {
     const x = parseFloat(String(v ?? '').replace(/,/g, ''));
@@ -490,9 +572,124 @@ export function teamDefence(d) {
   const defTdOf = (id) => Math.min(textDefTds.get(id) || 0, tally.get(id)?.colDefTd || 0);
 
   const ids = [...tally.keys()];
+  const otherOf = (id) => ids.find((x) => x !== id);
+
+  // Fumble recoveries credited to the defence, and blocked kicks, from the
+  // play-by-play this payload already carries.
+  //
+  // Measured against Sleeper on the 348 team-sides of weeks 1-12 of 2026 that
+  // had settled at the time: fumble recoveries 347/348, blocked kicks 348/348.
+  // Re-run 2026-12-03 over the 358 settled by then: the same one disagreement. The one disagreement is
+  // upstream and named at the bottom of this comment.
+  //
+  // FUMBLE RECOVERIES. Walk the play's own text and track which side holds the
+  // ball, crediting a recovery only when the recovering side is not the side
+  // that fumbled. Nothing cheaper survives the season, and each cheaper source
+  // is wrong in a way that reads perfectly fine on screen:
+  //
+  //   opponent team-stat `fumblesLost`  323/348 - what this replaces. It counts
+  //       fumbles recovered on special teams, which Sleeper books as
+  //       `def_st_fum_rec` and the defaults do not score.
+  //   per-player `fumbles.fumblesRecovered` - counts a player falling on his
+  //       own side's fumble, which is most fumbles.
+  //   possession changed on a play whose text records a recovery  343/348 -
+  //       possession also changes because of the punt or the interception the
+  //       fumble happened on, so Detroit recovering its own punt-return fumble
+  //       in week 5 read as a Detroit takeaway.
+  //   the above, vetoing plays ESPN types `Fumble Recovery (Own)`  344/348 -
+  //       too blunt, because of the next point.
+  //   the play's own `type.text`  342/348 - A PLAY CAN CARRY MORE THAN ONE
+  //       FUMBLE AND ESPN TYPES THE WHOLE PLAY FROM THE LAST OF THEM. Houston
+  //       in week 3 took the ball off a sacked Daniel Jones and then fumbled it
+  //       straight back to itself; the play is typed `Fumble Recovery (Own)`
+  //       and the recovery Sleeper credits is the one in the middle of it.
+  //   the recovering team code read out of the text - the gamebook writes six
+  //       codes ESPN does not (CLV, ARZ, BLT, HST, WAS and LA), so this needs
+  //       GAMEBOOK below; with it, it is what makes the walk work.
+  //
+  // Two things the walk has to honour or it counts plays that never happened:
+  // text after "the play was REVERSED." replaces everything before it, and a
+  // penalty enforced as "No Play" wipes the play out altogether. Ignoring
+  // either one credited three defences a recovery Sleeper gave nobody.
+  //
+  // BLOCKED KICKS. The play type, credited to the side that did not have the
+  // ball - plus the blocked conversion kick, which ESPN does NOT type as a play
+  // at all. It writes it into the text of the touchdown play that preceded it
+  // ("R.Fitzgerald extra point is Blocked (D.Odeyingbo)", and once as
+  // "(Ryan Fitzgerald PAT blocked)"), typed `Passing Touchdown` or
+  // `Rushing Touchdown`. Four of the 17 blocks in weeks 1-12 are these, so the
+  // type alone reads 344/348 and is 2 points low on each of the four.
+  //
+  // THE ONE REMAINING DISAGREEMENT IS SLEEPER'S, not this code's. Chicago in
+  // week 1 recovered exactly one fumble - a muffed punt - and Sleeper booked
+  // that single event under BOTH `fum_rec` and `def_st_fum_rec`. Every other
+  // team-side in weeks 1-12 keeps special-teams recoveries out of `fum_rec`,
+  // so counting the muff here would cost more than it fixed. Left alone
+  // deliberately; it reads 1 low for Chicago in week 1 and nowhere else.
+  const drives = d?.drives;
+  const plays = [];
+  for (const dr of Array.isArray(drives?.previous) ? drives.previous : []) {
+    for (const p of Array.isArray(dr?.plays) ? dr.plays : []) plays.push(p);
+  }
+  for (const p of Array.isArray(drives?.current?.plays) ? drives.current.plays : []) plays.push(p);
+
+  // Gamebook team code -> this game's ESPN team id, for reading a recovering
+  // team out of the play text.
+  const byCode = new Map();
+  for (const t of Array.isArray(d?.header?.competitions?.[0]?.competitors)
+    ? d.header.competitions[0].competitors : []) {
+    const abbr = String(t?.team?.abbreviation ?? '').toUpperCase();
+    if (abbr) byCode.set(abbr, String(t?.team?.id ?? ''));
+  }
+  const teamForCode = (code) => byCode.get(code) || byCode.get(GAMEBOOK[code] || '') || null;
+
+  const fumRecBy = new Map();
+  const blkKickBy = new Map();
+  for (const p of plays) {
+    const tt = p?.type?.text || '';
+    const from = String(p?.start?.team?.id ?? '');
+    const live = liveText(String(p?.text || ''));
+
+    if (BLOCKED_KICK_TEXT.test(tt) || BLOCKED_CONVERSION.test(live)) {
+      const by = otherOf(from);
+      if (by) blkKickBy.set(by, (blkKickBy.get(by) || 0) + 1);
+    }
+
+    if (ST_PLAY_TEXT.test(tt)) continue;          // Sleeper: `def_st_fum_rec`
+    if (NO_PLAY.test(live)) continue;             // a penalty wiped the play out
+    if (KICK_OPENS_PLAY.test(live)) continue;     // a kick ESPN typed by its result
+    for (const by of recoveriesIn(live, from, ids, teamForCode)) {
+      fumRecBy.set(by, (fumRecBy.get(by) || 0) + 1);
+    }
+  }
+
+  // Both counts live only in the play-by-play, so a payload without one cannot
+  // be allowed to read as "no fumbles, no blocks" - that is a plausible number
+  // and it would never look wrong. It reads `null` instead, which the audit and
+  // the test both assert against.
+  const havePlays = plays.length > 0;
+  if (!havePlays && ids.length && !warnedNoPlays) {
+    warnedNoPlays = true;                    // once a session: a full slate would log 16 of these
+    console.warn('[espn] summary carries no play-by-play:'
+      + ' fumble recoveries and blocked kicks unknown for this game');
+  }
+
+  // A recovery is credited by the team code in the play text, so without both
+  // sides' abbreviations no recovery can be attributed to anybody - and the
+  // count would come out 0 for both teams, which is a perfectly ordinary
+  // number. Say so and read `null` instead. Blocked kicks do not depend on the
+  // codes, so they are unaffected.
+  const codedIds = new Set(byCode.values());
+  const haveCodes = ids.length > 0 && ids.every((id) => codedIds.has(id));
+  if (havePlays && !haveCodes && !warnedNoCodes) {
+    warnedNoCodes = true;
+    console.warn('[espn] summary header carries no team abbreviations:'
+      + ' fumble recoveries unknown for this game', { ids, coded: [...byCode.keys()] });
+  }
+
   const out = new Map();
   for (const tid of ids) {
-    const oppId = ids.find((x) => x !== tid);
+    const oppId = otherOf(tid);
     const opp = teamStats.get(oppId) || {};
     const acc = tally.get(tid) || { ints: 0, colDefTd: 0 };
 
@@ -522,7 +719,8 @@ export function teamDefence(d) {
       // parseFloat stops at the dash, so "3-37" reads as 3 sacks.
       sacks: num(opp.sacksYardsLost),
       ints: acc.ints,
-      fumRec: num(opp.fumblesLost),
+      fumRec: havePlays && haveCodes ? (fumRecBy.get(tid) || 0) : null,
+      blkKick: havePlays ? (blkKickBy.get(tid) || 0) : null,
       defTd: defTdOf(tid),
       safeties: safeties.get(tid) || 0,
       ptsAllowed: conceded,

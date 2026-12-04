@@ -964,18 +964,23 @@ On the slate above, none did.
 
 A D/ST is not an athlete and has no stat line, so it has to be assembled. There
 is no one place in the payload that holds it, and **every obvious shortcut is
-wrong**. Each of these was measured on **326 team-sides across Weeks 1-11 of
-2026** before being accepted or rejected, with every scoring play of Weeks 1-12
-surveyed for the vocabulary. The sample size is the point: a first pass used
-only the 10 defences someone in the league had started in Week 8, and three
-sources survived it by luck; a second used 64 team-sides from Weeks 8, 11 and 12
-and still missed five cases that only the full season exposes.
+wrong**. Each of these was measured on the **348 team-sides of Weeks 1-12 of
+2026 that had settled at the time** before being accepted or rejected, with every scoring play of the same
+window surveyed for the vocabulary. The sample size is the point, and this
+repo has now been caught by it three times: a first pass used only the 10
+defences someone in the league had started in Week 8, and three sources
+survived it by luck; a second used 64 team-sides from Weeks 8, 11 and 12 and
+still missed five cases; a third pair of rules read **576/576 on Weeks 12, 11
+and 8** and then failed **17 checks** the moment Weeks 1-11 were added, with
+every trap it had missed sitting in Weeks 1, 3, 5, 6 and 10. Measure on the
+whole season.
 
 | Count | Source | What was wrong with the obvious one |
 |---|---|---|
 | Sacks | the **opponent's** team-stat `sacksYardsLost`, whose first number is the count (`3-37` -> 3) | measured head to head over the season, the team line is right on **347 of 348** team-sides and the summed player rows on **342**. T.J. Watt's Week 12 strip-sack is the clean case: his own row reads `sacks: 0` while Denver's team line reads `3-37`, and Sleeper credited Pittsburgh with 3. The player sum agreed on all 10 of the Week 8 starters, which is why it shipped. The one case the team line loses is ESPN contradicting itself — see the gaps below |
 | Interceptions | the `interceptions` group, summed | - |
-| Fumble recoveries | the **opponent's** team-stat `fumblesLost` - **and this one is still wrong**, see below | summing the team's own `fumblesRecovered` disagreed on **3 of 10** team-sides (GB 2 vs 1, TEN 3 vs 1, DAL 3 vs 1): it counts a player falling on his own team's fumble, which is not a takeaway |
+| Fumble recoveries | **walk the play's own text**, tracking which side holds the ball, and credit a recovery only when the recovering side is not the side that fumbled | **347 of 348**, and nothing cheaper survives the season. The opponent's team-stat `fumblesLost`, which this replaces, reads **323**: it counts fumbles recovered on special teams, which Sleeper books as the separate `def_st_fum_rec`. Summing the team's own `fumblesRecovered` counts a player falling on his own team's fumble, which is most fumbles. ESPN's `type.text` reads **342** and "possession changed" reads **343** — see [Why a fumble recovery has to be read as a sentence](#why-a-fumble-recovery-has-to-be-read-as-a-sentence) |
+| Blocked kicks | the play **type**, credited to the side that did not have the ball — **plus** the blocked conversion, which ESPN gives no play of its own | **348 of 348**. `Blocked Field Goal`, `Blocked Punt` and `Blocked Punt Touchdown` are typed plays, but a blocked **extra point** is written into the *text of the touchdown play before it*, typed `Passing Touchdown` or `Rushing Touchdown`, in two wordings: `extra point is Blocked (D.Odeyingbo)` and, once, `(Ryan Fitzgerald PAT blocked)`. Four of the 17 blocks in Weeks 1-12 are these, so the play type alone reads **344** and is 2 points low on each. `Illegal Block Above the Waist`, `Chop Block` and `Low Block` are penalties, and far more common than real blocks |
 | Defensive TDs | the **intersection** of a closed type list and the per-player `defensiveTouchdowns` column — `min(list, column)` | every single source fails on its own. The team-stat `defensiveTouchdowns`: **LV reads 2 having scored none**, its only non-offensive score a 95-yard kickoff return. The player column: it counts that same kickoff return, and PHI's blocked punt in Week 12, as defensive. The play's descriptions: they count a Dallas **tight end** recovering his own offence's fumble in the end zone in Week 8, typed `Fumble Return Touchdown`, which Sleeper scores for nobody's defence. The list knows what kind of score it was; the column knows a defender scored it. **Subtracting** returns from the column instead — which this repo shipped briefly — is not a 1:1 pairing: 3 of the 7 return touchdowns in Weeks 1-12 were scored by a pure returner who is in **no defensive group at all**, so the column never counted them, and a team with such a return *and* a real defensive touchdown would have had the real one silently cancelled |
 | Safeties | `scoringPlays`, by type `SF` **or** a play text ending "Safety" | they are in no stat group at all - the same reason field-goal distance comes from here. The text matters: a Week 2 safety was typed `Pass Incompletion` with no abbreviation, its play text reading simply "Team Safety". Missing it also overcharged the opponent by 2 |
 | Points allowed | the opponent's score, **minus 6 per defensive touchdown and 2 per safety, and nothing else** | the raw score disagreed on 5 of the first 64 team-sides measured. The subtraction is narrower than it looks: the conversion kick after a defensive touchdown still counts against the defence, so Denver read 15 against Pittsburgh's 27 rather than 13, and a special-teams return touchdown is charged in full - the Jets ate all 38 of Las Vegas's Week 8 points, Dylan Laube's 95-yard kickoff return among them. If the deductions ever exceed the score the code **warns and charges the raw score**: clamping to 0 would hand out `pts_allow_0`, worth +10 and the largest single item on the board |
@@ -994,17 +999,61 @@ fields is wrong somewhere, and differently**:
 | `text` | right every time one of the others was wrong | which is why it is matched **as well**, never instead |
 | `awayScore` / `homeScore` | cannot be mislabelled | so a play's point value is derived from the running score, and that is what decides "was this a touchdown" |
 
-With all of that, **sacks, interceptions, defensive touchdowns, safeties, points
-allowed and yards allowed agree with Sleeper across Weeks 1-11** - **2,543 of
-2,608 checks exact over 326 team-sides**, and every one of the 65 misses is one
-of the three open gaps below rather than a count in the table. Defensive
-touchdowns, safeties and points allowed are **326/326**.
+With all of that, **every count a defence has agrees with Sleeper across Weeks
+1-12** - **3,128 of 3,132 checks exact over the 348 team-sides settled when
+the rules were fitted, and 3,218 of 3,222 when re-run on 2026-12-03 over the
+358 settled by then**. The denominator grows as games settle, so the number to
+hold the rules to is the four misses, not the ratio. The four misses
+are two team-sides, and both are upstream rather than a count in the table:
+Sleeper booking one muffed punt twice, and ESPN contradicting its own sack
+numbers. See [the two that are left](#the-two-that-are-left). Defensive
+touchdowns, safeties, points allowed and blocked kicks are **348/348**.
 
-The nine games that carry every trap are frozen as fixtures in
+The 26 games that carry every trap are frozen as fixtures in
 `tools/defence-fixtures.mjs`, each paired with the counts Sleeper's own weekly
-stats file awarded, and asserted by `tools/defence-test.mjs` in CI (158 checks).
-Every source was mutation-tested: change any one of them, or drop either
-description, or loosen the point-value gate, and the suite goes red.
+stats file awarded, and asserted by `tools/defence-test.mjs` in CI (568
+checks). Every source was mutation-tested: 18 mutations, 16 of which the suite
+catches. The two it does not are provably equivalent — they reset bookkeeping
+whose only observable effect needs a play carrying one fumble and two
+recoveries, which cannot happen. Four of the traps no real game in Weeks 1-12
+discriminates (a fumble after a blocked kick, the `ARZ` and `CLV` gamebook
+codes, an unknown code, and a payload with no abbreviations) are asserted
+against synthetic payloads built from the exact wording ESPN uses.
+
+### Why a fumble recovery has to be read as a sentence
+
+Every cheaper source fails, and each fails in a way that reads perfectly fine
+on screen. The one that forces the whole approach: **a play can carry more than
+one fumble, and ESPN types the whole play from the last of them.** Houston in
+Week 3 took the ball off a sacked Daniel Jones and then fumbled it straight
+back to itself; the play is typed `Fumble Recovery (Own)` and the recovery
+Sleeper credits is the one in the middle of the text. So trusting the type
+loses a real takeaway, and vetoing the type loses it too.
+
+Possession is no better. It changes on a punt and after an interception **by
+design**, so Detroit recovering its own punt-return fumble in Week 5 looked
+like a Detroit takeaway, and Las Vegas recovering its own interceptor's fumble
+in Week 3 added a fourth recovery to its three. And `end.team.id` is sometimes
+simply wrong: in Week 10 it says the Rams on a fumble whose own text reads
+`recovered by ARZ-T.McBride`, Arizona recovering its own ball.
+
+Three things the walk has to honour or it counts plays that never happened:
+
+- **`- No Play`.** A penalty enforced that way wipes the play out, recovery
+  included. Denver in Week 2 and Dallas in Week 7 each had one; Sleeper credits
+  neither.
+- **`the play was REVERSED.`** Text after the marker replaces everything before
+  it. The slice has to land **past** the marker, not on it — landing on it
+  leaves the sentence starting "was REVERSED.J.Scott punts", so a reversed punt
+  return stops looking like a punt and gets counted as a defensive takeaway.
+- **A play whose text opens with a kick is special teams** whatever ESPN typed
+  it, because Sleeper books those as `def_st_fum_rec`.
+
+And the recovering team is named in the text with the **gamebook's** own codes,
+which are a third vocabulary: six of them match no ESPN abbreviation — `CLV`,
+`ARZ`, `BLT`, `HST`, `WAS`, and **`LA`** for the Rams. `LA` alone was worth two
+team-sides. Without both sides' codes resolvable the count reads `null`, never
+0, because a silent 0 is an ordinary-looking number nobody would question.
 
 `tools/defence-fixtures-gen.mjs` rebuilds that file from the live endpoints, so
 the only frozen real data in the repo has a way back. It reproduces the
@@ -1034,20 +1083,25 @@ Every leaders category other than fantasy points and touchdowns reads a
 skill-position stat line, so a defence scores 0 there and drops off those boards
 on its own.
 
-Three gaps remain, all measured across Weeks 1-11, none with a source yet. The
-Leaders board names the first two under the DEF board rather than quietly
-reading low:
+### The two that are left
 
-- **Blocked kicks are uncounted.** `blk_kick` is worth 2 and a block is in no
-  stat group - it is not even a scoring play unless it is returned for one.
-  **15 team-sides** in Weeks 1-11 read 2 low because of it.
-- **Fumble recoveries are overcounted.** The opponent's `fumblesLost` includes
-  fumbles recovered on **special teams**, which Sleeper books as the separate
-  `def_st_fum_rec` and full-PPR defaults do not score at all. **25 team-sides**
-  in Weeks 1-11: CAR read 2 against Sleeper's 1 in Week 8, ATL 1 against 0, PIT
-  1 against 0 in Week 11, CAR 3 against 1. `defence-test.mjs` deliberately does
-  not assert this count against Sleeper, because the source is known to be wrong
-  rather than verified.
+The blocked-kick and fumble-recovery gaps that used to be here are closed, and
+both counts are now asserted against Sleeper rather than excluded. Two
+disagreements remain over Weeks 1-12, and **neither is a missing source** -
+both are upstream, and together they are the audit's 4 failures. What the
+Leaders board still names under the DEF board is the special-teams side of the
+slot (`def_st_fum_rec`, `def_st_td`, `def_st_ff`, `blk_kick_ret_td`), which
+full-PPR defaults do not score at all.
+
+- **One fumble recovery Sleeper itself counted twice.** Chicago's only Week 1
+  recovery was a muffed punt - `Ji.Horn MUFFS catch, RECOVERED by CHI-K.Davis`
+  - and Sleeper booked that single event under **both** `fum_rec` and
+  `def_st_fum_rec`. Every other team-side in Weeks 1-12 keeps special-teams
+  recoveries out of `fum_rec`: a dozen of them read `def_st_fum_rec` 1 with
+  `fum_rec` 0. Counting the muff would break all of those to fix this one, so
+  it is left alone deliberately - 1 low for Chicago in Week 1 and nowhere else.
+  `defence-test.mjs` asserts it **both ways round**, so if Sleeper ever
+  corrects the row the test fails and says so rather than quietly agreeing.
 - **One sack disagreement that is ESPN contradicting itself.** In Week 2 its
   Atlanta team line read `3-16` while its own Atlanta player rows summed to 2,
   and Sleeper credited Carolina with 2. Nothing in either field distinguishes
@@ -1622,11 +1676,12 @@ new plays are announced without stealing focus.
   site, the toggle refuses to turn on and says so; the grant has to be made in
   the browser's own site settings.
 - **Audio needs one click first.** Browsers block WebAudio until a user gesture.
-- **A team defence misses blocked kicks, and overcounts fumble recoveries made
-  on special teams.** Everything else matches Sleeper across Weeks 1-11 - 2,543
-  of 2,608 checks over 326 team-sides - and these two account for 40 of the 65
-  misses, with no source yet. One further miss is ESPN contradicting its own
-  sack numbers. See [Team defences](#team-defences).
+- **Two team defence counts in Weeks 1-12 disagree with Sleeper, and both are
+  upstream.** Everything else matches - 3,218 of 3,222 checks over 358
+  team-sides, re-measured 2026-12-03 - and the two are Sleeper booking one Week 1 muffed punt under
+  both `fum_rec` and `def_st_fum_rec`, and ESPN contradicting its own Week 2
+  sack numbers. Neither is a missing source. See
+  [Team defences](#team-defences).
 - **Live fantasy points run slightly ahead of Sleeper's.** The box score updates
   before Sleeper's tally does. The two agree exactly once a game is final.
 - **The season table shows the top 400 rows of any sort.** 835 players at eight

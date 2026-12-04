@@ -49,6 +49,30 @@ const GAMES = [
   ['401872941', 2, 'LAC @ LV 14-26: a safety ESPN typed `Pass Incompletion` with no abbreviation, its play text reading "Team Safety". Costs LV the safety and LAC 2 points allowed'],
   ['401872955', 3, 'WSH @ SEA: a plain PASSING touchdown ESPN also typed `Fumble Recovery (Own)` - the same bogus type text as the SF game above, meaning something completely different. Must NOT count as a defensive touchdown'],
   ['401872959', 3, 'TB @ MIN: an 86-yard punt return touchdown scored by a pure returner who is in NO defensive group, so the column never counted it. Subtracting returns from the column over-subtracts here'],
+
+  // The games the weeks 1-12 re-measurement of fumble recoveries and blocked
+  // kicks turned up. Each one breaks a rule that passed on weeks 8, 11 and 12
+  // alone, which is why the window had to be the whole season.
+  ['401872661', 1, 'CHI @ CAR 59-37: a blocked EXTRA POINT, which ESPN gives no play of its own - it is written into the text of the `Passing Touchdown` before it ("R.Fitzgerald extra point is Blocked (D.Odeyingbo)"), so the `Blocked ...` play type alone reads 2 points low. Also the one count in weeks 1-12 that no rule here gets right: Chicago recovered a single fumble, a muffed punt, and Sleeper booked that one event under BOTH fum_rec and def_st_fum_rec'],
+  ['401873018', 7, 'TB @ CAR: the OTHER wording for a blocked conversion - "(Ryan Fitzgerald PAT blocked)", inside the parentheses of a `Passing Touchdown`, where the other three in this file read "extra point is Blocked". One wording alone misses this block and its 2 points'],
+  ['401872951', 3, 'HOU @ IND: a play carrying TWO fumbles - Houston takes the ball off a sacked Daniel Jones, then fumbles it back to itself - which ESPN types `Fumble Recovery (Own)` from the LAST of them. The recovery Sleeper credits is the one in the middle of the text, so no single type field can be read for it. Also a kickoff recovery that was REVERSED'],
+  ['401872991', 5, 'DET @ ARI: Detroit recovers its OWN punt-return fumble while possession changes ARI -> DET because of the punt, so "possession changed" credits a takeaway that never happened. Sleeper gives Detroit nothing'],
+  ['401872961', 3, 'LV @ NO: the same trap one step on - Las Vegas intercepts, the interceptor fumbles, and Las Vegas recovers its own ball, with possession reading NO -> LV off the interception. Plus a blocked extra point and two `Sack Opp Fumble Recovery` plays that DO count'],
+  ['401872940', 2, 'JAX @ DEN: a Denver recovery wiped out by a penalty enforced as "- No Play". Sleeper credits it to nobody, and both teams end the game on zero fumble recoveries'],
+  ['401873006', 6, 'LAC @ KC: a punt-return fumble first ruled recovered by KC and then REVERSED to the Chargers. The text before the reversal has to be discarded, and the corrected narrative still opens with a punt, so Sleeper books it def_st_fum_rec and neither defence scores it'],
+  ['401873043', 9, 'LAR @ WSH: the gamebook writes the Rams as `LA`, which matches no ESPN abbreviation. Without that alias the recovering team cannot be resolved and two Rams recoveries vanish'],
+  ['401873061', 10, 'LAR @ ARI: the `end.team.id` ESPN itself reports says `end.team.id` says LAR on a fumble its play text says Arizona recovered itself ("recovered by ARZ-T.McBride"). Possession alone credits the Rams a takeaway Sleeper gives nobody'],
+
+  // Games that pin the two play-by-play counts down on weeks 8, 11 and 12,
+  // including the cases where the rule must NOT fire.
+  ['401873036', 8, 'CHI @ SEA: a `Blocked Field Goal`, the typed blocked-kick path. Every other block in this file is a blocked conversion written into a touchdown play, so without this game the play type itself is untested'],
+  ['401873066', 11, 'IND @ HOU: a second `Blocked Field Goal`, in a different week, so the typed path is not resting on one payload'],
+  ['401873023', 8, 'CAR @ GB: the CONTRAST to Chicago week 1 - Carolina recovers a muffed punt and Sleeper books it as def_st_fum_rec ONLY, leaving fum_rec to the one real takeaway. This is what the normal case looks like, and it is why counting the muff would break more than it fixes'],
+  ['401873068', 11, 'BAL @ CAR: a `Muffed Punt Recovery (Opponent)` alongside a real takeaway, the same split again - the special-teams recovery must stay out of fum_rec'],
+  ['401873076', 11, 'PIT @ PHI: a special-teams recovery and NOTHING else - Pittsburgh reads def_st_fum_rec 1, fum_rec 0. Note the id looks like a week-12 game and is week 11'],
+  ['401873026', 8, 'BAL @ BUF: two recoveries for one side in one game, a `Sack Opp Fumble Recovery` and an opponent recovery, so the count is not just a boolean'],
+  ['401873025', 8, 'ATL @ TB: a game where NOTHING counts - a `Fumble Recovery (Own)` and a fumble that went out of bounds, both sides on zero. The case a rule that fires too eagerly fails'],
+  ['401873082', 12, 'KC @ BUF: the same, a week later - a `Fumble Recovery (Own)` and no takeaway for either side'],
 ];
 
 // Sleeper and ESPN disagree on three abbreviations. Getting this wrong does
@@ -63,7 +87,12 @@ const ALIAS = {
 
 // Every key a team defence can score on, so the file serves both the counts
 // read off the box score and the two read off the play-by-play.
-const TRUTH_KEYS = ['sack', 'int', 'fum_rec', 'def_td', 'safe', 'blk_kick', 'pts_allow', 'yds_allow'];
+// `def_st_fum_rec` is not scored by the defaults and nothing reads it for
+// points. It is frozen anyway because it is what distinguishes a recovery on
+// special teams from a defensive takeaway, and one week-1 team-week where
+// Sleeper set both keys for the same event is asserted against it.
+const TRUTH_KEYS = ['sack', 'int', 'fum_rec', 'def_td', 'safe', 'blk_kick', 'pts_allow', 'yds_allow',
+  'def_st_fum_rec'];
 
 // The three player columns that are summed. Zero rows cannot change a sum, so
 // they are dropped; names ride along for readability and nothing reads them.
@@ -145,11 +174,11 @@ const reducePlay = (p) => ({
 // It also makes `--drives` self-enforcing: once `teamDefence()` counts fumble
 // recoveries and blocked kicks off the play-by-play, a reduction without the
 // drives will not match the full summary, and this guard stops it rather than
-// freezing a file that reads "no fumbles, no blocks" for nine real games.
+// freezing a file that reads "no fumbles, no blocks" for 26 real games.
 //
 // What it does NOT cover, measured rather than assumed: dropping each play's
 // running `awayScore`/`homeScore` from the reduction passes this guard. That
-// is a true statement about these nine games, not a hole - `teamDefence()`
+// is a true statement about these 26 games, not a hole - `teamDefence()`
 // falls back to the descriptions when a play carries no score, and on every
 // real game here the fallback reaches the same counts. The score only changes
 // an answer on a 2-point conversion typed as a touchdown, and the one case of
@@ -224,7 +253,14 @@ for (const [id, week, why] of games) {
   const payload = {
     header: {
       competitions: [{
-        competitors: competitors.map((c) => ({ team: { id: str(c?.team?.id) }, score: c?.score })),
+        // The abbreviation rides along because a fumble recovery is credited
+        // by the team code written in the play text, and `teamDefence()`
+        // resolves that code against this list. Without it the count reads
+        // `null` for every team - which the equivalence guard below catches.
+        competitors: competitors.map((c) => ({
+          team: { id: str(c?.team?.id), abbreviation: c?.team?.abbreviation },
+          score: c?.score,
+        })),
       }],
     },
     scoringPlays: (d?.scoringPlays || []).map((p) => ({
