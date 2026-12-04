@@ -537,11 +537,45 @@ function placeFilters() {
   const headerSlot = document.querySelector('.hdr-right');
   if (!filters || !chips || !headerSlot) return;
 
-  if (PHONE.matches) {
+  // The new look keeps the filter beside the chips on a desktop too, over the
+  // feed it filters, rather than in the header.
+  if (PHONE.matches || isNewLook()) {
     if (filters.parentElement !== chips) chips.prepend(filters);
   } else if (filters.parentElement !== headerSlot) {
     headerSlot.prepend(filters);
   }
+}
+
+/* ---------- look: new (app-v2.css) or classic ---------- */
+
+// The class goes on <html> so it is already set by the inline script in
+// index.html before the first paint; this keeps it in step with the setting.
+function isNewLook() {
+  return document.documentElement.classList.contains('ui-v2');
+}
+
+// The new header is taller than --header-h and changes height as it wraps.
+// The slide-over panel and the start/sit popover are placed from that
+// variable, so in the new look it follows the header's real height.
+let headerObserver = null;
+function syncHeaderHeight() {
+  const root = document.documentElement;
+  const header = document.querySelector('header');
+  if (!header) return;
+  const set = () => {
+    if (isNewLook()) root.style.setProperty('--header-h', `${header.offsetHeight}px`);
+    else root.style.removeProperty('--header-h');
+  };
+  set();
+  if (!headerObserver && typeof ResizeObserver !== 'undefined') {
+    headerObserver = new ResizeObserver(set);
+    headerObserver.observe(header);
+  }
+}
+
+function applyLook() {
+  document.documentElement.classList.toggle('ui-v2', !state.settings.classic);
+  syncHeaderHeight();
 }
 
 let wasPhone = null;
@@ -698,6 +732,14 @@ function wireSettings() {
     state.settings[key] = next;
     saveSettings();
     renderToggles();
+    if (key === 'classic') {
+      applyLook();
+      // Moves the filter between header and chip row. Not part of
+      // applyLook(): at boot the chip row is rebuilt by feed.wire(), which
+      // would delete a filter moved into it before then.
+      applyLayout();
+      matchup.render();
+    }
   });
 
   $('#set-reset').addEventListener('click', () => {
@@ -779,6 +821,7 @@ function wireKeys() {
 
 async function boot() {
   loadSettings();
+  applyLook();
   parseUrl();
   feed.wire();
   rail.wire();

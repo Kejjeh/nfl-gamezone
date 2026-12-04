@@ -13,7 +13,7 @@
 
 const VERSION = 'gz-v1';
 const SHELL = [
-  './', './index.html', './app.css', './manifest.json',
+  './', './index.html', './app.css', './app-v2.css', './manifest.json',
   './js/main.js', './js/config.js', './js/state.js', './js/store.js',
   './js/espn.js', './js/sleeper.js', './js/bridge.js', './js/feed.js',
   './js/rail.js', './js/matchup.js', './js/alerts.js', './js/boxscore.js',

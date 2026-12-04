@@ -94,7 +94,9 @@ export const state = {
   // athleteId follows one player across every game; athleteName is kept only
   // so the chip can name them without a lookup.
   filters: { mode: 'all', gameId: null, types: new Set(), athleteId: null, athleteName: null },
-  settings: { sound: true, visual: true, notify: false },
+  // classic: the pre-2026-11-30 look. Off means the new look (app-v2.css);
+  // index.html reads it before first paint so the page never flashes.
+  settings: { sound: true, visual: true, notify: false, classic: false },
 
   primed: false,           // suppress alerts until the backlog is ingested
   status: { scoreboard: null, plays: null, sleeper: null, lastUpdate: 0, errors: 0 },

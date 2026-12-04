@@ -87,6 +87,7 @@ export function render() {
   const pct = fc?.result
     ? Math.round(fc.result.p * 100)
     : (total > 0 ? Math.round((me / total) * 100) : 50);
+  if (fc?.result) recordWin(fc);
 
   el.innerHTML = `
     <div class="mu">
@@ -100,6 +101,7 @@ export function render() {
       <div class="mu-mid">
         <div class="mu-bar"><i style="width:${pct}%"></i></div>
         ${fc ? captionHtml(fc) : ''}
+        ${fc?.result ? sparkHtml() : ''}
       </div>
       ${fc?.result ? startSitButton(fc) : ''}
       ${fc ? previewButton() : ''}
@@ -116,6 +118,74 @@ export function render() {
   if (fc?.result) notifyHoles(fc.holes);
   renderPopover(fc);
   renderPreview(fc);
+}
+
+/* ---------- win chance through the day (new look only) ---------- */
+
+// Every render already computes P(win); this keeps a thinned history of it
+// per league, roster and week so the new header can draw the day as a line.
+// Only live and settled readings are kept: before kickoff the forecast is
+// barely better than a coin flip (CLAUDE.md), and a line drawn from those
+// would look like information. Nothing is fetched and nothing is recomputed.
+const HIST_MAX = 400;          // a full Sunday at one point a minute
+const HIST_MIN_GAP = 60e3;     // ...unless the chance moves a whole point
+const HIST_TTL = 10 * 24 * 3600 * 1000;
+
+function histKey() {
+  const s = state.sleeper;
+  return `wpHist:${SEASON}:${state.seasonType}:${state.week}:${s.leagueId}:${s.myRosterId}`;
+}
+
+let hist = { key: null, pts: [] };
+
+function loadHist() {
+  const key = histKey();
+  if (hist.key !== key) {
+    const saved = store.get(key);
+    hist = { key, pts: Array.isArray(saved) ? saved.filter((x) => Array.isArray(x) && x.length === 2) : [] };
+  }
+  return hist.pts;
+}
+
+function recordWin(fc) {
+  if (fc.phase === 'pre') return;
+  const pts = loadHist();
+  const p = Math.round(fc.result.p * 1000) / 1000;
+  if (!Number.isFinite(p)) return;
+  const now = Date.now();
+  const last = pts[pts.length - 1];
+  if (last && now - last[0] < HIST_MIN_GAP && Math.abs(last[1] - p) < 0.01) return;
+  pts.push([now, p]);
+  if (pts.length > HIST_MAX) pts.splice(0, pts.length - HIST_MAX);
+  store.set(hist.key, pts, HIST_TTL);
+}
+
+function sparkHtml() {
+  if (!document.documentElement.classList.contains('ui-v2')) return '';
+  const pts = loadHist();
+  if (pts.length < 2) return '';
+  const W = 300, H = 44, pad = 3;
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+  const span = Math.max(1, t1 - t0);
+  const xy = pts.map(([t, p]) => [
+    ((t - t0) / span) * (W - 2 * pad) + pad,
+    H - pad - p * (H - 2 * pad),
+  ]);
+  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+  const area = `${line} L${xy[xy.length - 1][0].toFixed(1)} ${H} L${xy[0][0].toFixed(1)} ${H} Z`;
+  const mid = (H / 2).toFixed(1);
+  const fmt = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const pc = (p) => `${Math.min(99, Math.max(1, Math.round(p * 100)))}%`;
+  const label = `Your win chance: ${pc(pts[0][1])} at ${fmt(t0)}, ${pc(pts[pts.length - 1][1])} now`;
+  return `<svg class="mu-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(label)}">`
+    + `<title>${escapeHtml(label)}</title>`
+    // The dashed line is 50%. Colours go in style, not presentation
+    // attributes, so var() resolves everywhere. No end dot: the SVG stretches
+    // to the column (preserveAspectRatio none), which would squash a circle.
+    + `<line x1="0" y1="${mid}" x2="${W}" y2="${mid}" style="stroke:rgba(255,255,255,0.16)" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"></line>`
+    + `<path d="${area}" style="fill:color-mix(in srgb, var(--mine) 12%, transparent)"></path>`
+    + `<path d="${line}" style="fill:none;stroke:var(--mine)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>`
+    + '</svg>';
 }
 
 /* ---------- win probability ---------- */
