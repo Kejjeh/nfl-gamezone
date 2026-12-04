@@ -44,7 +44,7 @@ jobs:
       - name: Season scoring tests (offline)
         run: node tools/season-test.mjs
 
-      # Also offline: frozen fragments of nine real ESPN summaries, each paired
+      # Also offline: frozen fragments of 26 real ESPN summaries, each paired
       # with the counts Sleeper awarded the same team-week. Every source for a
       # team defence's six counts is wrong in some measurable way, and these
       # are the games that prove which one to use.
