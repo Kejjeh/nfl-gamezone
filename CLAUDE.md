@@ -24,13 +24,14 @@ node tools/playoffs-test.mjs                    # playoff odds; offline, fixed s
 node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
 node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
 node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 67 passed, 0 failed
+node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
-npm test                                        # runs all nine
+npm test                                        # runs all ten
 ```
 
-- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs` and `defvpos-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
+- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs` and `boxscore-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs`, `winprob-test.mjs` and `defvpos-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
@@ -76,6 +77,16 @@ npm test                                        # runs all nine
 - **The matchup total is never computed here.** Sleeper's `matchups` numbers are truth. Only the
   leaders board computes points (`scoring.js`), and Diagnostics checks that against Sleeper.
   Final games must read `N/N exact`; live games lag by one play and that is expected.
+- **The leaders board is rescored when the league's rules land.** Box scores
+  usually arrive before the league, so the first table is scored under the
+  full-PPR defaults. `boxscore.rescoreIfRulesChanged()` (called from
+  `connectSleeper()`) rebuilds it if `scoring.rules()` changed since the last
+  build. Without it a half-PPR league read `3/11 exact` in Diagnostics, every
+  miss half a point per catch high (2026-12-04). `boxscore-test.mjs` pins it.
+- **A local preview can run a stale module.** The browser caches `js/*.js`
+  from `python -m http.server`, and a plain reload kept serving the old
+  `boxscore.js` after an edit. Check the new export exists in the page, or
+  fetch the changed files with `{cache: 'reload'}` before reloading.
 - **Do not bridge players on Sleeper's `espn_id`.** It is null for about 74% of players
   (Ja'Marr Chase among them). If Diagnostics names an unlinked starter, add a case to the
   name index in `bridge.js`.

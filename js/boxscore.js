@@ -109,7 +109,24 @@ export function rebuildPlayerTable() {
   addDefences(table);
 
   state.playerStats = table;
+  scoredUnder = rulesKey();
   return table;
+}
+
+// The rules the table was last scored under. Box scores usually land before
+// the league does, so the first table is scored under the full-PPR defaults;
+// a half-PPR league then read half a point per catch high on the leaders
+// board and in Diagnostics (3/11 exact) until something rebuilt it.
+let scoredUnder = null;
+const rulesKey = () => JSON.stringify(scoring.rules());
+
+// Rescore the table if the scoring rules changed since it was built - a league
+// connecting after the box scores, or a switch to another league. Returns
+// whether it rebuilt, so a caller knows to redraw.
+export function rescoreIfRulesChanged() {
+  if (scoredUnder === null || rulesKey() === scoredUnder) return false;
+  rebuildPlayerTable();
+  return true;
 }
 
 // Two-point conversions carry names, not athlete ids - exactly like field-goal
