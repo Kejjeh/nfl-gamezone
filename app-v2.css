@@ -358,3 +358,63 @@ html.ui-v2 .switch[aria-pressed="true"] { background: var(--mine); }
     html.ui-v2 #panel { margin: 0; border-radius: 0; border-width: 0 0 0 1px; }
   }
 }
+
+/* ------------------------------------------------- phone, held upright -- */
+/* On a phone the hero used to stay one row: two names, two scores, the bar,
+   its caption and two buttons in 375px, so every piece of text was cut to an
+   ellipsis ("Maye God F...", "9 to pla..."). Held upright there is height to
+   spare, so it stacks: the two sides over the bar, the forecast in full
+   under it, the two buttons below that. Sideways (max-height 500px) keeps the
+   classic one-row strip, where height is what is short.
+
+   This query is the upright HALF of the phone query in app.css and main.js
+   (max-width 700px, but not the short-and-wide case), so it never overlaps
+   the desktop query above. Change it with them. */
+@media (max-width: 700px) and (min-height: 501px) {
+  html.ui-v2 .mu {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "me  me  them them"
+      "mid mid mid  mid"
+      ".   ss  pv   .";
+    align-items: end;
+    column-gap: var(--s2);
+    row-gap: var(--s2);
+    overflow: visible;
+  }
+  html.ui-v2 .mu > .mu-side:first-of-type { grid-area: me; }
+  html.ui-v2 .mu > .mu-mid { grid-area: mid; max-width: none; }
+  html.ui-v2 .mu > #mu-ss { grid-area: ss; }
+  html.ui-v2 .mu > #mu-pv { grid-area: pv; }
+  html.ui-v2 .mu > .mu-side:last-of-type {
+    grid-area: them;
+    align-items: flex-end;
+    text-align: right;
+    /* Points-then-name in the markup; reversed, both read name over points. */
+    flex-direction: column-reverse;
+  }
+  html.ui-v2 .mu-side { flex-direction: column; align-items: flex-start; gap: 0; min-width: 0; }
+  html.ui-v2 .mu-who { max-width: 100%; }
+  /* Names wrap onto a second line rather than lose their end. */
+  html.ui-v2 .mu-label {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    font-size: var(--t-xs);
+  }
+  html.ui-v2 .mu-left { white-space: normal; }
+  html.ui-v2 .mu-pts { font-size: 30px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
+  html.ui-v2 .mu-bar { height: 6px; border-radius: 3px; }
+  html.ui-v2 .mu-bar i { border-radius: 3px; }
+  html.ui-v2 .mu-wp,
+  html.ui-v2 .mu-most { white-space: normal; }
+  html.ui-v2 .mu-wp { font-size: var(--t-sm); color: var(--fg); }
+  /* There is room for the words now; the one-glyph forms were for one row. */
+  html.ui-v2 .mu-ss-long { display: inline; }
+  html.ui-v2 .mu-ss-short { display: none; }
+  html.ui-v2 .mu-ss { max-width: none; padding: 4px 10px; background: var(--surface-2); }
+}

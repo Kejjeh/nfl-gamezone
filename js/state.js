@@ -10,7 +10,7 @@ export const state = {
 
   sleeper: {
     username: null, userId: null, league: null, leagueId: null,
-    rosters: null, matchups: null, players: null,
+    rosters: null, matchups: null, players: null, teamless: null,
     myRosterId: null, oppRosterId: null,
     myPoints: null, oppPoints: null,
     myStarters: new Set(), oppStarters: new Set(),

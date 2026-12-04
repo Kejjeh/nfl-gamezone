@@ -33,25 +33,50 @@ export const getMatchups = (leagueId, week) => get(`/league/${leagueId}/matchups
 // The full dict is ~14.6 MB raw. Fetched once a day, in the background, and
 // immediately projected down to the four fields we need (~115 KB for ~2.7k
 // active players) so it fits comfortably in localStorage.
+//
+// The slim table keeps only players on a team, because it is also the bridge's
+// input and a teamless name would be one more candidate for a name-only match.
+// But a league can start a player with no team: Aaron Rodgers (id 96, active,
+// `team: null`) read "96" in Diagnostics and the matchup preview on
+// 2026-12-04. So active players with no team keep a name and a position in a
+// second, separate table (~6,700 players, every position, measured 2026-12-04) that only the name helpers read.
+export function slimPlayers(all) {
+  const slim = {};
+  const teamless = {};
+  for (const [id, p] of Object.entries(all || {})) {
+    if (!p) continue;
+    const name = p.full_name || `${p.first_name || ''} ${p.last_name || ''}`.trim();
+    if ((p.active && p.team) || p.position === 'DEF') {
+      slim[id] = [name, p.position || '', p.team || '', p.espn_id || null];
+    } else if (p.active && name) {
+      teamless[id] = [name, p.position || ''];
+    }
+  }
+  return { slim, teamless };
+}
+
 export async function loadPlayers() {
   const cached = store.get('sleeperPlayers');
-  if (cached) { state.sleeper.players = cached; return cached; }
-
-  const all = await get('/players/nfl');
-  const slim = {};
-  for (const [id, p] of Object.entries(all)) {
-    const keep = (p.active && p.team) || p.position === 'DEF';
-    if (!keep) continue;
-    const name = p.full_name || `${p.first_name || ''} ${p.last_name || ''}`.trim();
-    slim[id] = [name, p.position || '', p.team || '', p.espn_id || null];
+  const cachedTeamless = store.get('sleeperTeamless');
+  // Both or neither: a cache written before the teamless table existed has
+  // no partner, and refetching once is the only way to fill it.
+  if (cached && cachedTeamless) {
+    state.sleeper.players = cached;
+    state.sleeper.teamless = cachedTeamless;
+    return cached;
   }
+
+  const { slim, teamless } = slimPlayers(await get('/players/nfl'));
   store.set('sleeperPlayers', slim, TTL.sleeperPlayers);
+  store.set('sleeperTeamless', teamless, TTL.sleeperPlayers);
   state.sleeper.players = slim;
+  state.sleeper.teamless = teamless;
   return slim;
 }
 
-export const playerName = (id) => state.sleeper.players?.[id]?.[0] || String(id);
-export const playerPos = (id) => state.sleeper.players?.[id]?.[1] || '';
+const known = (id) => state.sleeper.players?.[id] || state.sleeper.teamless?.[id];
+export const playerName = (id) => known(id)?.[0] || String(id);
+export const playerPos = (id) => known(id)?.[1] || '';
 export const playerTeam = (id) => state.sleeper.players?.[id]?.[2] || '';
 
 /* ---------- league + live matchup ---------- */

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed and box-score scoring tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring and player-name tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -88,3 +88,8 @@ jobs:
       # (a half-PPR league read 3/11 exact until it was rescored).
       - name: Box-score scoring tests (offline)
         run: node tools/boxscore-test.mjs
+
+      # Offline: a starter with no NFL team (Aaron Rodgers, team null) must
+      # read by name, not by his Sleeper id.
+      - name: Player-name tests (offline)
+        run: node tools/names-test.mjs
