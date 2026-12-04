@@ -135,20 +135,20 @@ const normName = (s) => String(s || '')
 // teamDefence() - read that before changing this, because for each of these
 // counts the obvious source is the wrong one.
 //
-// Three known gaps, all measured, none with a source yet:
-//   - blocked kicks are not counted. A block is in no stat group and is not a
-//     scoring play unless it is returned for one. 15 team-sides in weeks 1-11
-//     read 2 low because of it (this league pays `blk_kick` 2).
-//   - fumble recoveries are OVERcounted: the opponent's `fumblesLost` includes
-//     recoveries made on special teams, which Sleeper books as the unscored
-//     `def_st_fum_rec`. 25 team-sides in weeks 1-11.
-//   - one sack disagreement that is ESPN contradicting itself, not a choice
-//     here: in week 2 its Atlanta team line read "3-16" while its own Atlanta
-//     player rows summed to 2, and Sleeper credited Carolina with 2. The team
-//     line is still the better source by a wide margin - 347 of 348 against
-//     the player sum's 342 - so it stays.
-// defenseGaps() names the first two so the panel can say so rather than
-// quietly reading low.
+// Two of the three gaps that measurement once recorded here are now closed.
+// Blocked kicks (15 team-sides in weeks 1-11 reading 2 low) and fumble
+// recoveries overcounted from the opponent's `fumblesLost` (25 team-sides) are
+// both counted off the play-by-play - see the block in teamDefence().
+//
+// One disagreement remains, and it is ESPN contradicting itself rather than a
+// choice here: in week 2 its Atlanta team line read "3-16" while its own
+// Atlanta player rows summed to 2, and Sleeper credited Carolina with 2. The
+// team line is still the better source by a wide margin - 347 of 348 against
+// the player sum's 342 - so it stays.
+//
+// What is still uncounted is the special-teams side of the DEF slot, which
+// full-PPR defaults do not score; defenseGaps() names those keys for a league
+// that does.
 export function defensePoints(def, r = rules()) {
   if (!def) return { pts: 0 };
 
@@ -180,35 +180,50 @@ export function defensePoints(def, r = rules()) {
   const sacks = num(def.sacks);
   const ints = num(def.ints);
   const fumRec = num(def.fumRec);
+  const blkKick = num(def.blkKick);
   const defTd = num(def.defTd);
   const safeties = num(def.safeties);
 
   const pts = sacks * (r.sack || 0)
     + ints * (r.int || 0)
     + fumRec * (r.fum_rec || 0)
+    + blkKick * (r.blk_kick || 0)
     + defTd * (r.def_td || 0)
     + safeties * (r.safe || 0)
     + bucket(def.ptsAllowed)
     + yardBucket(num(def.ydsAllowed));
 
+  // `fumRec` and `blkKick` are passed through rather than coerced: both come
+  // only from the play-by-play, and `teamDefence()` reads them as null when the
+  // payload carries none. A null that arrived here as 0 would be a plausible
+  // count nobody could spot, so it stays null for the harnesses to catch.
   return {
-    pts, sacks, ints, fumRec, defTd, safeties,
+    pts, sacks, ints, defTd, safeties,
+    fumRec: def.fumRec == null ? null : fumRec,
+    blkKick: def.blkKick == null ? null : blkKick,
     ptsAllowed: def.ptsAllowed, ydsAllowed: num(def.ydsAllowed),
   };
 }
 
-// What this league scores but the box score cannot see. Empty for most.
-// The counts a DEF total is known to get wrong against Sleeper, phrased for the
-// Leaders board so it says so rather than quietly reading off. Each is measured
-// across weeks 1-11 of 2026 and named in the README; only the ones this
-// league actually scores are listed, so a league that sets neither key gets no
-// note. One is an undercount and the other an overcount, which is why the
-// wording is per-gap rather than a shared "not counted".
+// What this league scores on a DEF but nothing here counts, phrased for the
+// Leaders board so it says so rather than quietly reading off. Only the keys
+// this league actually sets are listed, so a league on the full-PPR defaults
+// gets no note at all - they score none of these.
+//
+// Blocked kicks and special-teams fumble recoveries used to be on this list.
+// Both are now counted off the play-by-play; what remains is the rest of the
+// special-teams side of the DEF slot, which no source here reads.
+const DEF_UNCOUNTED = {
+  def_st_fum_rec: 'a fumble recovered on special teams',
+  def_st_td: 'a special-teams touchdown',
+  def_st_ff: 'a fumble forced on special teams',
+  blk_kick_ret_td: 'a blocked kick returned for a touchdown',
+};
+
 export function defenseGaps(r = rules()) {
-  const gaps = [];
-  if (r.blk_kick) gaps.push('a blocked kick is not counted - the box score does not report one');
-  if (r.fum_rec) gaps.push('a fumble recovered on special teams is counted as a defensive recovery');
-  return gaps;
+  return Object.entries(DEF_UNCOUNTED)
+    .filter(([k]) => r[k])
+    .map(([, label]) => `${label} is not counted`);
 }
 
 export function fgForRow(row, teamFgMade, kickingRowCount = 1) {

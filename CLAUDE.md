@@ -17,8 +17,8 @@ python -m http.server 8765              # serve; open http://localhost:8765 (fil
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 102 passed, 0 failed
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 179 passed, 0 failed
-node tools/defence-test.mjs                     # team-defence counting; offline. expect: 158 passed, 0 failed
-node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: 2543/2608 exact, 65 failed, all named gaps
+node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed
+node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
 node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 274 passed, 0 failed
 node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 80 passed, 0 failed
 node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
@@ -26,7 +26,7 @@ node tools/projacc-test.mjs                     # projection accuracy; offline. 
 node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 67 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
-node tools/defence-fixtures-gen.mjs             # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 9 games
+node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
 npm test                                        # runs all nine
 ```
 
@@ -34,7 +34,7 @@ npm test                                        # runs all nine
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs`, `winprob-test.mjs` and `defvpos-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
-- **`tools/defence-fixtures.mjs` is generated; never hand-edit it.** `tools/defence-fixtures-gen.mjs` rebuilds it, and a typed-in expectation asserts whatever was typed. It refuses to write a game whose reduced payload does not count the same as the whole ESPN summary - the subset of fields is chosen by hand, and a subset missing something `teamDefence()` reads would freeze a scenario ESPN never served, which the tests would then pass against. Run it only against completed games - Sleeper corrects a stat line for a while after a game ends. It emits the fields *both* defence sources need rather than only the ones today's `teamDefence()` reads, because two fixture files each reduced to their own field set cannot be merged, only regenerated. `--drives` adds the reduced play-by-play (74 KB -> ~950 KB, so it is opt-in); a game id on the command line takes its week, `401873023:8`, and the generator checks that week's ESPN scoreboard actually contains the game before using it. **Game ids are not ordered by week** - 401873076 looks like a week-12 id and is week 11 - and a wrong week pairs a real payload with another week's counts, which goes red on whichever assertion the two weeks disagree about, in some other game, pointing at a rule that was never broken.
+- **`tools/defence-fixtures.mjs` is generated; never hand-edit it.** `tools/defence-fixtures-gen.mjs` rebuilds it, and a typed-in expectation asserts whatever was typed. It refuses to write a game whose reduced payload does not count the same as the whole ESPN summary - the subset of fields is chosen by hand, and a subset missing something `teamDefence()` reads would freeze a scenario ESPN never served, which the tests would then pass against. Run it only against completed games - Sleeper corrects a stat line for a while after a game ends. It emits the fields *both* defence sources need rather than only the ones today's `teamDefence()` reads, because two fixture files each reduced to their own field set cannot be merged, only regenerated. `--drives` adds the reduced play-by-play, and is what the tracked set needs: 26 games come to ~2.4 MB against ~210 KB without it; a game id on the command line takes its week, `401873023:8`, and the generator checks that week's ESPN scoreboard actually contains the game before using it. **Game ids are not ordered by week** - 401873076 looks like a week-12 id and is week 11 - and a wrong week pairs a real payload with another week's counts, which goes red on whichever assertion the two weeks disagree about, in some other game, pointing at a rule that was never broken.
 - Every page load hits ESPN and Sleeper public endpoints (free, unauthenticated, about 6-7 KB/s on a full slate). Nothing costs money.
 
 ## Architecture map
@@ -52,7 +52,7 @@ npm test                                        # runs all nine
 | `js/feed.js` | cross-game merge, dedupe, filters, player follow, `tierOf()` play tiers, rendering |
 | `js/boxscore.js`, `js/scoring.js` | slate-wide stat table, leader ranking, fantasy points from box-score aggregates |
 | `tools/defence-test.mjs` | team-defence counting, against frozen real summaries paired with Sleeper's own counts (`tools/defence-fixtures.mjs`) |
-| `tools/defence-audit.mjs` | the same checks against a whole live slate; needs the network, so not in CI. The harness that found the Week 12 bug |
+| `tools/defence-audit.mjs` | the same checks against a whole live slate; needs the network, so not in CI. The harness that found the Week 12 bug, and later the 17 counts a three-week window had hidden |
 | `tools/defence-fixtures-gen.mjs` | rebuilds `defence-fixtures.mjs` from the live endpoints. The fixtures are the only frozen real data in the repo with no other way back; `--drives` adds the play-by-play a fumble recovery or a blocked kick is counted from |
 | `js/season.js`, `js/players.js` | season-long layer: Sleeper's weekly stat files scored under the league's settings, plus the lineup/free-pool helpers (`season.js`, tested by `tools/season-test.mjs`), and the full-window view - sortable table with ownership, Compare mode pairing your lineup against each slot's free agents, waiver alerts (strip + header badge, Sleeper trending adds as context), Bench (started vs best legal lineup per week), Luck (all-play vs actual record) and Trade (two sides on season per-game) (`players.js`). Shares no data path with the live feed - no ESPN, no bridge |
 | `js/winprob.js`, `js/winprob-consts.js` | live fantasy win probability: pure model (clock share, projections scored, normal CDF, per-starter swing) and the constants fitted in `Kejjeh/gridiron`. Tested by `tools/winprob-test.mjs` against held-out fixtures from that study; unmodified source constants kept at `docs/live_pwin_v1.json`. Also the pure pieces the header needs: `buildSide()` (lineup ids -> starters, reporting unprojected ones), `shareToCome()`, `phaseOf()` and `describe()` (the words), plus `eligible()` (roster slot -> positions), `lineupHoles()`, `startSit()` and `describeSwap()` for the header's start/sit popover. Drawn by `matchup.js` |
@@ -89,9 +89,16 @@ npm test                                        # runs all nine
   both misses QBs). 104 games measured; four text forms, successes always carry
   a name and failures never do, so requiring the name is the whole test.
 - **A team defence has six counts and for every one of them the obvious source
-  is wrong.** Measured against Sleeper on 326 team-sides across weeks 1-11 of
-  2026 (2,543 of 2,608 checks exact), with every scoring play of weeks 1-12
-  surveyed for the vocabulary. `teamDefence()` in `espn.js`, frozen by
+  is wrong.** Measured against Sleeper on the 348 team-sides of weeks 1-12 of
+  2026 that had settled when the rules were fitted (3,128 of 3,132 checks
+  exact), with every scoring play of the same window surveyed for the
+  vocabulary. Re-run on 2026-12-03, with ten more team-sides settled, it reads
+  3,218 of 3,222 and the same four misses. **Only the failure count is an
+  expectation** - exactly four, two team-sides, both named below - because the
+  denominator grows as games settle, and a ratio in a doc goes stale for that
+  alone. **Measure on the whole season, never on a few weeks:** rules that
+  read 576/576 on weeks 12, 11 and 8 alone failed 17 checks once weeks 1-11
+  were added, and the traps they had missed were in weeks 1, 3, 5, 6 and 10. `teamDefence()` in `espn.js`, frozen by
   `tools/defence-test.mjs`, re-measurable live with `tools/defence-audit.mjs`.
   - **A scoring play has two descriptions and ESPN mislabels both, differently.
     Read both; trust neither alone.** `type.abbreviation` is not a touchdown
@@ -136,16 +143,49 @@ npm test                                        # runs all nine
     group's `interceptionTouchdowns` - a pick-six is in both and that
     double-counts it). Safeties and defensive touchdowns are in no stat group
     at all, which is why the play list is the only source for them.
-- **Three defence gaps are open and measured, none with a source yet.** The
-  Leaders board names the first two rather than quietly reading low.
-  - `blk_kick` is **uncounted**: a block is in no stat group and is not a
-    scoring play unless it is returned for one. 15 team-sides in weeks 1-11.
-  - the opponent's `fumblesLost` **overcounts** recoveries, because it includes
-    ones made on special teams, which Sleeper books as `def_st_fum_rec` and the
-    defaults do not score. 25 team-sides in weeks 1-11, so
-    `defence-test.mjs` deliberately does **not** assert `fumRec` against
-    Sleeper - asserting a source known to be wrong would be worse than saying
-    so.
+  - **Fumble recoveries: walk the play's own text and track who holds the
+    ball.** 347/348. No stat column and no single play field survives the
+    season, because **a play can carry more than one fumble and ESPN types the
+    whole play from the LAST of them** - Houston in week 3 took the ball off a
+    sacked Daniel Jones and then fumbled it straight back to itself, and the
+    recovery Sleeper credits is the one in the middle of the text. So
+    `type.text` reads 342/348, and vetoing `Fumble Recovery (Own)` reads
+    344/348. Possession is no better (343/348): it changes on a punt and on an
+    interception by design, so Detroit recovering its own punt-return fumble in
+    week 5 looked like a takeaway, and in week 10 `end.team.id` said the Rams
+    on a fumble its own text says Arizona recovered itself. The opponent's
+    team-stat `fumblesLost`, which this replaces, reads 323/348. The walk needs
+    three things or it counts plays that never happened: text after
+    "the play was REVERSED." replaces everything before it (and the slice must
+    land PAST the marker, or a reversed punt return stops looking like a punt),
+    a penalty enforced as "- No Play" wipes the play out, and a play whose text
+    opens with a kick is special teams whatever ESPN typed it. **The gamebook
+    writes six team codes ESPN does not** - `CLV`, `ARZ`, `BLT`, `HST`, `WAS`
+    and `LA` for the Rams - and without both sides' codes resolvable the count
+    reads `null`, not 0.
+  - **Blocked kicks: the play type, plus the blocked conversion ESPN gives no
+    play of its own.** 348/348. `Blocked Field Goal`, `Blocked Punt` and
+    `Blocked Punt Touchdown` are typed plays; a blocked extra point is written
+    into the *text of the touchdown play before it*, typed `Passing Touchdown`
+    or `Rushing Touchdown`, in two wordings (`extra point is Blocked (...)`,
+    and once `(Ryan Fitzgerald PAT blocked)`). Four of the 17 blocks in weeks
+    1-12 are these, so the play type alone reads 344/348 and is 2 points low on
+    each. Note `Illegal Block Above the Waist`, `Chop Block` and `Low Block`
+    are penalties, and far more common than real blocks.
+- **Two disagreements remain over weeks 1-12, and neither is a missing
+  source.** Both are upstream, both are named, and together they are the
+  audit's 4 failures. The `blk_kick` and `fumblesLost` gaps that used to be
+  here are closed. What the Leaders board still names is the special-teams side
+  of the DEF slot (`def_st_fum_rec`, `def_st_td`, `def_st_ff`,
+  `blk_kick_ret_td`), which full-PPR defaults do not score at all.
+  - one **fumble recovery Sleeper itself counted twice**: Chicago's only week-1
+    recovery was a muffed punt, and Sleeper booked that single event under
+    **both** `fum_rec` and `def_st_fum_rec`. Every other team-side in weeks
+    1-12 keeps special-teams recoveries out of `fum_rec` - a dozen of them read
+    `def_st_fum_rec` 1 with `fum_rec` 0 - so counting the muff would break all
+    of those to fix this one. Left alone deliberately: 1 low for CHI in week 1
+    and nowhere else. `defence-test.mjs` asserts it **both ways round**, so a
+    Sleeper correction trips the test rather than passing unnoticed.
   - one **sack disagreement that is ESPN contradicting itself**: in week 2 its
     Atlanta team line read `"3-16"` while its own Atlanta player rows summed to
     2, and Sleeper credited Carolina with 2. Nothing in either field separates
@@ -158,8 +198,9 @@ npm test                                        # runs all nine
   as `def_td` where Sleeper books `def_st_td`: it is typed
   `Fumble Return Touchdown` with no special-teams word, and the recoverer is
   normally a defender, so both sources agree and both are wrong. None has
-  occurred in weeks 1-12. It is the same confusion as the `fumblesLost` gap,
-  one step further on.
+  occurred in weeks 1-12. The fumble-recovery side of the same confusion IS
+  handled - a recovery on a kick or a punt is kept out of `fum_rec` - but a
+  *touchdown* from one would still be booked `def_td`.
 - **League history matches managers by `user_id` (the roster's `owner_id`),
   never by team name or `roster_id`.** Measured across 20 finished public
   seasons: team names changed for 129 of 229 returning managers, the same
@@ -481,7 +522,7 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 |---|---|
 | A play is missing, a starter isn't flagged, Diagnostics shows a scoring mismatch on a final game, a poller stalls | `diagnosing-bugs` |
 | Changing `scoring.js`, `bridge.js`, `boxscore.js` or ESPN/Sleeper parsing, where a wrong number or a silently unlinked player looks fine on screen | `sop-fail-loud` |
-| Touching `teamDefence()` in `espn.js`, or any of a defence's counts | `sop-fail-loud`, then `defence-test.mjs` and `defence-audit.mjs` over weeks 1-11 - the 65 expected failures are the three named gaps and nothing else. Only settled weeks count: Sleeper was still correcting week 12 sack numbers between two runs minutes apart |
+| Touching `teamDefence()` in `espn.js`, or any of a defence's counts | `sop-fail-loud`, then `defence-test.mjs` and `defence-audit.mjs` over weeks 1-12 - the 4 expected failures are the two named upstream disagreements (CHI wk1 `fum_rec`, CAR wk2 `sack`) and nothing else. **Audit the whole season, not a few weeks**: rules that passed 576/576 on weeks 12/11/8 failed 17 checks over weeks 1-11. Only settled weeks count: Sleeper was still correcting week 12 sack numbers between two runs minutes apart |
 | Touching `history.js` (manager keys, bracket weeks, the cache shape) | `sop-fail-loud`, then `history-test.mjs` and `history-audit.mjs` on a few public league chains (never commit a league id) |
 | Touching the slip parser in `bets-core.js`, or adding a sportsbook format | `sop-parse-real-samples` |
 | Changing what ESPN or Sleeper endpoints are relied on, or the bridge's matching key | `sop-verify-upstream` |
