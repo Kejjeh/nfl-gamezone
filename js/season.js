@@ -398,7 +398,9 @@ export function positionsForSlot(slot, playerPos = null) {
 // points per game, and how much of a sample is enough before that counts as an
 // upgrade is the manager's call, not this code's.
 export function freeAgentsFor(rows, positions, { minGames = 1, limit = 12, by = 'ppg' } = {}) {
-  const out = rows.filter((r) => !r.owner && positions.has(r.pos) && r.games >= minGames);
+  // A free agent with no value on this basis (not projected) is not a
+  // candidate, rather than one ranked last.
+  const out = rows.filter((r) => !r.owner && positions.has(r.pos) && r.games >= minGames && r[by] != null);
   out.sort((a, b) => (b[by] ?? -1) - (a[by] ?? -1));
   return out.slice(0, limit);
 }
@@ -439,45 +441,47 @@ export function upgradeGap(mineRow, candidates, by = 'ppg') {
 
 /* ------------------------------------------------------- waiver alerts */
 
-// Free agents worth a claim: those whose season points per game beat the
-// weakest starter in any slot that could take them. The basis is exactly
-// Compare mode's - season per-game, `minGames` on the free agent only, an
-// empty slot or a starter with no stats row worth zero - so an alert never
-// disagrees with what Compare shows for the same slot. A tie is not an
-// upgrade. Each free agent is flagged once, against his weakest eligible
-// starter, biggest gap first.
+// Free agents worth a claim: those whose value beats the weakest starter in
+// any slot that could take them. The basis is exactly Compare mode's - the
+// row field `by` (players.js passes 'proj', Sleeper's rest-of-season points
+// per projected game, or 'ppg', season points per game, when no projection
+// can be had), `minGames` on the free agent only, an empty slot or a starter
+// with no value worth zero - so an alert never disagrees with what Compare
+// shows for the same slot. A tie is not an upgrade. Each free agent is
+// flagged once, against his weakest eligible starter, biggest gap first.
 //
 // starters: lineupFor()'s `starters` ([{ slot, id, row }]).
-export function waiverAlerts({ rows, starters, minGames = 1, trending = null }) {
+export function waiverAlerts({ rows, starters, minGames = 1, trending = null, by = 'ppg' }) {
   const seats = starters.map((s, index) => ({
     index,
     slot: s.slot,
     id: s.id ?? null,
     row: s.row ?? null,
-    ppg: s.row?.ppg ?? 0,
+    value: s.row?.[by] ?? 0,
     accept: positionsForSlot(s.slot),
   }));
   const out = [];
   for (const fa of rows) {
-    // A null ppg compared with `>` is false, which would hide him quietly;
-    // he has no games, so he cannot pass minGames anyway, but say it here.
-    if (fa.owner || fa.ppg == null || fa.games < minGames) continue;
+    // A null value compared with `>` is false, which would hide him quietly;
+    // skip him on purpose instead (no games, or nothing projected).
+    if (fa.owner || fa[by] == null || fa.games < minGames) continue;
     let weakest = null;
     for (const s of seats) {
       if (!s.accept.has(fa.pos)) continue;
-      if (!weakest || s.ppg < weakest.ppg) weakest = s;
+      if (!weakest || s.value < weakest.value) weakest = s;
     }
-    if (!weakest || !(fa.ppg > weakest.ppg)) continue;
+    if (!weakest || !(fa[by] > weakest.value)) continue;
     out.push({
       fa,
-      beats: { index: weakest.index, slot: weakest.slot, id: weakest.id, row: weakest.row, ppg: weakest.ppg },
-      gap: cents(fa.ppg - weakest.ppg),
+      value: fa[by],
+      beats: { index: weakest.index, slot: weakest.slot, id: weakest.id, row: weakest.row, value: weakest.value },
+      gap: cents(fa[by] - weakest.value),
       // Context, never a ranking input: Sleeper-wide adds say what other
       // leagues are doing, not what this player will score here.
       trending: trending?.get(String(fa.id))?.rank ?? null,
     });
   }
-  out.sort((a, b) => b.gap - a.gap || b.fa.ppg - a.fa.ppg || String(a.fa.id).localeCompare(String(b.fa.id)));
+  out.sort((a, b) => b.gap - a.gap || b.value - a.value || String(a.fa.id).localeCompare(String(b.fa.id)));
   return out;
 }
 
@@ -743,15 +747,18 @@ export function allPlay(weeks) {
 // `short` rather than dropped, since leaving a player out of a total is
 // exactly the quiet wrong answer a trade checker must not give. An id with no
 // stats row at all is named in `missing`.
-export function tradeSide(ids, byId, minGames = 1) {
+// `ppg` is the per-game sum on the basis `by` (see waiverAlerts): season
+// points per game by default, Sleeper's projected points per game when the
+// view passes 'proj'.
+export function tradeSide(ids, byId, minGames = 1, by = 'ppg') {
   const out = { rows: [], pts: 0, ppg: 0, counted: 0, short: [], missing: [] };
   for (const id of ids) {
     const r = byId.get(String(id));
     if (!r) { out.missing.push(String(id)); continue; }
     out.rows.push(r);
     out.pts = cents(out.pts + r.pts);
-    if (r.games >= minGames && r.ppg != null) {
-      out.ppg = cents(out.ppg + r.ppg);
+    if (r.games >= minGames && r[by] != null) {
+      out.ppg = cents(out.ppg + r[by]);
       out.counted += 1;
     } else {
       out.short.push(r.id);

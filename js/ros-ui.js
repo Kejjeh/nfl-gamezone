@@ -67,7 +67,52 @@ async function load(list) {
   } finally {
     loading = false;
     render();
+    for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } }
   }
+}
+
+/* ---------- the same values, for Compare, waiver alerts and trades ---------- */
+
+// Compare, the waiver alerts, Trade and the trade finder rank players on what
+// they are projected to score from here, not on what they scored so far: in
+// Kejjeh/gridiron's seven-season ROS backtest, season points per game was the
+// weakest or near-weakest predictor of the rest of the season at every
+// position (ROS_BACKTEST.md), and a three-game average is mostly touchdown
+// luck. Per game, so a bye is not held against a player and a lineup's value
+// stays a sum of slots, as it was with points per game.
+const listeners = new Set();
+export function onLoaded(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+let valuesMemo = null;
+
+// { status: 'ready', perGame: Map(pid -> points per projected game), weeks }
+// | { status: 'loading' } | { status: 'unavailable', reason }.
+// 'unavailable' is final for these inputs (no league, the season is over, no
+// week projected) and the callers fall back to season points per game, saying
+// so; 'loading' starts the fetch, and the callers wait rather than rank on one
+// basis and then another.
+export function values({ fetch: go = true } = {}) {
+  const s = state.sleeper;
+  if (!s.leagueId || !s.league) return { status: 'unavailable', reason: 'no league connected' };
+  const h = horizon(s.league, fromWeek());
+  if (!h.ok) return { status: 'unavailable', reason: h.reason };
+  const pending = h.weeks.filter((w) => !weeks.has(w)).length;
+  if (pending || !schedule) {
+    if (go) load(h.weeks);
+    return { status: 'loading' };
+  }
+  const got = h.weeks.filter((w) => weeks.get(w)?.rows);
+  if (!got.length) return { status: 'unavailable', reason: `Sleeper has no projections for weeks ${h.weeks[0]}-${h.champ}` };
+  const scoring = season.settings();
+  const key = `${got.map((w) => `${w}@${weeks.get(w).at}`).join(',')}|${season.rulesTag()}|${schedule?.error ? '-' : 's'}`;
+  if (valuesMemo?.key !== key) {
+    const vals = rosValues({ weeks: got.map((w) => ({ week: w, rows: weeks.get(w).rows })), scoring,
+      playoff: h.playoff, schedule: schedule?.error ? null : schedule });
+    const perGame = new Map();
+    for (const v of vals.values()) perGame.set(v.pid, v.perGame);
+    valuesMemo = { key, value: { status: 'ready', perGame, weeks: got, champ: h.champ, stamp: key } };
+  }
+  return valuesMemo.value;
 }
 
 function message(html) {

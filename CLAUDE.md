@@ -16,7 +16,7 @@ Read the relevant README section before changing the behaviour it describes.
 python -m http.server 8765              # serve; open http://localhost:8765 (file:// does NOT work: ES modules)
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 102 passed, 0 failed
-node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 179 passed, 0 failed
+node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 184 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
 node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 274 passed, 0 failed
@@ -35,7 +35,7 @@ node tools/usage-test.mjs                       # usage spikes; offline. expect:
 node tools/faab-test.mjs                        # FAAB bid guide; offline. expect: 36 passed, 0 failed
 node tools/usage-fixtures-gen.mjs               # rebuild the usage fixtures; calls LIVE Sleeper (free). expect: wrote tools/usage-fixtures.mjs, 12 weeks
 node tools/faab-fixtures-gen.mjs <league_id> 5 13   # rebuild the FAAB fixture from a public FAAB league, anonymised; LIVE Sleeper (free). never commit the id
-node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 36 passed, 0 failed
+node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 37 passed, 0 failed
 node tools/recapweek-test.mjs                   # weekly recap push: week logic + the Worker's /recap route and tick, stubbed; offline. expect: 51 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors; offline. expect: 29 passed, 0 failed
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
@@ -345,12 +345,20 @@ npm test                                        # the same, then tools/worker-li
   manager's call**, not a constant - `state.players.minGames` starts at 3 and
   is a control in the Compare bar. One thirty-point week tops any per-game
   ranking, and which sample is enough depends on the league. Do not bake it in.
-- **Compare mode ranks by season points per game whatever the Pts column is
-  scoped to**, because a waiver claim is about the rest of the season. The meta
-  line says so when a week is selected; keep them in step. Trade mode uses the
-  same basis and the same `minGames`.
+- **Compare, the waiver alerts, Trade and the trade finder rank on one basis,
+  `basis()` in `players.js`**: Sleeper's projected points per game for the
+  rest of the season (`row.proj`, from `ros-ui.values()`, the ROS view's own
+  numbers), whatever the Pts column is scoped to, because a waiver claim is
+  about the rest of the season. Season points per game (`row.ppg`) only when
+  no projection can be had, and every caption then says so with the reason.
+  Chosen 2026-12-05 (owner's yes) on gridiron's ROS backtest, where points
+  per game was the weakest predictor; README "Compare". While projections
+  load the alerts are `null`, never computed on `ppg` and then recomputed:
+  one basis per decision. A free agent with no projection is not a
+  candidate (null, never 0); a starter with none reads 0 like an empty slot.
+  The pure functions take the field as `by`; keep them field-agnostic.
 - **Waiver alerts are Compare mode, summarised** - `season.waiverAlerts()`:
-  season per-game against the weakest starter in any slot that takes the free
+  the basis above against the weakest starter in any slot that takes the free
   agent, `minGames` on the free agent only, empty slot or statless starter = 0,
   a tie is not an upgrade. Do **not** give them a threshold or window of their
   own; an alert that disagrees with Compare for the same slot is a bug.
@@ -395,7 +403,7 @@ npm test                                        # the same, then tools/worker-li
   (`league_average_match`), where those carry games pairs cannot see.
 - **The trade finder values lineups, never per-game sums, and its pruning is
   proved, not assumed.** `trades.findTrades()` lists a trade only when both
-  teams' best lineup (`optimalLineup()` on season per-game, `minGames` on
+  teams' best lineup (`optimalLineup()` on the basis above, `minGames` on
   everyone) rises above zero, ranked by the smaller gain. Two prunes keep a
   12-team search at ~0.2 s instead of ~0.5 s (README, "Find trades"): a player
   who cannot start for either side, and a monotone bound on 2-for-1 and
