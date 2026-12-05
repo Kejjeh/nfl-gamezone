@@ -1,0 +1,87 @@
+# Daily upstream-drift check: do ESPN and Sleeper still serve what the site
+# was built on?
+#
+# Runs the LIVE checks that tests.yml leaves out on purpose (they need the
+# network and move with the slate), and keeps ONE GitHub issue in step with
+# the result: opened (labelled upstream-drift) when something stops matching,
+# commented on when the failing lines change, closed on the next green run.
+#
+#   syntax check -> tools/upstream-check.mjs -> tools/worker-test.mjs
+#   -> tools/defence-audit.mjs over every settled week (exactly 4 named failures)
+#   -> tools/history-audit.mjs, only if the GZ_HISTORY_LEAGUE_IDS secret is set
+#
+# Never runs on pull requests or pushes. Free endpoints only, GITHUB_TOKEN
+# only. Optional secrets (never commit a league id):
+#   GZ_LEAGUE_ID           one league id: also checks league/rosters/matchups shapes
+#   GZ_HISTORY_LEAGUE_IDS  space-separated league ids for the history audit
+# A manual run can set dry_run, which prints the issue requests instead of
+# sending them.
+
+name: Upstream drift
+
+on:
+  schedule:
+    # 11:23 UTC daily: after Monday night's game has gone final, before any
+    # Sunday kickoff. Off the hour, when GitHub's scheduler is least crowded.
+    - cron: "23 11 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print the issue requests instead of sending them"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: Live upstream checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      # Writes drift-report.json / .md and exits 1 on drift. The issue step
+      # below runs either way, so a green day can close yesterday's issue.
+      - name: Run the live checks
+        id: checks
+        continue-on-error: true
+        env:
+          GZ_LEAGUE_ID: ${{ secrets.GZ_LEAGUE_ID }}
+          GZ_HISTORY_LEAGUE_IDS: ${{ secrets.GZ_HISTORY_LEAGUE_IDS }}
+        run: node tools/drift-run.mjs --out drift-report
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f drift-report.md ]; then cat drift-report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      # A runner crash before any report was written must not read as green.
+      - name: Open, update or close the drift issue
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          test -f drift-report.json || { echo "::error::drift-run wrote no report"; exit 1; }
+          if [ "$DRY_RUN" = "true" ]; then
+            node tools/drift-issue.mjs --report drift-report.json --repo "$GITHUB_REPOSITORY" --dry-run
+          else
+            node tools/drift-issue.mjs --report drift-report.json --repo "$GITHUB_REPOSITORY"
+          fi
+
+      - name: Fail the run on drift
+        if: steps.checks.outcome != 'success'
+        run: |
+          echo "::error::upstream drift - see the job summary and the upstream-drift issue"
+          exit 1

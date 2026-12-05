@@ -120,7 +120,8 @@ export function lineupRows(list, wanted) {
 //   window    the window being reminded about, or null for "every game not
 //             yet started" (the test route)
 //
-// Returns { issues: [{ pid, name, pos, team, kind, tag }], checked } with
+// Returns { issues: [{ index, pid, name, pos, team, kind, tag }], checked }
+// (`index` = the lineup slot, for fix.js) with
 // kind one of:
 //   'empty'    the slot is "0"
 //   'out'      isOut(injury) - the tag is carried, so the push says which
@@ -135,19 +136,19 @@ export function checkLineup({ starters, rows, games, window }) {
   if (!Array.isArray(starters)) throw new Error('checkLineup: no starters list');
   const issues = [];
   let checked = 0;
-  for (const raw of starters) {
+  for (const [index, raw] of starters.entries()) {
     const pid = raw == null ? '' : String(raw);
     if (!pid || pid === '0') {
-      issues.push({ pid: '0', name: 'Empty slot', pos: '', team: '', kind: 'empty', tag: null });
+      issues.push({ index, pid: '0', name: 'Empty slot', pos: '', team: '', kind: 'empty', tag: null });
       continue;
     }
     let row = rows[pid];
     if (!row && TEAM_ID.test(pid)) row = { name: `${pid} defence`, pos: 'DEF', team: pid, injury: null };
     if (!row) {
-      issues.push({ pid, name: pid, pos: '', team: '', kind: 'unknown', tag: null });
+      issues.push({ index, pid, name: pid, pos: '', team: '', kind: 'unknown', tag: null });
       continue;
     }
-    const base = { pid, name: row.name, pos: row.pos, team: row.team };
+    const base = { index, pid, name: row.name, pos: row.pos, team: row.team };
     if (!row.team) { issues.push({ ...base, kind: 'no team', tag: null }); continue; }
     const game = games.find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team));
     if (!game) { issues.push({ ...base, kind: 'bye', tag: null }); continue; }
@@ -172,8 +173,8 @@ function describeIssue(i) {
 
 // The notification, or null when there is nothing to say. Only ever called
 // with a successful check: a failed one sends nothing at all, so this can
-// never be mistaken for an all-clear.
-export function lockMessage(issues, minsToKick) {
+// never be mistaken for an all-clear. `fix` is fix.js fixText(), or ''.
+export function lockMessage(issues, minsToKick, fix = '') {
   if (!issues.length) return null;
   const named = issues.map(describeIssue).filter(Boolean);
   const empty = issues.filter((i) => i.kind === 'empty').length;
@@ -183,7 +184,7 @@ export function lockMessage(issues, minsToKick) {
     ? ` Kickoff in ${Math.max(1, Math.round(minsToKick))} min.` : '';
   return {
     title: n === 1 ? 'Lineup: 1 starter to fix' : `Lineup: ${n} starters to fix`,
-    body: `${named.join(', ')}.${when}`,
+    body: `${named.join(', ')}.${fix ? ` ${fix}` : ''}${when}`,
     tag: 'gz-lock',
   };
 }

@@ -36,8 +36,10 @@ and Sunday Night Football draw on two different days' budgets.
 | KV list | 1,000/day | **none at all** |
 | KV write | 1,000/day | one per minute in which a tracked number moved: tens, not hundreds |
 | KV read | 100,000/day | one per live minute, about 650 |
-| Worker requests | 100,000/day | 1,440 cron runs plus a few route calls |
-| Subrequests per run | 50 | about 16 on a full slate |
+| Worker requests | 100,000/day | 1,440 cron runs plus a few route calls, plus calendar polls (a few an hour per subscribed calendar) |
+| Subrequests per run | 50 | about 16 on a full slate; 43 at the theoretical worst (5 leagues, 20 live games, a lineup-lock window due with holes to fix) |
+| Lineup fix | - | in a due window, only for a lineup with a fixable hole: 1 rosters fetch per league, plus 1 league fetch if the swing alert has not already cached this week's (`rec.matchup.slots`). No extra KV: the record is written that minute anyway |
+| Calendar feed | - | **no KV at all**; 3 fetches (scoreboard, matchups, projections) per cache miss, at most one miss per 30 minutes per calendar URL per Cloudflare location |
 
 Two things keep it there, and both are load-bearing:
 
@@ -255,6 +257,87 @@ Known limit: the projections fetch covers QB/RB/WR/TE/K/DEF, the page's set,
 so a league that starts individual defensive players will see those starters
 named as "could not check" in every reminder.
 
+### The best fix
+
+When the reminder has a starter to fix, it says how:
+
+```
+Lineup: 2 starters to fix
+Ruth Out (Out), 1 empty slot. Fix: start Kay Moore for Ruth Out (+4.2) or
+add FA Lou Lutz (+6.0); add FA Wes Wide for empty FLEX (+4.5). Kickoff in 50 min.
+```
+
+With one hole it reads `Fix: start Kay Moore (+4.2), or add FA Lou Lutz (+6.0).`
+`worker/src/fix.js` decides; it is pure and tested offline by
+`tools/worker-pure-test.mjs`.
+
+- **Which holes.** Out, bye, no team and empty - the slot will score 0. A
+  starter the check "could not check" is not replaced: he may be fine.
+- **Bench swap first**, because it is free. The best bench player (projection
+  under the league's own rules, `projectedPoints()`) whose slot label takes
+  his position (`eligible()` from `js/winprob.js`), whose game is on the
+  scoreboard and has not kicked off, who is not `isOut()`, who is not on IR
+  or taxi, and who is projected above 0.
+- **Free agent** when no bench player helps, or one helps more: the top of
+  `streamers()` from `js/streamers.js` - the page's Streamers ranking -
+  aimed at that one slot. Rostered anywhere in the league (IR and taxi
+  included), out, filler rows, kicked off or no game: never offered.
+- **One player per hole.** A bench player or free agent offered for one hole
+  is not offered for the next.
+- **Points, not win chance.** `(+4.2)` is projected points. Pre-game win
+  probability is barely better than a coin flip, so it is not quoted.
+- **Never a fix that is illegal or unchecked.** If the league's
+  `roster_positions` do not line up with the lineup, its scoring rules are
+  missing, the rosters or projections did not load, no fix is sent: the
+  reminder goes as before, and `/health` shows `lock.last.fix` as
+  `"not checked: <why>"`. Otherwise it reads `"suggested"` or `"none helps"`.
+- **Limit: waivers.** Sleeper's public API does not say whether a free agent
+  is on waivers, so "add FA" can turn out to be a waiver claim, and a full
+  roster needs a drop. The Streamers view has the same limit.
+- **Cost.** The league's rosters, one fetch per league, only in a due window
+  and only for a lineup with a fixable hole. Its slot labels come from the
+  league record the swing alert already keeps for the week; when that is
+  missing or last week's, one league fetch, kept on the record the same way.
+  The record is written that minute anyway (the window is marked done), so
+  the fix costs no extra KV, and a quiet minute still costs none at all.
+
+## Calendar feed
+
+`GET /calendar.ics?league=<league_id>&roster=<roster_id>` is an iCalendar
+feed of this week's games that have at least one of your starters in them.
+Each event is titled with those starters and the game (`Kay Cee, Ruth Out
+(BUF @ KC)`), says `Lineup locks at kickoff.`, and carries a reminder
+`LOCK_LEAD_MIN` before kickoff (none when the reminders are `off`).
+Starters on a bye, and any the feed could not place, are named in the
+calendar's description rather than dropped.
+
+The page shows a **Subscribe in Calendar** link in Settings, under the phone
+alert buttons, once a league is connected. It is the same URL with
+`webcal://`, which iOS and macOS Calendar open as a subscription.
+
+- **Who it is for comes from the query string**, not from the push
+  subscription. Sleeper serves every league's rosters and matchups to anyone
+  without a key, so a league id and a roster id are public and the URL holds
+  no secret. That also means it works on a device with no phone alerts, and
+  a request needs no KV lookup. The ids are checked as strictly as
+  `POST /matchup` checks them.
+- **Cheap.** No KV read or write, ever. A cache miss fetches the scoreboard,
+  the week's matchups and the projections (for each starter's team and
+  name). `Cache-Control: public, max-age=1800` and Cloudflare's edge cache
+  serve the repeats; calendar apps poll every few hours anyway.
+- **This week only.** Sleeper's `starters` for later weeks are whatever the
+  lineup is now, not what will be started, so a later week would be a guess.
+  The feed rolls on when ESPN's scoreboard does (Tuesday or Wednesday).
+- **Fails loud.** Any upstream failure is a `502` with `no-store`, never an
+  empty calendar - an empty one would make the calendar app delete every
+  game it shows. Bad ids are a `400`; a roster not in the week's matchups a
+  `404`.
+- **RFC 5545.** CRLF line endings, lines folded at 75 octets (never inside a
+  UTF-8 character), text escaped, times in UTC so no `VTIMEZONE` is needed,
+  and a stable `UID` per game, league and roster so an updated feed edits the
+  event rather than duplicating it. `tools/worker-pure-test.mjs` checks the
+  output with a validator of its own.
+
 ## How it works
 
 ```
@@ -287,10 +370,11 @@ already hit.
 | `POST /subscribe` | `{subscription, bets}` — store a new subscription |
 | `POST /bets` | `{endpoint, bets}` — the site calls this whenever bets change |
 | `POST /matchup` | `{endpoint, matchup}` - which Sleeper matchup (`{leagueId, rosterId}`, or `null` to unlink) this device follows for swing alerts |
-| `POST /test` | `{endpoint}` - send one alert now, to a subscription already stored. With a matchup linked it also runs the swing chain (Sleeper, projections, model) and puts the live number in the notification and in the reply's `matchup` field, without moving the swing baseline; and runs the lineup-lock check against every starter whose game has not started, putting the result in the notification (`Lineup: ...`) and the reply's `lineup` field, without marking any window as reminded |
+| `POST /test` | `{endpoint}` - send one alert now, to a subscription already stored. With a matchup linked it also runs the swing chain (Sleeper, projections, model) and puts the live number in the notification and in the reply's `matchup` field, without moving the swing baseline; and runs the lineup-lock check against every starter whose game has not started, putting the result in the notification (`Lineup: ...`) and the reply's `lineup` field - with the same best fix the cron would send, or `(No fix: <why>)` - without marking any window as reminded |
 | `POST /pending` | `{endpoint}` — the service worker fetches, and clears, the message |
 | `POST /unsubscribe` | `{endpoint}` |
-| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome |
+| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not |
+| `GET /calendar.ics` | `?league=<id>&roster=<n>` - this week's kickoffs for that roster's starters, as iCalendar. No KV |
 
 A `404`/`410` from the push service means the subscription is dead, and it is
 deleted.
@@ -319,7 +403,13 @@ who counts (Out/IR, bye, no team, empty, unreadable, locked) and the words
 offline; then the cron path - one push per window, a clean lineup silent,
 projections or scoreboard down sending nothing and showing on `/health`, the
 test route marking nothing - and a live check that projection rows carry
-names and that bye teams' players still have rows. `GZ_WORKER=bundle node tools/worker-test.mjs` runs the same
+names and that bye teams' players still have rows. The best fix and the
+calendar feed are tested twice: their pure halves offline in
+`tools/worker-pure-test.mjs` (in CI), and through the Worker here - the fix
+in the push, on `/health` and on the test route, and missing rosters or
+mismatched slot labels sending no fix; the calendar with no KV operation,
+its headers, 400/404/502, and a repeat served from the edge cache.
+`GZ_WORKER=bundle node tools/worker-test.mjs` runs the same
 suite against the flattened bundle.
 
 What it cannot cover is the last hop. Whether an iPhone actually buzzes is
@@ -359,3 +449,26 @@ something only an iPhone can tell you.
    `"last":{"outcome":"sent",...}` or `"clean"` for that window. To see one
    without waiting for a real injury, leave a slot empty before a window
    and watch the phone an hour before kickoff.
+
+### And the best fix, and the calendar
+
+The Worker now also imports `js/streamers.js`; `tools/bundle-worker.mjs`
+lists it, with `worker/src/fix.js` and `worker/src/calendar.js`. Rebuild the
+bundle before a browser deploy and check it with
+`GZ_WORKER=bundle node tools/worker-test.mjs`.
+
+1. After deploying, with a league linked: Settings -> **Send a test alert**.
+   If a starter needs fixing, the `Lineup:` line ends with
+   `Fix: start ... (+x.x)` and/or `add FA ... (+x.x)`. `(No fix: not
+   checked: <why>)` names what was missing. A lineup with nothing to fix
+   says `nothing to fix`, as before.
+2. After the next real window: `/health` shows `lock.last.fix` -
+   `"suggested"`, `"none helps"` or `"not checked: ..."`.
+3. Calendar: `curl -i "https://gamezone-push.<subdomain>.workers.dev/calendar.ics?league=<id>&roster=<n>"`
+   answers `200`, `content-type: text/calendar`, `cache-control: public,
+   max-age=1800`, and one `BEGIN:VEVENT` per game with a starter in it.
+4. Let Pages publish the new `js/push.js`, open Settings with the league
+   connected, and tap **Subscribe in Calendar** on the iPhone. Calendar asks
+   to subscribe; afterwards the week's games appear with your starters in the
+   titles and an alert `LOCK_LEAD_MIN` before each. Only the phone can show
+   that the alert fires.

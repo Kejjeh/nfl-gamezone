@@ -62,6 +62,7 @@
       <button type="button" data-mode="scoring" aria-pressed="false" title="Scoring plays only (3)">Scoring</button>
       <button type="button" data-mode="redzone" aria-pressed="false" title="Red-zone plays (4)">Red zone</button>
       <button type="button" data-mode="mine" aria-pressed="false" title="Plays involving your starters (5)">Mine</button>
+      <button type="button" data-mode="turning" aria-pressed="false" title="Turning points: plays that moved your fantasy matchup's win chance by 5 points or more, measured live between Sleeper updates (6)">Turning points</button>
     </div>
 
     <button type="button" class="icon-btn" id="btn-view" aria-label="Players table"
@@ -85,6 +86,18 @@
         <line x1="15" y1="4" x2="15" y2="20"></line>
       </svg>
     </button>
+
+    <!-- gridiron (Kejjeh/gridiron): the pregame decision board - start/sit,
+         pickups, byes ahead. This site watches the games; that one decides
+         the moves. A plain external link, same tab. -->
+    <a class="icon-btn" id="lnk-gridiron" href="https://kejjeh.github.io/gridiron/dashboard_latest.html"
+       rel="noopener" aria-label="gridiron: this week's moves" title="This week's moves (gridiron)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 11l3 3 8-8"></path>
+        <path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"></path>
+      </svg>
+    </a>
 
     <button type="button" class="icon-btn" id="btn-settings" aria-label="Settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -134,6 +147,9 @@
       <button type="button" data-mode="bench" aria-pressed="false">Bench</button>
       <button type="button" data-mode="luck" aria-pressed="false">Luck</button>
       <button type="button" data-mode="trade" aria-pressed="false">Trade</button>
+      <!-- Trades with every other roster that raise both teams' best weekly
+           lineup (js/trades.js); a suggestion opens in Trade. -->
+      <button type="button" data-mode="finder" aria-pressed="false">Find trades</button>
       <!-- How far Sleeper's pre-game projections were from the points scored
            (js/projacc.js, js/projacc-view.js). -->
       <button type="button" data-mode="proj" aria-pressed="false">Proj</button>
@@ -145,6 +161,11 @@
            weakest open slot that takes them: kickers, defences and Friday
            injury holes. js/streamers.js, js/streamers-ui.js. -->
       <button type="button" data-mode="stream" aria-pressed="false">Streamers</button>
+      <!-- Free agents whose targets, carries or red-zone touches jumped in
+           the latest completed week (js/usage.js, js/usage-ui.js), and what
+           this league pays on waivers (js/faab.js, js/faab-ui.js). -->
+      <button type="button" data-mode="usage" aria-pressed="false">Usage</button>
+      <button type="button" data-mode="faab" aria-pressed="false">FAAB</button>
       <!-- One finished week of the league as a commissioner would post it, with
            a plain-text copy for the group chat and a ?recap=<week> link.
            js/recap.js, js/recap-ui.js. -->
@@ -316,6 +337,10 @@
     <button type="button" id="push-test" class="t-action" hidden>
       Send a test alert
     </button>
+    <a id="cal-link" class="t-action" hidden
+       title="Your starters' kickoffs this week, with a reminder before the lineup locks">
+      Subscribe in Calendar
+    </a>
 
     <label>Sleeper</label>
     <div id="set-sleeper" class="diag"></div>

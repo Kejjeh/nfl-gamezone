@@ -177,6 +177,10 @@ export function classifyPlay(play) {
   const ids = [...new Set(mine.length ? mine : opp)];
   return {
     side,
+    // Every starter the play involves, on either side. The badge shows one
+    // side; the play swing needs both, because an opponent's catch on a play
+    // your defence is credited with moves the matchup through him too.
+    all: [...new Set([...mine, ...opp])],
     players: ids.map((pid) => ({
       id: pid,
       name: sleeper.playerName(pid),

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers and recap tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, recap, usage-spike, FAAB, trade-finder, Worker pure-logic and drift-check tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -105,3 +105,41 @@ jobs:
       # whose stat lines were checked against Sleeper's own players_points.
       - name: Weekly recap tests (offline)
         run: node tools/recap-test.mjs
+
+      # Offline: each window between two Sleeper polls moves the fantasy win
+      # chance; only the points part goes on a play, only to starters whose
+      # points moved, and a shared window is never split.
+      - name: Play swing tests (offline)
+        run: node tools/playswing-test.mjs
+
+      # Offline: real Sleeper weekly stat rows for a few players (weeks 1-12
+      # of 2026). Pins what counts as a game, that team rows are skipped, and
+      # the spike rule against numbers worked out by hand from the rows.
+      - name: Usage spike tests (offline)
+        run: node tools/usage-test.mjs
+
+      # Offline: one public FAAB league's real waiver claims, anonymised.
+      # Rivals, the bid distribution and remaining budget are each counted
+      # off the raw rows independently of js/faab.js.
+      - name: FAAB bid guide tests (offline)
+        run: node tools/faab-test.mjs
+
+      # Offline: small leagues worked by hand (overlapping flex slots, a
+      # 2-for-1 that frees a roster spot), plus 40 seeded random leagues that
+      # must give the same trades with the search's pruning on and off.
+      - name: Trade finder tests (offline)
+        run: node tools/trades-test.mjs
+
+      # Offline: the Worker's pure halves - the lineup-lock reminder's best fix
+      # (bench swap or free agent, never an illegal or unchecked one) and the
+      # calendar feed, checked against RFC 5545 by a validator of its own.
+      # The rest of the Worker suite needs live ESPN, so it stays out of CI.
+      - name: Worker lineup-fix and calendar tests (offline)
+        run: node tools/worker-pure-test.mjs
+
+      # Offline: the daily upstream-drift workflow's judgement - which weeks
+      # are settled, which live failures are the documented ones, and when the
+      # one drift issue is opened, commented on or closed. The live run itself
+      # is .github/workflows/upstream-drift.yml and never runs here.
+      - name: Upstream-drift logic tests (offline)
+        run: node tools/drift-test.mjs

@@ -27,6 +27,12 @@ export const state = {
   // the header has no forecast rather than letting it read 50%.
   projections: { key: null, week: null, rows: null, at: 0, error: null },
 
+  // How much each window between two Sleeper polls moved the matchup's win
+  // chance (playswing.js). matchup.js appends one entry per live poll in
+  // which a starter's points moved; feed.js puts them on the plays. Kept per
+  // league, roster and week under `wpSwing:...`; `version` bumps on change.
+  playSwing: { key: null, swings: [], version: 0 },
+
   bridge: { athleteToSleeper: new Map(), ready: false, unresolved: [] },
 
   // Tracked bets, loaded from localStorage by bets.js. Legs hold an ESPN
@@ -59,6 +65,10 @@ export const state = {
   season: {
     weeks: new Map(), through: 0, loaded: false, loading: false,
     error: null, rulesTag: null,
+    // Week -> { pid: usage entry } (usage.js extractUsage), from the same
+    // weekly files as `weeks`. A week missing here is a week the Usage mode
+    // could not read; its points are unaffected.
+    usage: new Map(),
     // Sleeper's transaction week: weeks before it are finished (season.js
     // completedWeeks). The bench and luck tools read only those.
     nflWeek: 0,

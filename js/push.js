@@ -151,6 +151,19 @@ const matchupRef = () => {
   return s.leagueId && s.myRosterId ? { leagueId: String(s.leagueId), rosterId: s.myRosterId } : null;
 };
 
+// The sender's calendar feed of this week's kickoffs for my starters
+// (worker/src/calendar.js), as a webcal:// link a calendar app subscribes to.
+// It names the league and roster in the query string - public Sleeper ids,
+// no username - so it works with or without phone alerts. null until the
+// sender is configured and a league is connected.
+export function calendarURL() {
+  const ref = matchupRef();
+  const api = String(config?.api || '').replace(/\/$/, '');
+  if (!ref || !/^https?:\/\//.test(api)) return null;
+  const qs = new URLSearchParams({ league: ref.leagueId, roster: String(ref.rosterId) });
+  return `${api.replace(/^https?:/, 'webcal:')}/calendar.ics?${qs}`;
+}
+
 let sentMatchup;          // JSON of the last ref the Worker accepted
 let watching = false;
 

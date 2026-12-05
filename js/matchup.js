@@ -10,6 +10,7 @@ import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
 import * as wp from './winprob.js';
 import * as pv from './preview.js';
+import { swingBetween, cleanSwings } from './playswing.js';
 import { row as projectionRow } from './projections.js';
 import { settings as leagueRules } from './season.js';
 import { notify, notifySupported } from './alerts.js';
@@ -87,7 +88,7 @@ export function render() {
   const pct = fc?.result
     ? Math.round(fc.result.p * 100)
     : (total > 0 ? Math.round((me / total) * 100) : 50);
-  if (fc?.result) recordWin(fc);
+  if (fc?.result) { recordWin(fc); recordSwing(fc); }
 
   el.innerHTML = `
     <div class="mu">
@@ -186,6 +187,71 @@ function sparkHtml() {
     + `<path d="${area}" style="fill:color-mix(in srgb, var(--mine) 12%, transparent)"></path>`
     + `<path d="${line}" style="fill:none;stroke:var(--mine)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>`
     + '</svg>';
+}
+
+/* ---------- play swing: one reading per Sleeper poll ---------- */
+
+// Each Sleeper poll is one reading: both lineups, each starter's Sleeper
+// points, P(win), and P(win) again with the PREVIOUS totals under the
+// current clock and projections. The difference between those two is what
+// the points did; the rest is the clock (playswing.js). The previous reading
+// is kept in memory only, so the first poll after a load is a baseline and
+// labels nothing - a window across a reload would span unknown minutes.
+const SWING_MAX = 800;         // a whole Sunday of 25-second polls, with room
+
+let lastReading = null;
+
+function swingKey() {
+  const s = state.sleeper;
+  return `wpSwing:${SEASON}:${state.seasonType}:${state.week}:${s.leagueId}:${s.myRosterId}`;
+}
+
+function recordSwing(fc) {
+  const s = state.sleeper;
+  const ps = state.playSwing;
+  const key = swingKey();
+  if (ps.key !== key) {
+    const { swings, dropped } = cleanSwings(store.get(key));
+    if (dropped) console.warn(`[playswing] dropped ${dropped} malformed saved window(s) for this week`);
+    ps.key = key;
+    ps.swings = swings;
+    ps.version += 1;
+    lastReading = null;
+  }
+  const t = s.matchupsAt;
+  if (!t || lastReading?.t === t) return;   // a re-render, not a new poll
+
+  const mine = s.myLineup.map(String);
+  const theirs = s.oppLineup.map(String);
+  const pts = {};
+  for (const pid of [...mine, ...theirs]) {
+    const v = s.pointsByPlayer?.get(pid);
+    if (v != null && Number.isFinite(Number(v))) pts[pid] = Number(v);
+  }
+  const prev = lastReading;
+  const cur = {
+    t, phase: fc.phase, mine, theirs, pts,
+    my: Number(s.myPoints) || 0, opp: Number(s.oppPoints) || 0,
+    p: fc.result.p,
+    pHeld: prev ? wp.pWin({ ...fc.mine, now: prev.my }, { ...fc.theirs, now: prev.opp }).p : null,
+  };
+  lastReading = cur;
+  if (!prev) return;
+
+  let w;
+  try {
+    w = swingBetween(prev, cur);
+  } catch (err) {
+    // Loud, and nothing recorded: a NaN here would print as "NaN% to win".
+    console.error('[playswing] reading refused', err);
+    return;
+  }
+  if (!w) return;
+  if (w.unexplained) console.warn("[playswing] Sleeper totals moved more than its starters' points explain; window left unlabelled", w);
+  ps.swings.push(w);
+  if (ps.swings.length > SWING_MAX) ps.swings.splice(0, ps.swings.length - SWING_MAX);
+  ps.version += 1;
+  store.set(key, ps.swings, HIST_TTL);
 }
 
 /* ---------- win probability ---------- */

@@ -7,7 +7,7 @@ feed, the user's Sleeper starters flagged on matching plays, the fantasy matchup
 and a stats panel (My Team, league-wide leaders, fantasy-scored box score per game). Plain static
 site: ES modules, no build step, no dependencies, no server, no API key. The browser calls ESPN
 and Sleeper directly; GitHub Pages serves `main` / root. **Current state: working.** There is no
-HANDOFF.md or glossary; `README.md` is the design record (measured numbers, why each choice was made).
+HANDOFF.md; `GLOSSARY.md` holds the domain words (matchup vs game, hole, swing, streamer...) and `README.md` is the design record (measured numbers, why each choice was made).
 Read the relevant README section before changing the behaviour it describes.
 
 ## Commands (all verified from repo root)
@@ -29,13 +29,24 @@ node tools/names-test.mjs                       # a teamless starter reads by na
 node tools/streamers-test.mjs                   # this week's free-agent pickups; offline. expect: 28 passed, 0 failed
 node tools/recap-test.mjs                       # weekly league recap; offline. expect: 101 passed, 0 failed
 node tools/recap-fixtures-gen.mjs <league_id> <week>   # rebuild the recap fixture from a public league; calls LIVE Sleeper (free). anonymises every id and name. expect: wrote tools/recap-fixtures.mjs ... N/N players agree with Sleeper
+node tools/playswing-test.mjs                   # what each play did to the fantasy win chance; offline. expect: 54 passed, 0 failed
+node tools/usage-test.mjs                       # usage spikes; offline. expect: 61 passed, 0 failed
+node tools/faab-test.mjs                        # FAAB bid guide; offline. expect: 36 passed, 0 failed
+node tools/usage-fixtures-gen.mjs               # rebuild the usage fixtures; calls LIVE Sleeper (free). expect: wrote tools/usage-fixtures.mjs, 12 weeks
+node tools/faab-fixtures-gen.mjs <league_id> 5 13   # rebuild the FAAB fixture from a public FAAB league, anonymised; LIVE Sleeper (free). never commit the id
+node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 36 passed, 0 failed
+node tools/worker-pure-test.mjs                 # Worker lineup fix + calendar feed (RFC 5545); offline. expect: 56 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
-npm test                                        # runs all thirteen
+node tools/upstream-check.mjs                   # every field the code reads, on the live endpoints; calls LIVE ESPN+Sleeper (free), ~1-2 s. expect: 0 failed (161 checks on 2026-12-04; GZ_LEAGUE_ID=<id> adds the league endpoints, --no-players skips the 14 MB dictionary)
+node tools/drift-test.mjs                       # the drift workflow's logic (settled weeks, judging live output, the one issue); offline. expect: 71 passed, 0 failed
+node tools/drift-run.mjs --out <path>           # what the daily workflow runs: syntax, upstream-check, worker-test, defence-audit over settled weeks; LIVE, ~15 s. expect: GREEN, exit 0
+node tools/drift-issue.mjs --report <path>.json --repo Kejjeh/nfl-gamezone --dry-run   # what it would do to the drift issue; GETs only, prints the POST/PATCH bodies
+npm test                                        # runs all nineteen
 ```
 
-- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs`, `boxscore-test.mjs`, `names-test.mjs`, `streamers-test.mjs` and `recap-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
+- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs`, `boxscore-test.mjs`, `names-test.mjs`, `streamers-test.mjs`, `worker-pure-test.mjs`, `drift-test.mjs`, `trades-test.mjs`, `usage-test.mjs`, `faab-test.mjs`, `playswing-test.mjs` and `recap-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network. The live harnesses run daily instead, in `.github/workflows/upstream-drift.yml` (cron + manual, never on PRs; see the README's "Upstream drift check"): it keeps ONE issue labelled `upstream-drift` open while anything fails and closes it on the next green run. Its tolerances live in `tools/drift-lib.mjs` - the worker-test slate assertion (`WORKER_TOLERATED`) and the two named defence disagreements (`DEFENCE_EXPECTED`), plus a lone `yds_allow` off by exactly one yard with no TOTAL, which is the cosmetic difference recorded below and is reported as a note. **If you change either expectation in this guide, change it there too**, or the workflow opens an issue the next morning. A new endpoint or field the code starts reading belongs in `tools/upstream-check.mjs`.
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs`, `winprob-test.mjs` and `defvpos-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
@@ -67,6 +78,10 @@ npm test                                        # runs all thirteen
 | `js/defvpos.js`, `js/defvpos-ui.js` | the Defences mode of the player view: points allowed by position for every NFL team, and the user's roster against its fantasy playoff weeks. Pure logic (`defvpos.js`, tested by `tools/defvpos-test.mjs` on a hand-checkable five-team league), and fetch/cache/draw (`defvpos-ui.js`). Reads the **non-v1** stats rows, which carry the opponent, plus Sleeper's schedule; scores them with `season.scoreWith()` |
 | `js/streamers.js`, `js/streamers-ui.js` | the Streamers mode of the player view: free agents ranked by this week's Sleeper projection under the league's rules, each against the weakest open lineup slot that takes him (empty, out or no-game slots count 0; a kicked-off slot is locked). Pure logic tested by `tools/streamers-test.mjs`; the view reuses the header's projections and `buildSide()`, and fetches nothing of its own |
 | `js/recap.js`, `js/recap-ui.js` | the Recap mode of the player view: one finished week of the connected league for the group chat - top/low score, blowout, closest game, luckiest win / unluckiest loss against the week median, worst bench call (`season.benchWeek()`), biggest projection beat and miss among starters (`projacc.pairs()`), a series note per game (history.js games, keyed by user_id) and a playoff line (`playoffs.simulate()`, newest booked week only). `recapText()` is the plain-text copy. Pure part tested by `tools/recap-test.mjs` on hand-built weeks and one anonymised real week (`tools/recap-fixtures.mjs`, generated by `tools/recap-fixtures-gen.mjs`). The view fetches nothing of its own: matchups, week points, projections, past seasons and odds come from the Bench/Luck, season, Proj, History and Playoffs loaders. `?recap=<week>` opens it |
+| `js/playswing.js` | the fantasy play swing: one reading per Sleeper matchups poll (`matchup.js` `recordSwing()`), each pair of readings a window whose points-only change in P(win) goes to the plays of the starters whose Sleeper points moved (`feed.js`: the `+11% to win` tag and the Turning points chip, key `6`). Pure, tested by `tools/playswing-test.mjs`; windows kept under `wpSwing:<season>:<type>:<week>:<league>:<roster>` |
+| `js/usage.js`, `js/usage-ui.js` | the Usage mode of the player view, and the usage line under a waiver alert: free agents (RB/WR/TE) whose targets+carries or red-zone touches jumped in the latest completed week against their own earlier games. Counts are read out of the same weekly stat files `season.js` already fetches (`loadWeek` -> `state.season.usage`, cached `wkuse:<season>:<week>`). Pure logic tested by `tools/usage-test.mjs` on real rows (`tools/usage-fixtures.mjs`) |
+| `js/faab.js`, `js/faab-ui.js` | the FAAB mode of the player view: winning bids by position, the most recent winning claims with how many teams they outbid, and every team's budget left. Data only, no suggested bid. Reads `/league/<id>/transactions/<week>`, cached slimmed per finished week (`faab:<season>:<league>:<week>`). Pure logic tested by `tools/faab-test.mjs` on one real anonymised league (`tools/faab-fixtures.mjs`) |
+| `js/trades.js` | the **Find trades** mode of the player view: 1-for-1, 2-for-1 and 1-for-2 trades with every other roster that raise both teams' `season.optimalLineup()` on season points per game, ranked by the smaller gain. Pure, tested by `tools/trades-test.mjs`; drawn by `renderFinder()` in `players.js`, and a row loads into Trade mode |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/playoffs.js`, `js/playoffs-ui.js` | playoff odds for the connected league (the panel's Playoffs tab). `playoffs.js` is the pure part, tested by `tools/playoffs-test.mjs`: it reads the format, rebuilds the season and checks it against Sleeper's own record, then runs a seeded Monte Carlo. `playoffs-ui.js` is the loader and the table. Reads only Sleeper's `league`, `rosters` and `matchups`; no ESPN, no projections |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
@@ -74,9 +89,10 @@ npm test                                        # runs all thirteen
 | `js/alerts.js` | WebAudio chimes, flash, desktop notifications |
 | `js/bets-core.js`, `js/bets.js`, `js/bets-ui.js` | bet tracking: pure settlement logic incl. the frozen-settlement record (tested by `tools/bets-test.mjs`), state, UI |
 | `js/push.js` | web-push subscription for the Home Screen app (iOS 16.4+) |
-| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only. `src/lineup.js` is the lineup-lock reminder's pure half (kickoff windows, the lead time, who counts as a problem, the words); it imports `isOut` from `js/winprob.js` |
+| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only. `src/lineup.js` is the lineup-lock reminder's pure half (kickoff windows, the lead time, who counts as a problem, the words); it imports `isOut` from `js/winprob.js`. `src/fix.js` is the reminder's best fix (bench swap via `eligible()`, free agent via `js/streamers.js`), `src/calendar.js` the `GET /calendar.ics` feed (starters by game, RFC 5545 text); both pure, tested offline by `tools/worker-pure-test.mjs` |
 | `ios/gamezone-widget.js` | Scriptable lock/home-screen widget (matchup, not a play feed) |
 | `tools/` | `bets-test.mjs`, `worker-test.mjs`, `vapid-keygen.mjs`, widget preview/scenario harnesses |
+| `tools/upstream-check.mjs`, `tools/drift-*.mjs`, `.github/workflows/upstream-drift.yml` | the daily upstream-drift check: field shapes on the live endpoints (`upstream-check`), the runner and its judgement of each live harness (`drift-run`, `drift-lib`, tested offline by `drift-test`), and the one GitHub issue (`drift-issue`, `--dry-run` prints instead of sending) |
 
 ## Conventions and gotchas
 
@@ -369,6 +385,24 @@ npm test                                        # runs all thirteen
   is skipped whole. The head-to-head record is checked against
   `roster.settings` wins/losses/ties, except in a median league
   (`league_average_match`), where those carry games pairs cannot see.
+- **The trade finder values lineups, never per-game sums, and its pruning is
+  proved, not assumed.** `trades.findTrades()` lists a trade only when both
+  teams' best lineup (`optimalLineup()` on season per-game, `minGames` on
+  everyone) rises above zero, ranked by the smaller gain. Two prunes keep a
+  12-team search at ~0.2 s instead of ~0.5 s (README, "Find trades"): a player
+  who cannot start for either side, and a monotone bound on 2-for-1 and
+  1-for-2 that holds only when **no** per-game value is negative. A negative
+  value anywhere switches off both prunes *and* the throw-in drop, and the
+  search runs exhaustively: the lineup fills every slot before it scores, so a
+  player who starts for nobody can still be what makes a trade work (found in
+  review; pinned by a test). `trades-test.mjs` runs 40 seeded random
+  leagues through `prune: false` and requires the identical list; keep that
+  check if you touch either prune. Players under `minGames`, with no stats
+  row, no position, or on IR/taxi are not searched and are named with their
+  roster. A forced cut is named, never priced: roster size is at least the
+  number of starting slots, so the cut is always a bench player. Trade
+  mode's verdict is a per-game sum, so a finder suggestion can read negative
+  there. That difference is stated in the finder's text and is not a bug.
 - **Trade counts only players with `minGames` in its per-game sums**, and names
   the rest (`short`) rather than dropping them silently. The verdict needs a
   counted player on both sides, and it is never coloured while anyone is left
@@ -433,6 +467,53 @@ npm test                                        # runs all thirteen
   week). It replaces every user id, team name, display name and league id;
   never commit a league id or a username, including on the command line in a
   doc.
+- **Usage counts come from the season's weekly files, never a second fetch.**
+  `loadWeek()` reads `rec_tgt`, `rush_att`, `rec_rz_tgt` and `rush_rz_att`
+  out of the same raw payload it scores, into `wkuse:<season>:<week>` (no
+  rules tag: counts do not depend on scoring; ~9 KB a week). Measured
+  2026-12-04 over weeks 1-12 on the 25,956 player rows: targets are on every
+  row with a catch (2,538/2,538), carries on every row with rushing yards or a
+  rushing TD (1,397/1,397), and the red-zone keys on every row that scored
+  from inside the 20 (314/314 receiving, 235/235 rushing). **A zero is never
+  written** - every one of these keys is absent when the count is 0.
+- **A stats row is not a game.** 9,360 of the 25,956 player rows (36%) are a
+  player who did not play: `gms_active` and team snap counts only. Usage counts
+  a game as an offensive snap *or* a target or carry, because `off_snp` is
+  missing on 17 of the 3,453 rows that had one. Each file also carries a
+  `TEAM_<abbr>` aggregate row with targets and carries of its own (358 in
+  weeks 1-12) besides the bare-abbreviation defence row; both are skipped.
+  (`buildRows()` still counts every row as a game for points per game - see
+  the PR that added Usage; that is a separate question.)
+- **The usage-spike rule is the owner's call**: `USAGE_RULE` in `usage.js`,
+  defaults 8 targets+carries and +5 over his earlier per-game average, or 3
+  red-zone touches and +2. It is an absolute jump, so a heavy-volume back
+  (25 against 19.4) flags too; a ratio was not chosen for the owner. The view
+  states the rule in its meta line - keep them in step. RB/WR/TE only: a QB's
+  opportunity is pass attempts, which this does not count. Completed weeks
+  only (`completedWeeks()`), for the latest week and the baseline alike.
+  **Usage is context, never a ranking input**: the waiver strip gains a line
+  under an alert whose free agent spiked, and its order stays Compare's.
+- **FAAB is `league.settings.waiver_type === 2`.** Measured 2026-12-04 on 37
+  public leagues: 32 type 2, 5 type 0; every waiver claim in a type-2 league
+  carried `settings.waiver_bid` (8,037 of 8,037 processed or failed) and none
+  in a type-0 league did (0 of 419). Type 1 was never seen, so anything but 0
+  and 2 reads "not measured" rather than a guess. `waiver_budget` is set on
+  non-FAAB leagues too (default 100), so it is not the test.
+- **A claim's rivals are paired on (player, `status_updated`), not on week.**
+  Winner and losers of one claim share the processing run, but 72 of 1,856
+  outbid claims carried the week before or after the winner's `leg`. A rival
+  is a failed claim by *another* roster whose note says it was outbid; 62
+  were outbid by their own team's other claim on the same player. Every
+  waiver claim adds exactly one player (8,456/8,456); a third of winning bids
+  are $0. `slimClaims()` throws on a FAAB claim with no numeric bid rather
+  than reading it as free.
+- **Budget left is Sleeper's `waiver_budget - roster.settings.waiver_budget_used`,
+  never rebuilt from bids.** Rebuilding `used` from winning bids, with FAAB
+  traded in trades (`waiver_budget: [{sender, receiver, amount}]`) taken off,
+  matched 391 of 426 rosters; the rest sit in three leagues whose commissioner
+  reset or edited budgets. The FAAB view shows data and no recommended bid -
+  the bid is the owner's. A finished transaction week is cached a week,
+  the current one ten minutes (claims are still processing).
 - **`st_ff` and `st_fum_rec` are stats-only.** This league scores them and
   Sleeper's projection rows do not carry them, so a projected defence is a
   little light and there is no upstream number to fix it with. Known gap, not
@@ -457,6 +538,33 @@ npm test                                        # runs all thirteen
   number at all while more than 90% of both lineups' projected points are
   still to come (the study's "pre" bucket), and `winprob-test.mjs` asserts
   that pre-game text carries no digit.
+- **A play's fantasy swing belongs to a window between two Sleeper polls,
+  never to a play by construction** (`js/playswing.js`). Three rules keep it
+  honest; do not loosen any of them. (1) Only `p - pHeld` goes on a play:
+  `pHeld` is P(win) with the *previous* totals under the *current* clock and
+  projections, because P drifts with the clock when nothing scores. (2) Only
+  starters whose own `players_points` moved are credited, and the movers
+  must add up to the change in Sleeper's totals within a cent or the window is
+  `unexplained` and labels nothing. (3) A window with several such plays is
+  never split - each card carries the whole change and says *(shared)*;
+  splitting by yards would be parsing play text for points. It is also
+  shared when a mover has no play at all (a defence's sack or points-allowed
+  band), and a mover's unclaimed play one window back shares with his newer
+  one, because a late Sleeper count and a play worth nothing look the same.
+  Both came from review: before them, the newer play or the other starter's
+  play took the whole change, unmarked. Measured on week
+  12 of 2026 (2,955 plays, ten public-league matchups, polls replayed at every
+  phase): 96.7% of windows holding a starter's play hold exactly one at the
+  25-second poll, 81.2% at 60 seconds; with the lookback, ~95.9% and ~75.4%
+  of windows with a mover have exactly one candidate. That assumes Sleeper moves a number
+  once per play; whether it batches is **unmeasured** (no game was live), so
+  re-measure the shared rate on a live Sunday before trusting it. Readings are
+  stamped with `state.sleeper.matchupsAt` (set once per fetch in
+  `refreshMatchups()`), never `Date.now()` at render, or a re-render shrinks
+  the next window. Plays match on ESPN `wallclock` against the device clock,
+  so a badly skewed device clock mislabels. `TURNING_MIN` (5 points) is the
+  owner's call. `bridge.classifyPlay()` now also returns `all` - both sides'
+  starters - which the swing needs and the badge does not.
 - **Start/sit is order only before kickoff**, by the same rule: `describeSwap()`
   returns "helps"/"hurts" while the matchup is pre-game and whole points of win
   chance only once it is live, and `winprob-test.mjs` asserts no pre-game swap
@@ -576,6 +684,24 @@ npm test                                        # runs all thirteen
   the owner's call, not a constant to tune; an unreadable one switches the
   feature off and `/health` names it. Deciding whether a window is due uses
   only the scoreboard, so a quiet tick still costs no KV - keep it that way.
+- **The reminder's fix is never a guess.** `worker/src/fix.js` suggests a bench
+  swap or a free agent only with the league's slot labels lined up with the
+  lineup, its scoring rules, *every* roster in the league (owned, IR, taxi)
+  and the projections all present, and only a player whose game is on the
+  scoreboard and still `pre`, not `isOut()`, `eligible()` for the slot, and
+  projected above 0. Anything missing: the reminder goes without a fix and
+  `/health`'s `lock.last.fix` reads `not checked: <why>`. The rosters fetch
+  happens only for a lineup with a fixable hole (`hasFixable()`), so a clean
+  window costs nothing extra; the league's `roster_positions` ride on the
+  swing alert's weekly copy (`rec.matchup.slots`). Waiver status is not in
+  Sleeper's public API, so "add FA" can still be a waiver claim.
+- **`GET /calendar.ics` takes `league` and `roster` in the query string and
+  touches no KV.** Both ids are public on Sleeper, so the URL holds no
+  secret. It answers 502, `no-store`, on any upstream failure - never an
+  empty calendar, which would make the calendar app delete every game.
+  Repeats are absorbed by `Cache-Control: public, max-age=1800` and
+  Cloudflare's edge cache (`caches.default`). The page shows the
+  `webcal://` link (`push.calendarURL()`) once a league is connected.
 - `worker/dist/gamezone-push.bundle.js` is generated (`node tools/bundle-worker.mjs`);
   never hand-edit it, and check a rebuild with `GZ_WORKER=bundle node tools/worker-test.mjs`.
 - Secrets: the push Worker's VAPID private key. `tools/vapid-keygen.mjs` writes it to `worker/.vapid-private.json` (gitignored); it belongs only in the Worker as `wrangler secret` `VAPID_PRIVATE_JWK`, and the local file is deleted afterwards (`worker/README.md`). Never commit, print or paste it. The user's Sleeper username lives in browser localStorage (`gamezone:` prefix); never commit one.
@@ -601,12 +727,17 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | Fixing a scoring or bridge bug once a test harness exists | `tdd` |
 | Sketching a new panel tab, rail marker or feed treatment before building it | `prototype` |
 | Adding a chart, stat tile or leaders view to the stats panel | `dataviz` |
+| Designing a new tool, mode or module (its interface, what it exports, where the seam goes) | `codebase-design`, then `tdd` for the pure half |
+| A new domain word appears, or one word is used for two things ("swing" is already two: a starter's swing and the swing alert) | `domain-modeling`: add or sharpen the term in `GLOSSARY.md` in the same PR |
+| Starting a session or subagent that builds a feature | `grill-with-docs` with the owner first, here, then `to-spec`; the spec is the brief. Never inside the background session: nobody is there to answer |
 | Any commit | `safe-commit` |
 | Opening or merging a PR / independent review before merge | `sop-ship-pr` / `code-review` |
 | Touching `playoffs.js` (format reading, record check, simulation) | `sop-fail-loud`, then `playoffs-test.mjs`; a modelling change is the owner's call (`sop-owner-decision`, issue #9) |
 | Touching `recap.js` or `recap-ui.js`, where a mis-paired game or a wrong median reads as a confident group-chat line | `sop-fail-loud`, then `recap-test.mjs`; regenerate the fixture only with `recap-fixtures-gen.mjs` on a public league |
+| Touching `trades.js` (the trade finder's search or its prunes) | `sop-fail-loud`, then `trades-test.mjs`; its random-league check must still match `prune: false` |
 | Touching `defvpos.js` or `defvpos-ui.js`, where a wrong join ranks a defence and looks fine | `sop-fail-loud`, then `defvpos-test.mjs`; re-measure the README's "Where the opponent comes from" table if you change the endpoint or the join |
 | Touching `winprob.js`, its constants, or the projections path, where a wrong number reads as a confident percentage | `sop-fail-loud`, then re-run `winprob-test.mjs` |
+| Touching `usage.js`, `faab.js` or the transactions path, where a wrong pairing or a missing row reads as a confident spike or bid | `sop-fail-loud`, then `usage-test.mjs` and `faab-test.mjs`; the spike rule and anything that would turn the FAAB data into a suggested bid are the owner's call (`sop-owner-decision`) |
 | Touching `projacc.js` or its view, where a wrong pairing reads as a confident bias | `sop-fail-loud`, then `projacc-test.mjs`, and open Proj mode with `/` to see weeks still pass the revision guard |
 | A change makes this guide or the README's measured numbers untrue | `sop-project-guide` |
 
