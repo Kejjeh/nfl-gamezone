@@ -14,6 +14,7 @@ import * as alerts from './alerts.js';
 import * as projView from './projacc-view.js';
 import * as dvpUi from './defvpos-ui.js';
 import * as streamUi from './streamers-ui.js';
+import * as trades from './trades.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -415,7 +416,7 @@ async function ensureTrending() {
 
 // 'dvp' (Defences: points allowed by position and the playoff schedule) is
 // a tool too, but reads no season file: it is drawn before the season gate.
-const TOOLS = new Set(['bench', 'luck', 'trade', 'proj', 'dvp', 'stream']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -821,6 +822,113 @@ function renderTrade(host) {
   ].join(' · ');
 }
 
+/* finder: trades that improve both teams' best lineup (js/trades.js) */
+
+// The search is ~0.1-0.3 s on a 12-team league, so it runs once per set of
+// inputs, not on every render: the season rows, the rosters object Sleeper
+// last returned, and the minimum games.
+let finderCache = null;
+
+function finderResult() {
+  const s = state.sleeper;
+  const key = `${signature()}:${state.players.minGames}`;
+  if (finderCache && finderCache.key === key && finderCache.rosters === s.rosters) return finderCache;
+  const positions = s.league?.roster_positions || [];
+  const t0 = performance.now();
+  let res = null;
+  let error = null;
+  try {
+    res = trades.findTrades({
+      slots: slotsOfLeague(),
+      rosterSize: positions.filter((p) => p !== 'IR' && p !== 'TAXI').length,
+      mine: s.myRosterId,
+      rosters: s.rosters || [],
+      byId: rowsById(),
+      minGames: state.players.minGames,
+    });
+  } catch (e) {
+    console.error('[players] trade finder failed', e);
+    error = e.message || String(e);
+  }
+  finderCache = { key, rosters: s.rosters, res, error, ms: Math.round(performance.now() - t0) };
+  return finderCache;
+}
+
+function renderFinder(host) {
+  if (!state.sleeper.leagueId || !state.sleeper.myRosterId || !state.sleeper.rosters) {
+    host.innerHTML = `<p class="pl-msg">Connect Sleeper to find trades.
+      <span class="pl-sub">It searches your roster against every other roster in your league.</span></p>`;
+    return;
+  }
+  const { res, error, ms } = finderResult();
+  if (error) {
+    host.innerHTML = `<p class="pl-msg">Could not search for trades.
+      <span class="pl-sub">${esc(error)}</span></p>`;
+    return;
+  }
+  const byId = rowsById();
+  const minG = state.players.minGames;
+  const who = (id) => {
+    const r = byId.get(id);
+    return `<span class="fd-p">${esc(r?.name || playerLabel(id).name)}
+      <span class="fd-pos">${esc(r?.pos || '')} ${n1(r?.ppg)}</span></span>`;
+  };
+  const g1 = (v) => `+${v.toFixed(1)}`;
+
+  const items = res.trades.map((t, i) => {
+    const notes = [
+      t.freesSpot === 'mine' ? 'frees a roster spot for you' : '',
+      t.freesSpot === 'theirs' ? 'frees a roster spot for them' : '',
+      t.mustCut === 'mine' ? 'your roster is full: you cut a bench player' : '',
+      t.mustCut === 'theirs' ? 'their roster is full: they cut a bench player' : '',
+    ].filter(Boolean);
+    return `<li><button type="button" class="fd-row" data-finder="${i}"
+        aria-label="Load trade ${i + 1} into Trade mode">
+      <span class="fd-team">${esc(teamLabel(t.rosterId))}</span>
+      <span class="fd-gain num"><span class="pl-up">You ${g1(t.gain.mine)}</span> · Them ${g1(t.gain.theirs)}</span>
+      <span class="fd-side"><span class="fd-lbl">Give</span>${t.give.map(who).join('')}</span>
+      <span class="fd-side"><span class="fd-lbl">Get</span>${t.get.map(who).join('')}</span>
+      ${notes.length ? `<span class="fd-note">${esc(notes.join(' · '))}</span>` : ''}
+    </button></li>`;
+  }).join('');
+
+  // Everyone the search could not value, by reason and team. Never dropped
+  // quietly: a league full of rookies under the minimum would otherwise read
+  // as "no trades" when it means "not enough games to judge".
+  const left = [
+    [res.short, `under ${minG} game${minG === 1 ? '' : 's'}`],
+    [res.held, 'on IR or taxi'],
+    [res.missing, 'no stats this season'],
+    [res.noPos, 'no position'],
+  ].filter(([list]) => list.length);
+  const leftN = left.reduce((n, [list]) => n + list.length, 0);
+  const leftHtml = leftN ? `<details class="fd-left"><summary>${leftN} rostered player${
+      leftN === 1 ? '' : 's'} not searched</summary>${left.map(([list, why]) => `<p><strong>${esc(why)}</strong>: ${
+      list.map((x) => `${esc(byId.get(x.id)?.name || playerLabel(x.id).name)} (${esc(teamLabel(x.rosterId))})`).join(', ')}</p>`).join('')}</details>` : '';
+
+  const more = res.total - res.trades.length;
+  host.innerHTML = `<div class="fd">
+      <p class="pl-note">Trades that raise <strong>both</strong> teams' best weekly lineup, valued on
+        season points per game. Ranked by the smaller of the two gains, the one the other manager
+        would also take. Tap one to open it in Trade, whose verdict sums the players' points per
+        game without lineups, so a 2-for-1 that helps both lineups can read negative there.</p>
+      ${items ? `<ol class="cm-list fd-list">${items}</ol>`
+        : `<p class="pl-msg">No 1-for-1 or 2-for-1 trade improves both lineups.
+            <span class="pl-sub">Searched ${res.searched.teams} team${res.searched.teams === 1 ? '' : 's'}${
+              leftN ? `; ${leftN} rostered players were not searched (below)` : ''}.</span></p>`}
+      ${more > 0 ? `<p class="pl-note">${more} more mutual trade${more === 1 ? '' : 's'} not shown.</p>` : ''}
+      ${leftHtml}
+    </div>`;
+
+  $('#pl-meta').textContent = [
+    `Best lineup on season points per game through week ${state.season.through}`,
+    `players with ${minG}+ game${minG === 1 ? '' : 's'}`,
+    'both gains above 0',
+    `${res.searched.teams} teams, ${res.searched.evaluated.toLocaleString()} trades valued in ${ms} ms`,
+    scoringNote(),
+  ].join(' · ');
+}
+
 function renderTool(host) {
   const m = state.players.mode;
   // Each tool writes its own meta line only once it can draw; until then the
@@ -829,6 +937,7 @@ function renderTool(host) {
   if (m === 'bench') renderBench(host);
   else if (m === 'luck') renderLuck(host);
   else if (m === 'proj') { projView.render(host); projView.ensure(); }
+  else if (m === 'finder') renderFinder(host);
   else renderTrade(host);
 }
 
@@ -924,8 +1033,8 @@ function syncControls() {
   show('#pl-pos', !compare && (!tool || proj || stream));
   show('#pl-own', !compare && !tool);
   show('#pl-scope', !tool);
-  show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck');
-  show('#pl-min', compare || p.mode === 'trade' || proj);
+  show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck' && p.mode !== 'finder');
+  show('#pl-min', compare || p.mode === 'trade' || p.mode === 'finder' || proj);
 
   const min = $('#pl-min-n');
   if (min && min.value !== String(p.minGames)) min.value = String(p.minGames);
@@ -1046,6 +1155,18 @@ export function wire() {
       t.get = t.get.filter((x) => x !== id);
       t[add.dataset.tradeAdd].push(id);
       render();
+      return;
+    }
+    // A finder suggestion opens in Trade mode, where the existing verdict
+    // judges it on the same per-game basis.
+    const fd = e.target.closest('[data-finder]');
+    if (fd) {
+      const t = finderCache?.res?.trades[Number(fd.dataset.finder)];
+      if (t) {
+        state.players.trade = { give: t.give.slice(), get: t.get.slice() };
+        state.players.mode = 'trade';
+        render();
+      }
       return;
     }
     const del = e.target.closest('[data-trade-del]');
