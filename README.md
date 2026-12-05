@@ -353,13 +353,13 @@ loads when the tab opens and then at most hourly, or when you press Refresh.
   agreed. Otherwise it shows >99% or <1%, never rounded into a clinch. The
   caption also says that 100% is not a mathematical clinch.
 
-### Open choices (issue #9)
+### Modelling choices (issue #9)
 
-The defaults are stated in the tab's caption. Each one is awaiting the
-owner's call, with its measured effect in
-[issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
+The owner chose all four on 2026-12-05, keeping the original defaults. Each
+is stated in the tab's caption, with the measured effect of the alternative
+in [issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
 
-| Choice | Default | Measured effect of the alternative |
+| Choice | Decision | Measured effect of the alternative |
 |---|---|---|
 | Score distribution | normal(mean, SD) of the team's booked weeks | resampling its own scores moves P(playoffs) by up to 5.7 pts |
 | Tiebreak | points for | decides the last spot in 48-65% of simulations |
