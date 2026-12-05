@@ -14,6 +14,8 @@ import * as alerts from './alerts.js';
 import * as projView from './projacc-view.js';
 import * as dvpUi from './defvpos-ui.js';
 import * as streamUi from './streamers-ui.js';
+import * as usageUi from './usage-ui.js';
+import * as faabUi from './faab-ui.js';
 import * as trades from './trades.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -355,12 +357,19 @@ function renderAlerts(list) {
   host.hidden = false;
 
   const minG = state.players.minGames;
+  // Usage is context on an alert, never a ranking input: the list above is
+  // already ordered by Compare's gap, and this only adds a line to it.
+  const spikes = usageUi.spikeIndex(rows());
+  const usageLine = (a) => {
+    const sp = spikes.get(String(a.fa.id));
+    return sp ? `<span class="cm-sub wa-usage">Usage: ${esc(usageUi.describe(sp))}</span>` : '';
+  };
   const items = list.slice(0, ALERTS_SHOWN).map((a) => `<li>
       <button type="button" class="wa-item" data-alert-slot="${a.beats.index}"
               title="Open Compare at ${esc(slotName(a.beats.slot))}">
         <span class="wa-who"><span class="cm-name">${esc(a.fa.name)}</span>${trendTag(a.fa.id)}
           <span class="cm-sub">${esc(a.fa.pos)} ${esc(a.fa.team)} · ${n1(a.fa.ppg)} a game over ${a.fa.games}
-            · vs ${esc(beatenName(a.beats))} (${esc(slotName(a.beats.slot))}) ${n1(a.beats.ppg)}</span></span>
+            · vs ${esc(beatenName(a.beats))} (${esc(slotName(a.beats.slot))}) ${n1(a.beats.ppg)}</span>${usageLine(a)}</span>
         <span class="cm-gap is-up">+${a.gap.toFixed(1)}</span>
       </button>
     </li>`).join('');
@@ -416,7 +425,7 @@ async function ensureTrending() {
 
 // 'dvp' (Defences: points allowed by position and the playoff schedule) is
 // a tool too, but reads no season file: it is drawn before the season gate.
-const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'usage', 'faab']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -937,6 +946,7 @@ function renderTool(host) {
   if (m === 'bench') renderBench(host);
   else if (m === 'luck') renderLuck(host);
   else if (m === 'proj') { projView.render(host); projView.ensure(); }
+  else if (m === 'usage') usageUi.render(host, rows());
   else if (m === 'finder') renderFinder(host);
   else renderTrade(host);
 }
@@ -977,6 +987,8 @@ export function render() {
   // Streamers reads this week's projections and the rosters, not the season
   // files, so it does not wait behind them either.
   if (mode === 'stream') { if (toolEl) streamUi.render(toolEl); return; }
+  // FAAB reads the league's transactions, not the season files.
+  if (mode === 'faab') { if (toolEl) faabUi.render(toolEl); return; }
 
   const s = state.season;
   if (s.error && !s.loaded) {
@@ -1030,7 +1042,10 @@ function syncControls() {
   // Streamers filters by position and search like the table; it is always
   // free agents and always this week, so ownership and scope would do nothing.
   const stream = p.mode === 'stream';
-  show('#pl-pos', !compare && (!tool || proj || stream));
+  // Usage and FAAB filter by position and search too; Usage is always free
+  // agents and the latest completed week, FAAB always the whole season.
+  const usage = p.mode === 'usage' || p.mode === 'faab';
+  show('#pl-pos', !compare && (!tool || proj || stream || usage));
   show('#pl-own', !compare && !tool);
   show('#pl-scope', !tool);
   show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck' && p.mode !== 'finder');
@@ -1232,6 +1247,7 @@ export function wire() {
 // cannot see a race it was never told about.
 export function onSleeperChange() {
   invalidate();                               // ownership, at minimum
+  if (!faabUi.isFor(state.sleeper.leagueId)) faabUi.reset();
   // A different league has different matchups. A fresh object also orphans
   // any load in flight for the old league, which then discards its result.
   const mu = state.season.matchups;

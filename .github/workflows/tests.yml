@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, trade-finder, Worker pure-logic and drift-check tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, usage-spike, FAAB, trade-finder, Worker pure-logic and drift-check tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -99,6 +99,18 @@ jobs:
       # are counted and left out.
       - name: Streamers tests (offline)
         run: node tools/streamers-test.mjs
+
+      # Offline: real Sleeper weekly stat rows for a few players (weeks 1-12
+      # of 2026). Pins what counts as a game, that team rows are skipped, and
+      # the spike rule against numbers worked out by hand from the rows.
+      - name: Usage spike tests (offline)
+        run: node tools/usage-test.mjs
+
+      # Offline: one public FAAB league's real waiver claims, anonymised.
+      # Rivals, the bid distribution and remaining budget are each counted
+      # off the raw rows independently of js/faab.js.
+      - name: FAAB bid guide tests (offline)
+        run: node tools/faab-test.mjs
 
       # Offline: small leagues worked by hand (overlapping flex slots, a
       # 2-for-1 that frees a roster spot), plus 40 seeded random leagues that

@@ -4,6 +4,6 @@
   "type": "module",
   "description": "Static site; this file exists so Node can load js/*.js as ES modules for the test harnesses in tools/. The browser and GitHub Pages ignore it.",
   "scripts": {
-    "test": "node tools/bets-test.mjs && node tools/season-test.mjs && node tools/defence-test.mjs && node tools/winprob-test.mjs && node tools/playoffs-test.mjs && node tools/history-test.mjs && node tools/projacc-test.mjs && node tools/defvpos-test.mjs && node tools/boxscore-test.mjs && node tools/names-test.mjs && node tools/streamers-test.mjs && node tools/trades-test.mjs && node tools/worker-pure-test.mjs && node tools/drift-test.mjs && node tools/worker-test.mjs"
+    "test": "node tools/bets-test.mjs && node tools/season-test.mjs && node tools/defence-test.mjs && node tools/winprob-test.mjs && node tools/playoffs-test.mjs && node tools/history-test.mjs && node tools/projacc-test.mjs && node tools/defvpos-test.mjs && node tools/boxscore-test.mjs && node tools/names-test.mjs && node tools/streamers-test.mjs && node tools/usage-test.mjs && node tools/faab-test.mjs && node tools/trades-test.mjs && node tools/worker-pure-test.mjs && node tools/drift-test.mjs && node tools/worker-test.mjs"
   }
 }
