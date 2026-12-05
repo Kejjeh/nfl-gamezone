@@ -71,8 +71,9 @@ to do it through the Cloudflare dashboard with no CLI and no API token - which
 is also the brief to hand a browser-driving agent. That route pastes
 `dist/gamezone-push.bundle.js`, the three modules flattened into one file,
 since the dashboard editor takes only one. Regenerate it with
-`node tools/bundle-worker.mjs` after any change to the Worker or to
-`js/bets-core.js`.
+`node tools/bundle-worker.mjs` after any change to the Worker or to a `js/`
+module it imports (the bundler's `MODULES` list), and commit it in the same
+PR as the change, as its own commit; CI fails a PR whose bundle is stale.
 
 **1. Generate the keys.** From the project root:
 
