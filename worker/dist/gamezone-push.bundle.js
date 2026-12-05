@@ -2,7 +2,7 @@
 //
 //   node tools/bundle-worker.mjs
 //
-// js/bets-core.js + js/config.js + js/winprob-consts.js + js/season.js (scoreWith) + js/winprob.js + js/streamers.js + worker/src/vapid.js + worker/src/swing.js + worker/src/lineup.js + worker/src/fix.js + worker/src/calendar.js + worker/src/index.js,
+// js/bets-core.js + js/config.js + js/winprob-consts.js + js/season.js (scoreWith) + js/winprob.js + js/streamers.js + js/recapweek.js + worker/src/vapid.js + worker/src/swing.js + worker/src/lineup.js + worker/src/fix.js + worker/src/calendar.js + worker/src/index.js,
 // flattened into one module so it can be pasted into the Cloudflare dashboard
 // editor, which takes a single file. Deploying with wrangler does NOT need
 // this - wrangler bundles the modules itself. Edit the sources, never this.
@@ -1658,6 +1658,101 @@ function streamers({ rows, owned, values, scoring, pos = 'all', started = () => 
   return { list: list.slice(0, limit), total: list.length, counts };
 }
 
+/* --------------------------------------------------- js/recapweek.js */
+
+// Which week a recap is about, and when the weekly recap push may go: one
+// definition, read by the page (js/push.js, the Recap view's ?recap link) and
+// by the push Worker (worker/src/index.js), so the phone never announces a
+// week the page would not open. Pure: no state, no fetch, no imports - it is
+// flattened into the Worker bundle (tools/bundle-worker.mjs, MODULES).
+//
+// A week is BOOKED once Sleeper's `settings.last_scored_leg` reaches it.
+// Sleeper books on Tuesday, when the roster W/L moves too; points that exist
+// before then can still change (the same rule as playoffs.js and the recap's
+// playoff line). So the recap of week W is announced only once W is booked.
+//
+// The push is checked on Tuesday and Wednesday, Eastern time, and nowhere
+// else: booking lands on Tuesday, and a recap that turns up on a Friday is
+// about a week nobody is thinking about any more. Within those two days the
+// Worker looks every RECAP_EVERY_MIN minutes - each look costs one KV read and
+// one Sleeper fetch per opted-in league, and the cron fires every minute.
+
+const RECAP_DAYS = ['Tue', 'Wed'];
+const RECAP_TZ = 'America/New_York';
+const RECAP_EVERY_MIN = 30;
+
+// The newest booked week of a Sleeper league object, or 0 for none.
+function bookedWeek(league) {
+  const w = Number(league?.settings?.last_scored_leg);
+  return Number.isInteger(w) && w > 0 ? w : 0;
+}
+
+// True on a minute the Worker should look: Tuesday or Wednesday in Eastern
+// time, on a multiple of RECAP_EVERY_MIN. Decided from the clock alone, so
+// every other minute of the week costs nothing.
+function recapSlot(now) {
+  const d = new Date(now);
+  if (Number.isNaN(d.getTime())) return false;
+  const day = new Intl.DateTimeFormat('en-US', { timeZone: RECAP_TZ, weekday: 'short' }).format(d);
+  return RECAP_DAYS.includes(day) && d.getUTCMinutes() % RECAP_EVERY_MIN === 0;
+}
+
+// The week to announce, or null. Only an opted-in device, only a booked week,
+// and only a week newer than the last one announced to it - so one week is
+// one push, and a season that has ended (last_scored_leg stops moving) sends
+// nothing more.
+function recapDue({ on, booked, sent }) {
+  if (!on || !(booked > 0)) return null;
+  const last = Number(sent) || 0;
+  return booked > last ? booked : null;
+}
+
+// Where a tap goes: the page's Recap view on that week (main.js reads it).
+const recapLink = (week) => `./?recap=${Number(week)}`;
+
+const recapPts = (x) => (typeof x === 'number' && Number.isFinite(x) ? x.toFixed(2) : null);
+
+// The push text, from Sleeper's own matchup points for the week - nothing is
+// computed but who had more. A team with no matchup_id had a bye that week; a
+// game with a missing score says so rather than calling a winner.
+//
+//   matchups  Sleeper's /league/<id>/matchups/<week> list
+//   names     roster_id -> team name
+function recapMessage({ week, matchups, myRosterId, names = {} }) {
+  const list = Array.isArray(matchups) ? matchups : [];
+  const nameOf = (rid) => names[rid] || `Roster ${rid}`;
+  const mine = list.find((m) => m.roster_id === myRosterId);
+  let line;
+  if (!mine || recapPts(mine.points) == null) {
+    line = 'Your score is not in yet.';
+  } else if (mine.matchup_id == null) {
+    line = `You scored ${recapPts(mine.points)} on a bye week.`;
+  } else {
+    const opp = list.find((m) => m.matchup_id === mine.matchup_id && m.roster_id !== myRosterId);
+    if (!opp || recapPts(opp.points) == null) {
+      line = `You scored ${recapPts(mine.points)}.`;
+    } else {
+      const a = Math.round(mine.points * 100), b = Math.round(opp.points * 100);
+      const verb = a > b ? 'beat' : a < b ? 'lost to' : 'tied';
+      line = `You ${verb} ${nameOf(opp.roster_id)} ${recapPts(mine.points)}-${recapPts(opp.points)}.`;
+    }
+  }
+  // Top score among teams in a game, every tie named.
+  const played = list.filter((m) => m.matchup_id != null && recapPts(m.points) != null);
+  let top = '';
+  if (played.length) {
+    const best = Math.max(...played.map((m) => Math.round(m.points * 100)));
+    const who = played.filter((m) => Math.round(m.points * 100) === best).map((m) => nameOf(m.roster_id));
+    top = ` Top score: ${who.join(' and ')}, ${(best / 100).toFixed(2)}.`;
+  }
+  return {
+    title: `Week ${week} recap`,
+    body: `${line}${top} Tap for the full recap.`,
+    tag: `gz-recap-${week}`,
+    url: recapLink(week),
+  };
+}
+
 /* ----------------------------------------------- worker/src/vapid.js */
 
 // VAPID: the signature that lets a push service accept a message from us.
@@ -2564,6 +2659,7 @@ function buildICS({ events, now, leadMin, leagueId, rosterId, week, noGame = [],
 
 
 
+
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
 const SLEEPER_API = 'https://api.sleeper.app/v1';
 const SLEEPER_PROJ = 'https://api.sleeper.app/projections/nfl';
@@ -2683,6 +2779,9 @@ export default {
           last: status,
           lastScoreboardFailure: sbFail,
         },
+        // The weekly recap push: opt-in per device, checked only on these
+        // days, every this many minutes (js/recapweek.js).
+        recap: { days: RECAP_DAYS, tz: RECAP_TZ, everyMin: RECAP_EVERY_MIN },
       }, env);
     }
 
@@ -2705,6 +2804,7 @@ export default {
         matchup: matchupRef(body.matchup),
         swing: null,
         lock: null,
+        recap: { on: body.recap === true, sent: null },
         updated: Date.now(),
       };
       await saveSubs(env, all);
@@ -2724,10 +2824,28 @@ export default {
         rec.matchup = ref;
         rec.swing = null;                  // a new matchup starts a new baseline
         rec.lock = null;                   // and gets this window's reminder
+        // and its own booked weeks: another league's last recap says nothing here
+        if (rec.recap) rec.recap = { ...rec.recap, sent: null };
         rec.updated = Date.now();
         await saveSubs(env, all);
       }
       return json({ ok: true, linked: !!ref }, env);
+    }
+
+    // The weekly recap push is opt-in: the page's switch sends on/off here.
+    // Turning it off keeps the last week sent, so switching it back on does
+    // not repeat a recap already seen.
+    if (url.pathname === '/recap') {
+      if (typeof body.on !== 'boolean') return json({ error: 'on must be true or false' }, env, 400);
+      const all = await loadSubs(env);
+      const rec = all[await idFor(body.endpoint || '')];
+      if (!rec) return json({ error: 'unknown subscription' }, env, 404);
+      if (rec.recap?.on !== body.on) {
+        rec.recap = { on: body.on, sent: rec.recap?.sent ?? null };
+        rec.updated = Date.now();
+        await saveSubs(env, all);
+      }
+      return json({ ok: true, on: body.on }, env);
     }
 
     if (url.pathname === '/bets') {
@@ -2871,7 +2989,9 @@ async function read(env, key) {
 
 /* ------------------------------------------------------------------ tick */
 
-async function tick(env) {
+// `at` is for tests: a tick decided as if at that moment (the recap slot is a
+// clock rule, so a quiet-tick test must not land on one by chance).
+async function tick(env, at = null) {
   // The scoreboard comes FIRST, before any KV call. A tick on a Tuesday, or at
   // 3am on a Monday, has to cost nothing at all: the free plan allows 1,000
   // writes and 1,000 list requests a day, and this cron fires 1,440 times.
@@ -2888,15 +3008,18 @@ async function tick(env) {
   const games = normalizeGames(scoreboard);
   const week = weekOf(scoreboard);
   const live = games.filter((g) => g.state === 'in');
-  const now = Date.now();
+  const now = at ?? Date.now();
 
   // Is a lineup-lock reminder due? Decided from the scoreboard alone, so a
   // quiet minute still costs no KV.
   const lk = lockConfig(env);
   const lockWin = lk.cfg ? dueWindow(kickoffWindows(games), now, lk.cfg.leadMin) : null;
+  // Is this a minute to look for a newly booked week? Clock alone, no KV.
+  const recapNow = recapSlot(now);
 
-  // Nothing is moving and nothing is about to lock, so nothing can have changed.
-  if (!live.length && !lockWin) return { skipped: 'no live games' };
+  // Nothing is moving, nothing is about to lock and no recap is to be looked
+  // for, so nothing can have changed.
+  if (!live.length && !lockWin && !recapNow) return { skipped: 'no live games' };
 
   const all = await loadSubs(env);
   const ids = Object.keys(all);
@@ -2925,6 +3048,19 @@ async function tick(env) {
     if (lock.status) await noteLockStatus(env, lock.status, now);
   }
 
+  // Weekly recap. Its own try too: a Sleeper outage on a Tuesday sends
+  // nothing and marks nothing, so the next slot tries again.
+  let recap = null;
+  if (recapNow) {
+    try {
+      recap = await recapTick(all, new Set(sending));
+      for (const r of recap) if (r.push && !sending.includes(r.id)) sending.push(r.id);
+    } catch (err) {
+      console.log('recap failed', String(err));
+      recap = [{ error: String(err.message || err).slice(0, 300) }];
+    }
+  }
+
   // One write for every device, and only when a tracked number actually moved.
   // This used to be an unconditional put() per subscription per live minute,
   // which is what emptied the daily write quota.
@@ -2943,7 +3079,7 @@ async function tick(env) {
   }
   if (dropped) await saveSubs(env, all);
 
-  return { live: live.length, subs: ids.length, wrote, results, swings, lock };
+  return { live: live.length, subs: ids.length, wrote, results, swings, lock, recap };
 }
 
 // Bet legs and matchup swings: everything that needs a game in progress.
@@ -3126,6 +3262,74 @@ async function swingTick(env, all, games, wk, now, betPushes = new Set()) {
         : msg;
     }
     out.push({ id: x.id, push: d.push, reason: d.reason, p: fc.result.p, phase: fc.phase });
+  }
+  return out;
+}
+
+/* -------------------------------------------------------- weekly recap */
+
+// One push per opted-in device per booked week: "Week 13 recap: you beat X
+// 120.40-98.20. Top score: Y." Tapping it opens the page's Recap view on that
+// week. Which week, and when to look, are js/recapweek.js, shared with the
+// page.
+//
+// Cost, on a look (every RECAP_EVERY_MIN minutes, Tuesday and Wednesday
+// only): the one KV read every tick already makes, then one Sleeper fetch per
+// opted-in league (the league, for last_scored_leg). Only a league with a
+// newly booked week costs three more (matchups, rosters, users), once. A
+// device is marked sent only when its message was built, so a failed fetch is
+// retried at the next look and never announces a week it could not read.
+async function recapTick(all, betPushes = new Set()) {
+  const opted = Object.entries(all).filter(([, rec]) => rec.matchup && rec.recap?.on);
+  if (!opted.length) return [];
+  const leagues = [...new Set(opted.map(([, r]) => r.matchup.leagueId))].slice(0, MAX_LEAGUES);
+  const booked = new Map();
+  for (const lid of leagues) {
+    try { booked.set(lid, bookedWeek(await fetchJSON(`${SLEEPER_API}/league/${lid}`))); }
+    catch (err) { booked.set(lid, { error: String(err) }); }
+  }
+  const weekData = new Map();     // `${league}:${week}` -> Promise<{ matchups, names }>
+  const dataFor = (lid, week) => {
+    const key = `${lid}:${week}`;
+    if (!weekData.has(key)) {
+      weekData.set(key, (async () => {
+        const [matchups, rosters, users] = await Promise.all([
+          fetchJSON(`${SLEEPER_API}/league/${lid}/matchups/${week}`),
+          fetchJSON(`${SLEEPER_API}/league/${lid}/rosters`),
+          fetchJSON(`${SLEEPER_API}/league/${lid}/users`),
+        ]);
+        if (!Array.isArray(matchups) || !matchups.length) throw new Error(`no matchups for week ${week}`);
+        const byUser = new Map((users || []).map((u) => [u.user_id, u]));
+        const names = {};
+        for (const r of rosters || []) {
+          const u = byUser.get(r.owner_id);
+          names[r.roster_id] = r.metadata?.team_name || u?.metadata?.team_name || u?.display_name || `Roster ${r.roster_id}`;
+        }
+        return { matchups, names };
+      })());
+    }
+    return weekData.get(key);
+  };
+
+  const out = [];
+  for (const [id, rec] of opted) {
+    const lid = rec.matchup.leagueId;
+    if (!booked.has(lid)) continue;
+    const b = booked.get(lid);
+    if (typeof b !== 'number') { out.push({ id, error: b.error }); continue; }
+    const week = recapDue({ on: true, booked: b, sent: rec.recap.sent });
+    if (!week) { out.push({ id, push: false, booked: b }); continue; }
+    try {
+      const { matchups, names } = await dataFor(lid, week);
+      const msg = recapMessage({ week, matchups, myRosterId: rec.matchup.rosterId, names });
+      rec.pending = betPushes.has(id) && rec.pending
+        ? { ...rec.pending, body: `${rec.pending.body} - ${msg.title}` }
+        : msg;
+      rec.recap = { ...rec.recap, sent: week };
+      out.push({ id, push: true, week });
+    } catch (err) {
+      out.push({ id, error: String(err) });
+    }
   }
   return out;
 }
