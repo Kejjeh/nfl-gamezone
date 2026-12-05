@@ -25,6 +25,8 @@
 // same trade without him plus a throw-in. After evaluation the same rule is
 // applied exactly, against the real lineups, and a trade carrying a throw-in
 // is dropped. One side is valued first and the other only if it gained.
+// All of this assumes no negative per-game value; with one anywhere, the
+// search runs exhaustively instead (see `nonNegative` below).
 import { optimalLineup, positionsForSlot } from './season.js';
 
 export const SHAPES = {
@@ -119,7 +121,7 @@ export function findTrades({ slots, rosterSize, mine, rosters, byId, minGames, s
   // more than him; with that many better, at least `room` remain after any
   // trade, and within one position only the top `room` ever start.
   const couldStart = (p, team) => {
-    if (!prune) return true;
+    if (!monotone) return true;
     const r = roomOf(p.pos);
     if (!r) return false;
     let better = 0;
@@ -132,8 +134,16 @@ export function findTrades({ slots, rosterSize, mine, rosters, byId, minGames, s
   // path seats the newcomer without unseating anyone). So giving a second
   // player away never raises your own gain: a 2-for-1 can help you only if
   // both of its 1-for-1 halves do, and a 1-for-2 can help them only if both
-  // of theirs do. One negative value voids that, and the bound is not used.
-  const monotone = prune && teams.every((t) => t.valued.every((p) => p.pts >= 0));
+  // of theirs do.
+  //
+  // One negative value voids every shortcut here, because optimalLineup()
+  // fills every slot it can before it scores: taking a player away can force
+  // a negative one into an empty slot, so a "throw-in" who starts for nobody
+  // can still be what makes a trade work. With one anywhere in the league,
+  // nothing is pruned and no trade is dropped as a throw-in: the search is
+  // exhaustive (and slower), which is the price of not guessing.
+  const nonNegative = teams.every((t) => t.valued.every((p) => p.pts >= 0));
+  const monotone = prune && nonNegative;
 
   const meBefore = value(me.valued);
   const found = [];
@@ -178,7 +188,7 @@ export function findTrades({ slots, rosterSize, mine, rosters, byId, minGames, s
           // throw-in: the trade is the smaller one plus nothing. Drop it.
           const throwIn = give.some((p) => !meBefore.starts.has(p.id) && !themAfter.starts.has(p.id))
             || get.some((p) => !themBefore.starts.has(p.id) && !mineAfter.starts.has(p.id));
-          if (throwIn) { searched.pruned += 1; continue; }
+          if (throwIn && nonNegative) { searched.pruned += 1; continue; }
 
           // Taking more players than you give means cutting one if the
           // roster is full. Lineup value is unchanged by it: the roster then

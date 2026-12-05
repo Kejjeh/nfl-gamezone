@@ -597,7 +597,11 @@ Two prunes do the work, and both are sound:
 2. **Monotone bound.** When no player's per-game value is negative, adding a
    player never lowers a lineup. So a 2-for-1 can help you only if both of its
    1-for-1 halves do, and a 1-for-2 can help them only if both of theirs do.
-   One negative value anywhere switches this bound off.
+   One negative value anywhere switches this bound off, along with the
+   player-level prune and the throw-in drop. Every slot is filled before
+   points are counted, so taking a player away can push a negative one into
+   an empty slot. A player who starts for nobody can then be what makes a
+   trade work. Such a league is searched exhaustively instead.
 
 The test runs 40 seeded random leagues, a quarter of them with negative
 values, through both searches and requires identical lists. Making either

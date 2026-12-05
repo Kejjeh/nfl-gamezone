@@ -203,6 +203,27 @@ const pick = (t) => [t.give, t.get, t.gain.mine, t.gain.theirs];
     [res.searched.pruned, res.searched.candidates], [4, 4]);
 }
 
+// A negative per-game value breaks "a throw-in changes nothing". The lineup
+// fills every slot it can before it scores, so removing a player can force a
+// negative one into an empty slot. Slots RB, WR.
+// Me:   a RB 10, p RB -10, w WR 5. RB a 10 + WR w 5 = 15.
+// Them: r RB 1, c WR 20, x WR 19. RB r 1 + WR c 20 = 21.
+// a+p for c: me w and c, no RB, so RB empty + WR c 20 = 20 (+5);
+//            them RB a 10 + WR x 19 = 29 (+8). Mutual.
+// p starts for neither side, yet a-for-c alone is worth -5 to me: without
+// a, p is forced into RB (-10 + 20 = 10). So p is not a throw-in here, and
+// the 2-for-1 must be listed.
+{
+  const byId = league([R('a', 'RB', 10), R('p', 'RB', -10), R('w', 'WR', 5), R('r', 'RB', 1), R('c', 'WR', 20), R('x', 'WR', 19)]);
+  const res = trades.findTrades({
+    slots: ['RB', 'WR'], rosterSize: 4, mine: 1,
+    rosters: [roster(1, ['a', 'p', 'w']), roster(2, ['r', 'c', 'x'])],
+    byId, minGames: 1,
+  });
+  check('with a negative value, a trade carrying a non-starter is still found',
+    res.trades.some((t) => t.give.join() === 'a,p' && t.get.join() === 'c' && t.gain.mine === 5 && t.gain.theirs === 8), true);
+}
+
 // The pruning must never lose a trade. Seeded random leagues, each searched
 // with and without it: the two lists must be identical. (The exact throw-in
 // rule still runs with pruning off, so this isolates the player-level prune.)

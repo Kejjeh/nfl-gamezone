@@ -27,7 +27,7 @@ node tools/defvpos-test.mjs                     # points allowed by position + p
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
 node tools/streamers-test.mjs                   # this week's free-agent pickups; offline. expect: 28 passed, 0 failed
-node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 35 passed, 0 failed
+node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 36 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
@@ -374,8 +374,11 @@ npm test                                        # runs all thirteen
   everyone) rises above zero, ranked by the smaller gain. Two prunes keep a
   12-team search at ~0.2 s instead of ~0.5 s (README, "Find trades"): a player
   who cannot start for either side, and a monotone bound on 2-for-1 and
-  1-for-2 that holds only when **no** per-game value is negative (the code
-  switches it off otherwise). `trades-test.mjs` runs 40 seeded random
+  1-for-2 that holds only when **no** per-game value is negative. A negative
+  value anywhere switches off both prunes *and* the throw-in drop, and the
+  search runs exhaustively: the lineup fills every slot before it scores, so a
+  player who starts for nobody can still be what makes a trade work (found in
+  review; pinned by a test). `trades-test.mjs` runs 40 seeded random
   leagues through `prune: false` and requires the identical list; keep that
   check if you touch either prune. Players under `minGames`, with no stats
   row, no position, or on IR/taxi are not searched and are named with their

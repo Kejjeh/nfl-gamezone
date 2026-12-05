@@ -913,7 +913,7 @@ function renderFinder(host) {
         would also take. Tap one to open it in Trade, whose verdict sums the players' points per
         game without lineups, so a 2-for-1 that helps both lineups can read negative there.</p>
       ${items ? `<ol class="cm-list fd-list">${items}</ol>`
-        : `<p class="pl-msg">No 1-for-1 or 2-for-1 trade improves both lineups.
+        : `<p class="pl-msg">No 1-for-1, 2-for-1 or 1-for-2 trade improves both lineups.
             <span class="pl-sub">Searched ${res.searched.teams} team${res.searched.teams === 1 ? '' : 's'}${
               leftN ? `; ${leftN} rostered players were not searched (below)` : ''}.</span></p>`}
       ${more > 0 ? `<p class="pl-note">${more} more mutual trade${more === 1 ? '' : 's'} not shown.</p>` : ''}
