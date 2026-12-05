@@ -16,6 +16,7 @@ import * as espn from './espn.js';
 import * as bridge from './bridge.js';
 import * as alerts from './alerts.js';
 import * as box from './boxscore.js';
+import * as swing from './playswing.js';
 
 const rendered = new Map();   // playId -> node
 
@@ -81,6 +82,57 @@ export const PLAY_TYPES = {
   },
 };
 
+/* ---------- fantasy play swing ---------- */
+
+// playId -> label, from the windows matchup.js records (playswing.js). Built
+// from every annotated play we hold, not just what is on screen, and rebuilt
+// whenever the plays or the windows change: ESPN can deliver a play after
+// the Sleeper poll that counted it, and the claim has to move with it.
+let swingLabels = { version: -1, labels: new Map() };
+
+function invalidateSwings() { swingLabels.version = -1; }
+
+function labelsNow() {
+  const ps = state.playSwing;
+  if (swingLabels.version === ps.version) return swingLabels.labels;
+  let labels = new Map();
+  if (ps.swings.length) {
+    const plays = [];
+    for (const p of state.plays.values()) {
+      if (p.fan?.all?.length) plays.push({ id: p.id, ts: p.ts, pids: p.fan.all });
+    }
+    try {
+      labels = swing.attribute(ps.swings, plays).labels;
+    } catch (err) {
+      console.error('[playswing] attribution refused', err);
+    }
+  }
+  swingLabels = { version: ps.version, labels };
+  return labels;
+}
+
+const swingOfPlay = (p) => labelsNow().get(p.id) || null;
+
+function swingTag(p) {
+  const lab = swingOfPlay(p);
+  const d = swing.describeSwing(lab);
+  if (!d) return '';
+  const pts = Math.min(99, Math.round(Math.abs(lab.dp) * 100));
+  const fmt = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  const tip = [
+    `Your chance to win your fantasy matchup ${lab.dp > 0 ? 'rose' : 'fell'} ${pts} point${pts === 1 ? '' : 's'}`
+      + ` on the Sleeper update after this play (${fmt(lab.t0)}–${fmt(lab.t1)}).`,
+    'Only the points count here; the clock running down is left out.',
+    d.others ? `${d.others} other play${d.others === 1 ? '' : 's'} by starters whose points moved fell in the same update.`
+      + " Sleeper's numbers cannot tell them apart, so each carries the whole change." : '',
+    d.uncovered ? `${d.uncovered} starter${d.uncovered === 1 ? '' : 's'} moved in the same update with no play to show for it`
+      + ' (a defence’s sack or points allowed, say), so this play is not the whole story.' : '',
+    lab.late ? 'Sleeper counted it at least one update after the play.' : '',
+  ].filter(Boolean).join(' ');
+  return `<span class="tag tag--fwp ${lab.dp > 0 ? 'up' : 'down'}" title="${esc(tip)}">`
+    + `${esc(d.text)}${d.shared ? ' <span class="fwp-shared">(shared)</span>' : ''}</span>`;
+}
+
 function matchesTypes(p) {
   const sel = state.filters.types;
   if (!sel || !sel.size) return true;
@@ -124,6 +176,9 @@ function passes(p) {
     // flag), so it belongs in the feed's colour, not behind this chip. Score
     // plus key is 496, or 19%.
     case 'big': { const t = tierOf(p); return t === 'score' || t === 'key'; }
+    // Plays that moved YOUR fantasy matchup by swing.TURNING_MIN or more,
+    // either way. Only live windows count, so a pinned finished week is empty.
+    case 'turning': return swing.isTurningPoint(swingOfPlay(p));
     default: return true;
   }
 }
@@ -149,6 +204,7 @@ function tags(p) {
     out.push(`<span class="tag tag--wp" title="Win probability moved this much">`
       + `${Math.round(sw * 100)}% swing</span>`);
   }
+  out.push(swingTag(p));
   return out.join('');
 }
 
@@ -256,9 +312,11 @@ export function ingest(plays, { flash = true } = {}) {
 
   // Oldest first so each insertion lands above the previous one.
   fresh.sort((a, b) => a.ts - b.ts || a.seq - b.seq);
+  // All of them first: a new play can take a swing window's claim.
+  for (const p of fresh) annotate(p);
+  if (fresh.length) invalidateSwings();
 
   for (const p of fresh) {
-    annotate(p);
     const game = state.games.get(p.eventId);
     alerts.onNewPlay(p, game);
     if (!passes(p)) continue;
@@ -293,8 +351,9 @@ export function rebuild() {
   list.replaceChildren();
   rendered.clear();
 
-  const all = [...state.plays.values()]
-    .map(annotate)
+  const annotated = [...state.plays.values()].map(annotate);
+  invalidateSwings();
+  const all = annotated
     .filter(passes)
     .sort((a, b) => b.ts - a.ts || b.seq - a.seq)
     .slice(0, cap());
@@ -426,7 +485,14 @@ function showEmptyIfNeeded(list) {
     .sort((a, b) => a.date.localeCompare(b.date))[0];
 
   let msg;
-  if (state.filters.mode !== 'all' || state.filters.gameId) {
+  if (state.filters.mode === 'turning' && !state.filters.gameId && !state.filters.types.size && !state.filters.athleteId) {
+    const pct = Math.round(swing.TURNING_MIN * 100);
+    msg = !state.sleeper.leagueId
+      ? '<b>No league connected</b>Turning points are the plays that moved your fantasy matchup. Connect Sleeper in Settings.'
+      : `<b>No turning points yet</b>Plays that move your chance to win by ${pct} points or more land here, `
+        + 'measured live between Sleeper updates. Nothing is measured before kickoff, while the page is closed, '
+        + 'or for a week that is already over.';
+  } else if (state.filters.mode !== 'all' || state.filters.gameId) {
     msg = '<b>Nothing matches yet</b>Plays will appear here as they happen.';
   } else if (live) {
     msg = '<b>Waiting on the first plays</b>Games are under way.';

@@ -99,3 +99,9 @@ jobs:
       # are counted and left out.
       - name: Streamers tests (offline)
         run: node tools/streamers-test.mjs
+
+      # Offline: each window between two Sleeper polls moves the fantasy win
+      # chance; only the points part goes on a play, only to starters whose
+      # points moved, and a shared window is never split.
+      - name: Play swing tests (offline)
+        run: node tools/playswing-test.mjs

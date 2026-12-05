@@ -27,6 +27,12 @@ export const state = {
   // the header has no forecast rather than letting it read 50%.
   projections: { key: null, week: null, rows: null, at: 0, error: null },
 
+  // How much each window between two Sleeper polls moved the matchup's win
+  // chance (playswing.js). matchup.js appends one entry per live poll in
+  // which a starter's points moved; feed.js puts them on the plays. Kept per
+  // league, roster and week under `wpSwing:...`; `version` bumps on change.
+  playSwing: { key: null, swings: [], version: 0 },
+
   bridge: { athleteToSleeper: new Map(), ready: false, unresolved: [] },
 
   // Tracked bets, loaded from localStorage by bets.js. Legs hold an ESPN

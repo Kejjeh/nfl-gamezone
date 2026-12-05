@@ -661,6 +661,12 @@ body.panel-closed #panel { display: none; }
    it qualifies a play rather than announcing one. */
 .tag--wp    { background: color-mix(in srgb, var(--accent) 18%, transparent);
               color: #a8ccff; font-variant-numeric: tabular-nums; }
+/* Fantasy play swing: what the play did to YOUR matchup's win chance.
+   Your colour when it helped you, the opponent's when it hurt. */
+.tag--fwp   { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tag--fwp.up   { background: color-mix(in srgb, var(--mine) 18%, transparent); color: var(--mine); }
+.tag--fwp.down { background: color-mix(in srgb, var(--opp) 18%, transparent); color: var(--opp); }
+.tag--fwp .fwp-shared { font-weight: 600; opacity: 0.8; }
 
 /* --- fantasy attribution --- */
 
