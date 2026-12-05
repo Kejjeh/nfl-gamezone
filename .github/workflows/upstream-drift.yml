@@ -6,7 +6,7 @@
 # the result: opened (labelled upstream-drift) when something stops matching,
 # commented on when the failing lines change, closed on the next green run.
 #
-#   syntax check -> tools/upstream-check.mjs -> tools/worker-test.mjs
+#   syntax check -> tools/upstream-check.mjs -> tools/worker-live.mjs
 #   -> tools/defence-audit.mjs over every settled week (exactly 4 named failures)
 #   -> tools/history-audit.mjs, only if the GZ_HISTORY_LEAGUE_IDS secret is set
 #

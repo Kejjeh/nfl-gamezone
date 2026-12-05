@@ -1,6 +1,6 @@
 // Exercise the push Worker without deploying it.
 //
-//   node tools/worker-test.mjs
+//   node tools/worker-live.mjs
 //
 // Covers everything except the final hop to Apple: the VAPID signature is
 // generated and verified, the cron tick runs against live ESPN data with a
@@ -12,8 +12,8 @@ import * as core from '../js/bets-core.js';
 // The same suite runs against either the three real modules or the flattened
 // single-file bundle the Cloudflare dashboard needs:
 //
-//   node tools/worker-test.mjs                  # worker/src/
-//   GZ_WORKER=bundle node tools/worker-test.mjs # worker/dist/
+//   node tools/worker-live.mjs                  # worker/src/
+//   GZ_WORKER=bundle node tools/worker-live.mjs # worker/dist/
 //
 // A bundler that drops a function would otherwise look fine until a Sunday.
 const BUNDLE = process.env.GZ_WORKER === 'bundle';

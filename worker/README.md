@@ -57,7 +57,7 @@ live minute whether anything had changed or not. The note that used to sit here
 read "a four-hour slate at one run a minute is 240", which counted only writes,
 only during games, and only for one device.
 
-`tools/worker-test.mjs` now asserts the operation counts rather than only that
+`tools/worker-live.mjs` now asserts the operation counts rather than only that
 a push goes out, so this cannot come back quietly.
 
 Nothing here needs a paid plan, and nothing bills by usage. If you would rather
@@ -164,7 +164,7 @@ change - `SWING_*` in `wrangler.toml`, explained there.
 - **One swing, one push.** A move is measured from the *last push*, not the
   last poll; a 5-point hysteresis band stops 69% <-> 71% from re-crossing;
   and no two swing pushes are closer than 3 minutes. A swing still true when
-  the cooldown ends is sent then. `tools/worker-test.mjs` drives 41 polls
+  the cooldown ends is sent then. `tools/worker-live.mjs` drives 41 polls
   climbing 50% -> 90% and expects exactly 2 pushes.
 - **What it fetches**, only while a game is live and only for subscriptions
   with a linked matchup: Sleeper's `/league/<id>/matchups/<week>` every tick
@@ -246,7 +246,7 @@ A clean lineup sends nothing. The lead time is `LOCK_LEAD_MIN` in
   player on a bye still has a row, with his team and no real stats
   (measured week 13: all 108 bye-team rows); a **defence** on a bye has none,
   so a starter id that is a team abbreviation stands in for its own row.
-  `worker-test.mjs` checks the live rows still carry names and bye players.
+  `worker-live.mjs` checks the live rows still carry names and bye players.
 - **Cost.** Deciding whether a window is due needs only the scoreboard the
   cron already fetches, so a quiet minute still costs no KV. In a due window:
   one matchups fetch per linked league plus one projections fetch, once; then
@@ -382,7 +382,7 @@ deleted.
 ## Testing
 
 ```bash
-node tools/worker-test.mjs
+node tools/worker-live.mjs
 ```
 
 Runs against live ESPN data with a fake KV and an intercepted push endpoint. It
@@ -409,7 +409,7 @@ calendar feed are tested twice: their pure halves offline in
 in the push, on `/health` and on the test route, and missing rosters or
 mismatched slot labels sending no fix; the calendar with no KV operation,
 its headers, 400/404/502, and a repeat served from the edge cache.
-`GZ_WORKER=bundle node tools/worker-test.mjs` runs the same
+`GZ_WORKER=bundle node tools/worker-live.mjs` runs the same
 suite against the flattened bundle.
 
 What it cannot cover is the last hop. Whether an iPhone actually buzzes is
@@ -417,10 +417,10 @@ something only an iPhone can tell you.
 
 ## Deploying the swing alert, and checking it on the phone
 
-1. `node tools/worker-test.mjs` reads `0 failed`.
+1. `node tools/worker-live.mjs` reads `0 failed`.
 2. Deploy: `cd worker && npx wrangler deploy`. Or, by browser, rebuild the
    bundle with `node tools/bundle-worker.mjs`, check it with
-   `GZ_WORKER=bundle node tools/worker-test.mjs`, and paste it per
+   `GZ_WORKER=bundle node tools/worker-live.mjs`, and paste it per
    DEPLOY-BY-BROWSER.md. The Worker now also imports `js/winprob.js`,
    `js/winprob-consts.js`, `js/config.js` and `scoreWith` from `js/season.js`.
 3. `curl https://gamezone-push.<subdomain>.workers.dev/health` shows
@@ -455,7 +455,7 @@ something only an iPhone can tell you.
 The Worker now also imports `js/streamers.js`; `tools/bundle-worker.mjs`
 lists it, with `worker/src/fix.js` and `worker/src/calendar.js`. Rebuild the
 bundle before a browser deploy and check it with
-`GZ_WORKER=bundle node tools/worker-test.mjs`.
+`GZ_WORKER=bundle node tools/worker-live.mjs`.
 
 1. After deploying, with a league linked: Settings -> **Send a test alert**.
    If a starter needs fixing, the `Lineup:` line ends with
