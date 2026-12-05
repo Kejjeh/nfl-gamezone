@@ -174,17 +174,109 @@ function describeIssue(i) {
 // The notification, or null when there is nothing to say. Only ever called
 // with a successful check: a failed one sends nothing at all, so this can
 // never be mistaken for an all-clear. `fix` is fix.js fixText(), or ''.
-export function lockMessage(issues, minsToKick, fix = '') {
-  if (!issues.length) return null;
-  const named = issues.map(describeIssue).filter(Boolean);
-  const empty = issues.filter((i) => i.kind === 'empty').length;
-  if (empty) named.push(empty === 1 ? '1 empty slot' : `${empty} empty slots`);
+//
+// `traps` is irTraps() output, `irNote` a sentence for an IR check that could
+// not run (it rides along on a reminder that goes anyway; on its own it is
+// not a reminder, see lockTick). An IR trap goes first and is a reason to
+// send on its own: while it holds, nothing else in the lineup can be changed.
+export function lockMessage(issues, minsToKick, fix = '', traps = [], irNote = '') {
   const n = issues.length;
+  const t = (traps || []).length;
+  if (!n && !t) return null;
+  const parts = [];
+  if (t) parts.push(irText(traps));
+  if (n) {
+    const named = issues.map(describeIssue).filter(Boolean);
+    const empty = issues.filter((i) => i.kind === 'empty').length;
+    if (empty) named.push(empty === 1 ? '1 empty slot' : `${empty} empty slots`);
+    parts.push(`${named.join(', ')}.${fix ? ` ${fix}` : ''}`);
+  }
+  if (irNote) parts.push(irNote);
   const when = Number.isFinite(minsToKick) && minsToKick >= 0
     ? ` Kickoff in ${Math.max(1, Math.round(minsToKick))} min.` : '';
-  return {
-    title: n === 1 ? 'Lineup: 1 starter to fix' : `Lineup: ${n} starters to fix`,
-    body: `${named.join(', ')}.${fix ? ` ${fix}` : ''}${when}`,
-    tag: 'gz-lock',
-  };
+  const title = t && !n ? 'Lineup: fix your IR slot'
+    : t ? `Lineup: IR slot + ${n === 1 ? '1 starter' : `${n} starters`} to fix`
+      : n === 1 ? 'Lineup: 1 starter to fix' : `Lineup: ${n} starters to fix`;
+  return { title, body: `${parts.join(' ')}${when}`, tag: 'gz-lock' };
+}
+
+/* ------------------------------------------------------ the IR slot */
+
+// The IR-slot lock, ported from Kejjeh/gridiron (`gridiron.irslot`, its
+// ADR-0002). Sleeper lets a player sit in the IR slot only while he carries
+// a tag the league allows there. When the tag clears - he is activated, or
+// upgraded to Questionable - and he is still in the slot, Sleeper blocks
+// EVERY lineup move, add and drop for the team until he is moved out, and he
+// cannot be moved once his own game kicks off. 2026 week 10: an activated
+// back still in the slot at a 9:30 ET kickoff froze the owner's lineup for
+// the day, and nothing warned, because everything read "in the IR slot" as
+// "IR-eligible".
+
+// The tags this league allows in the IR slot, upper-cased, or null when the
+// league's settings could not be read. "IR" is always allowed; every other
+// tag is the suffix of a `reserve_allow_<tag>` setting that is 1. Read off
+// the league rather than listed here, because leagues differ: gridiron's
+// league (measured, live league settings) allows out, doubtful, sus, na, cov
+// and dnr, and Sleeper offers more switches than that. `reserve_slots` is a
+// count, not a switch, and is never read as one.
+export function reserveAllowed(settings) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+  const tags = ['IR'];
+  for (const [k, v] of Object.entries(settings)) {
+    const m = /^reserve_allow_([a-z0-9]+)$/i.exec(k);
+    if (m && Number(v) === 1) tags.push(m[1].toUpperCase());
+  }
+  return [...new Set(tags)];
+}
+
+// Every player in my IR slot whose tag does not allow him there.
+//
+//   reserve  my roster's `reserve` from /league/<id>/rosters (null = none)
+//   rows     lineupRows() output, asked for these players too
+//   allowed  reserveAllowed(league.settings)
+//   games    normalizeGames() output for the week
+//
+// Returns [{ pid, name, tag, kind, locked }], kind one of:
+//   'ir trap'     his tag ('' = none) is not one the league allows there
+//   'ir unknown'  no projection row, or the league's settings unread: the tag
+//                 cannot be checked. Named, never assumed allowed - the same
+//                 rule as a starter this check cannot see.
+// `locked`: his own game has kicked off, so he cannot be moved until it ends.
+// A tag compared upper-cased and trimmed, as gridiron does.
+export function irTraps({ reserve, rows, allowed, games }) {
+  const out = [];
+  for (const raw of reserve || []) {
+    const pid = raw == null ? '' : String(raw);
+    if (!pid || pid === '0') continue;
+    const row = rows?.[pid];
+    const game = row?.team
+      ? (games || []).find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team))
+      : null;
+    const locked = !!game && game.state !== 'pre';
+    if (!row || !Array.isArray(allowed)) {
+      out.push({ pid, name: row?.name || pid, tag: null, kind: 'ir unknown', locked });
+      continue;
+    }
+    const tag = String(row.injury ?? '').trim();
+    if (allowed.includes(tag.toUpperCase())) continue;
+    out.push({ pid, name: row.name, tag, kind: 'ir trap', locked });
+  }
+  return out;
+}
+
+// The sentence for the IR slot, put before everything else in the reminder:
+// while it holds, no other fix can be made.
+export function irText(traps) {
+  const lines = [];
+  for (const t of traps || []) {
+    if (t.kind === 'ir unknown') {
+      lines.push(`IR slot: could not check ${t.name}'s tag - check he is still allowed there.`);
+      continue;
+    }
+    const tag = t.tag ? `tagged ${t.tag}` : 'no injury tag';
+    lines.push(t.locked
+      ? `IR slot: ${t.name} (${tag}) is not allowed there and his game has started - Sleeper blocks every lineup move until it ends.`
+      : `IR slot: move ${t.name} (${tag}) out before your first kickoff, or Sleeper blocks every lineup move, add and drop.`);
+  }
+  return lines.join(' ');
 }

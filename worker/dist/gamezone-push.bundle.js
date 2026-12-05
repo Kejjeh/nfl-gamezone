@@ -2172,19 +2172,111 @@ function describeIssue(i) {
 // The notification, or null when there is nothing to say. Only ever called
 // with a successful check: a failed one sends nothing at all, so this can
 // never be mistaken for an all-clear. `fix` is fix.js fixText(), or ''.
-function lockMessage(issues, minsToKick, fix = '') {
-  if (!issues.length) return null;
-  const named = issues.map(describeIssue).filter(Boolean);
-  const empty = issues.filter((i) => i.kind === 'empty').length;
-  if (empty) named.push(empty === 1 ? '1 empty slot' : `${empty} empty slots`);
+//
+// `traps` is irTraps() output, `irNote` a sentence for an IR check that could
+// not run (it rides along on a reminder that goes anyway; on its own it is
+// not a reminder, see lockTick). An IR trap goes first and is a reason to
+// send on its own: while it holds, nothing else in the lineup can be changed.
+function lockMessage(issues, minsToKick, fix = '', traps = [], irNote = '') {
   const n = issues.length;
+  const t = (traps || []).length;
+  if (!n && !t) return null;
+  const parts = [];
+  if (t) parts.push(irText(traps));
+  if (n) {
+    const named = issues.map(describeIssue).filter(Boolean);
+    const empty = issues.filter((i) => i.kind === 'empty').length;
+    if (empty) named.push(empty === 1 ? '1 empty slot' : `${empty} empty slots`);
+    parts.push(`${named.join(', ')}.${fix ? ` ${fix}` : ''}`);
+  }
+  if (irNote) parts.push(irNote);
   const when = Number.isFinite(minsToKick) && minsToKick >= 0
     ? ` Kickoff in ${Math.max(1, Math.round(minsToKick))} min.` : '';
-  return {
-    title: n === 1 ? 'Lineup: 1 starter to fix' : `Lineup: ${n} starters to fix`,
-    body: `${named.join(', ')}.${fix ? ` ${fix}` : ''}${when}`,
-    tag: 'gz-lock',
-  };
+  const title = t && !n ? 'Lineup: fix your IR slot'
+    : t ? `Lineup: IR slot + ${n === 1 ? '1 starter' : `${n} starters`} to fix`
+      : n === 1 ? 'Lineup: 1 starter to fix' : `Lineup: ${n} starters to fix`;
+  return { title, body: `${parts.join(' ')}${when}`, tag: 'gz-lock' };
+}
+
+/* ------------------------------------------------------ the IR slot */
+
+// The IR-slot lock, ported from Kejjeh/gridiron (`gridiron.irslot`, its
+// ADR-0002). Sleeper lets a player sit in the IR slot only while he carries
+// a tag the league allows there. When the tag clears - he is activated, or
+// upgraded to Questionable - and he is still in the slot, Sleeper blocks
+// EVERY lineup move, add and drop for the team until he is moved out, and he
+// cannot be moved once his own game kicks off. 2026 week 10: an activated
+// back still in the slot at a 9:30 ET kickoff froze the owner's lineup for
+// the day, and nothing warned, because everything read "in the IR slot" as
+// "IR-eligible".
+
+// The tags this league allows in the IR slot, upper-cased, or null when the
+// league's settings could not be read. "IR" is always allowed; every other
+// tag is the suffix of a `reserve_allow_<tag>` setting that is 1. Read off
+// the league rather than listed here, because leagues differ: gridiron's
+// league (measured, live league settings) allows out, doubtful, sus, na, cov
+// and dnr, and Sleeper offers more switches than that. `reserve_slots` is a
+// count, not a switch, and is never read as one.
+function reserveAllowed(settings) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+  const tags = ['IR'];
+  for (const [k, v] of Object.entries(settings)) {
+    const m = /^reserve_allow_([a-z0-9]+)$/i.exec(k);
+    if (m && Number(v) === 1) tags.push(m[1].toUpperCase());
+  }
+  return [...new Set(tags)];
+}
+
+// Every player in my IR slot whose tag does not allow him there.
+//
+//   reserve  my roster's `reserve` from /league/<id>/rosters (null = none)
+//   rows     lineupRows() output, asked for these players too
+//   allowed  reserveAllowed(league.settings)
+//   games    normalizeGames() output for the week
+//
+// Returns [{ pid, name, tag, kind, locked }], kind one of:
+//   'ir trap'     his tag ('' = none) is not one the league allows there
+//   'ir unknown'  no projection row, or the league's settings unread: the tag
+//                 cannot be checked. Named, never assumed allowed - the same
+//                 rule as a starter this check cannot see.
+// `locked`: his own game has kicked off, so he cannot be moved until it ends.
+// A tag compared upper-cased and trimmed, as gridiron does.
+function irTraps({ reserve, rows, allowed, games }) {
+  const out = [];
+  for (const raw of reserve || []) {
+    const pid = raw == null ? '' : String(raw);
+    if (!pid || pid === '0') continue;
+    const row = rows?.[pid];
+    const game = row?.team
+      ? (games || []).find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team))
+      : null;
+    const locked = !!game && game.state !== 'pre';
+    if (!row || !Array.isArray(allowed)) {
+      out.push({ pid, name: row?.name || pid, tag: null, kind: 'ir unknown', locked });
+      continue;
+    }
+    const tag = String(row.injury ?? '').trim();
+    if (allowed.includes(tag.toUpperCase())) continue;
+    out.push({ pid, name: row.name, tag, kind: 'ir trap', locked });
+  }
+  return out;
+}
+
+// The sentence for the IR slot, put before everything else in the reminder:
+// while it holds, no other fix can be made.
+function irText(traps) {
+  const lines = [];
+  for (const t of traps || []) {
+    if (t.kind === 'ir unknown') {
+      lines.push(`IR slot: could not check ${t.name}'s tag - check he is still allowed there.`);
+      continue;
+    }
+    const tag = t.tag ? `tagged ${t.tag}` : 'no injury tag';
+    lines.push(t.locked
+      ? `IR slot: ${t.name} (${tag}) is not allowed there and his game has started - Sleeper blocks every lineup move until it ends.`
+      : `IR slot: move ${t.name} (${tag}) out before your first kickoff, or Sleeper blocks every lineup move, add and drop.`);
+  }
+  return lines.join(' ');
 }
 
 /* ------------------------------------------------- worker/src/fix.js */
@@ -3068,7 +3160,8 @@ async function leagueWeek(rec, wk, cache) {
   if (rec.matchup.scoringKey !== scoringKey || !rec.matchup.scoring) {
     const league = await fetchJSON(`${SLEEPER_API}/league/${leagueId}`);
     rec.matchup = {
-      ...rec.matchup, scoring: league?.scoring_settings || {}, slots: slotLabels(league?.roster_positions), scoringKey,
+      ...rec.matchup, scoring: league?.scoring_settings || {}, slots: slotLabels(league?.roster_positions),
+      irAllow: reserveAllowed(league?.settings), scoringKey,
     };
   }
   return pairFor(list, rec.matchup.rosterId);
@@ -3143,9 +3236,10 @@ const SCOREBOARD_FAIL_KEY = 'lock:scoreboard-failure';
 // Cost: the check fetches each linked league's matchups (one subrequest per
 // league, at most MAX_LEAGUES) and the week's projections once - FRESH, not
 // the swing alert's ten-minute cache, because an inactive tag that landed five
-// minutes ago is the whole point. A lineup with a hole to fix also costs the
-// league's rosters (once per league) and, unless the swing alert already
-// keeps this week's copy, the league itself - see lineupFix(). Once every
+// minutes ago is the whole point - and the league's rosters (once per league),
+// for the IR slot (irCheck()) and the best fix. A lineup with a hole to fix,
+// or a player in the IR slot, also costs the league itself, unless the swing
+// alert already keeps this week's copy - see leagueRules(). Once every
 // device is done the rest of the window costs one KV read a minute and no
 // fetches.
 async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
@@ -3181,10 +3275,31 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
     }
   }
 
+  // The rosters, once per league: who is in my IR slot, and (for the best
+  // fix) who is owned. Kept settled - an Error stands in for a failed fetch -
+  // so a failure here costs the IR check and the fix, never the reminder.
+  const rosterLists = new Map();
+  for (const leagueId of leagues) {
+    try {
+      rosterLists.set(leagueId, await fetchJSON(`${SLEEPER_API}/league/${leagueId}/rosters`));
+    } catch (err) {
+      rosterLists.set(leagueId, err);
+    }
+  }
+  const reserveOf = new Map();
+  for (const [id, rec] of due) {
+    try {
+      reserveOf.set(id, myReserve(rosterLists.get(rec.matchup.leagueId), rec.matchup.rosterId));
+    } catch (err) {
+      reserveOf.set(id, err);
+    }
+  }
+
   const wanted = new Set();
   for (const m of mineOf.values()) {
     if (!(m instanceof Error)) for (const pid of m.starters || []) wanted.add(String(pid));
   }
+  for (const r of reserveOf.values()) if (Array.isArray(r)) for (const pid of r) wanted.add(pid);
 
   let rows = null;
   let projList = null;
@@ -3200,7 +3315,10 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
 
   // The best fix needs the whole league's rosters, fetched once per league
   // and only for a lineup that has a hole to fix.
-  const fixCtx = { wk, games, list: projList, pool: null, rosters: new Map(), leagues: new Map() };
+  const fixCtx = {
+    wk, games, list: projList, pool: null, rosters: new Map([...rosterLists].map(([k, v]) => [k, Promise.resolve(v)])),
+    leagues: new Map(),
+  };
 
   const subs = [];
   for (const [id, rec] of due) {
@@ -3211,8 +3329,10 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
     // A fix that cannot be worked out costs the reminder nothing: it goes
     // without one, and the reason reaches /health.
     const fix = hasFixable(issues) ? await lineupFix(rec, mine, issues, fixCtx) : null;
-    const msg = lockMessage(issues, (win.start - now) / 60000, fix?.text || '');
-    rec.lock = { window: win.key, at: now, issues: issues.length };
+    // So does an IR check that cannot run: /health names it.
+    const ir = await irCheck(rec, reserveOf.get(id), rows || {}, games, wk, fixCtx.leagues);
+    const msg = lockMessage(issues, (win.start - now) / 60000, fix?.text || '', ir.traps);
+    rec.lock = { window: win.key, at: now, issues: issues.length + ir.traps.length };
     if (msg) {
       // One push a tick per device: anything already queued this minute
       // carries the reminder along instead of being replaced by it.
@@ -3220,12 +3340,16 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
         ? { ...rec.pending, body: `${rec.pending.body} - ${msg.title}: ${msg.body}` }
         : msg;
     }
-    subs.push({ id, push: !!msg, issues: issues.length, checked, ...(fix ? { fix: fix.note } : {}) });
+    subs.push({
+      id, push: !!msg, issues: issues.length, checked, ...(fix ? { fix: fix.note } : {}),
+      ...(ir.traps.length ? { irTraps: ir.traps.length } : {}), ...(ir.note ? { ir: ir.note } : {}),
+    });
   }
 
   const failed = subs.filter((s) => s.error);
   const pushed = subs.filter((s) => s.push).length;
   const fixNotes = [...new Set(subs.filter((s) => s.fix).map((s) => s.fix))];
+  const irNotes = [...new Set(subs.filter((s) => s.ir).map((s) => s.ir))];
   const status = {
     ...(failed.length
       ? { window: win.key, outcome: 'failed', detail: [...new Set(failed.map((s) => s.error))].join('; ').slice(0, 300) }
@@ -3233,8 +3357,35 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
     // Kept on a mixed outcome too: one device failing must not hide why
     // another's reminder went without a fix.
     ...(fixNotes.length ? { fix: fixNotes.join('; ').slice(0, 300) } : {}),
+    ...(irNotes.length ? { ir: irNotes.join('; ').slice(0, 300) } : {}),
   };
   return { window: win.key, subs, status };
+}
+
+// My roster's IR slot, from /league/<id>/rosters: a list of ids, [] for an
+// empty slot. Throws on a list it cannot read, or a roster not in it - never
+// read as "nobody in the slot".
+function myReserve(rosterList, rosterId) {
+  if (rosterList instanceof Error) throw rosterList;
+  const { mine } = leagueRosters(rosterList, rosterId);
+  return (mine.reserve || []).map(String).filter((pid) => pid && pid !== '0');
+}
+
+// The IR-slot check for one lineup: { traps, note }. `reserve` is
+// myReserve()'s result or the Error it threw. The league is fetched only
+// when someone is in the slot. `note` is what /health shows when the check
+// could not run ("not checked: <why>"); the reminder still goes on what was
+// checked, because a missing roster list must not cost the lineup reminder.
+async function irCheck(rec, reserve, rows, games, wk, leagues) {
+  try {
+    if (reserve instanceof Error) throw reserve;
+    if (!Array.isArray(reserve)) throw new Error('no roster read');
+    if (!reserve.length) return { traps: [], note: '' };
+    const { irAllow } = await leagueRules(rec, wk, leagues);
+    return { traps: irTraps({ reserve, rows, allowed: irAllow, games }), note: '' };
+  } catch (err) {
+    return { traps: [], note: `not checked: ${String(err.message || err).slice(0, 200)}` };
+  }
 }
 
 // The league's slot labels and scoring rules for this week. The swing alert
@@ -3246,13 +3397,16 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
 async function leagueRules(rec, wk, leagues) {
   const scoringKey = `${wk.season}:${wk.type}:${wk.week}`;
   const m = rec.matchup;
-  if (m.scoringKey === scoringKey && m.scoring && Array.isArray(m.slots)) return { scoring: m.scoring, slots: m.slots };
+  if (m.scoringKey === scoringKey && m.scoring && Array.isArray(m.slots) && 'irAllow' in m) {
+    return { scoring: m.scoring, slots: m.slots, irAllow: m.irAllow };
+  }
   if (!leagues.has(m.leagueId)) leagues.set(m.leagueId, fetchJSON(`${SLEEPER_API}/league/${m.leagueId}`));
   const league = await leagues.get(m.leagueId);
   rec.matchup = {
-    ...m, scoring: league?.scoring_settings || {}, slots: slotLabels(league?.roster_positions), scoringKey,
+    ...m, scoring: league?.scoring_settings || {}, slots: slotLabels(league?.roster_positions),
+    irAllow: reserveAllowed(league?.settings), scoringKey,
   };
-  return { scoring: rec.matchup.scoring, slots: rec.matchup.slots };
+  return { scoring: rec.matchup.scoring, slots: rec.matchup.slots, irAllow: rec.matchup.irAllow };
 }
 
 // The best fix for one lineup, as { text, note, fixes }. `note` is what
@@ -3267,6 +3421,7 @@ async function lineupFix(rec, mine, issues, ctx) {
       ctx.rosters.set(leagueId, fetchJSON(`${SLEEPER_API}/league/${leagueId}/rosters`));
     }
     const rosterList = await ctx.rosters.get(leagueId);
+    if (rosterList instanceof Error) throw rosterList;
     const { scoring, slots } = await leagueRules(rec, ctx.wk, ctx.leagues);
     const { fixes, reason } = bestFixes({
       issues, starters: (mine.starters || []).map(String), slots, scoring,
@@ -3315,17 +3470,31 @@ async function testLineup(env, rec) {
     const list = await fetchJSON(`${SLEEPER_API}/league/${rec.matchup.leagueId}/matchups/${wk.week}`);
     const { mine } = pairFor(list, rec.matchup.rosterId);
     if (!mine) return { linked: true, text: 'check failed, your roster is not in this week\'s matchups.' };
+    let rosterList;
+    try {
+      rosterList = await fetchJSON(`${SLEEPER_API}/league/${rec.matchup.leagueId}/rosters`);
+    } catch (err) {
+      rosterList = err;
+    }
+    let reserve;
+    try { reserve = myReserve(rosterList, rec.matchup.rosterId); } catch (err) { reserve = err; }
     const projList = await fetchJSON(projectionsURL(wk));
-    const rows = lineupRows(projList, new Set((mine.starters || []).map(String)));
+    const rows = lineupRows(projList, new Set([
+      ...(mine.starters || []).map(String), ...(Array.isArray(reserve) ? reserve : []),
+    ]));
     const { issues, checked } = checkLineup({ starters: mine.starters || [], rows, games, window: null });
+    const scratch = { ...rec, matchup: { ...rec.matchup } };
+    const ir = await irCheck(scratch, reserve, rows, games, wk, new Map());
     const next = nextWindow(kickoffWindows(games), Date.now());
     // The same fix the cron would suggest, worked out on a scratch copy so the
     // test never writes the league's rules onto the stored record.
     const fix = hasFixable(issues)
-      ? await lineupFix({ ...rec, matchup: { ...rec.matchup } }, mine, issues,
-        { wk, games, list: projList, pool: null, rosters: new Map(), leagues: new Map() })
+      ? await lineupFix(scratch, mine, issues, {
+        wk, games, list: projList, pool: null, leagues: new Map(),
+        rosters: new Map([[rec.matchup.leagueId, Promise.resolve(rosterList)]]),
+      })
       : null;
-    const msg = lockMessage(issues, null, fix?.text || '');
+    const msg = lockMessage(issues, null, fix?.text || '', ir.traps);
     return {
       linked: true,
       week: wk.week,
@@ -3333,9 +3502,12 @@ async function testLineup(env, rec) {
       checked,
       issues: issues.map(({ name, kind, tag }) => ({ name, kind, tag })),
       ...(fix ? { fix: fix.note, fixes: fix.fixes } : {}),
-      text: msg
+      irTraps: ir.traps.map(({ name, kind, tag, locked }) => ({ name, kind, tag, locked })),
+      ...(ir.note ? { ir: ir.note } : {}),
+      text: (msg
         ? `${msg.title}. ${msg.body}${fix && !fix.fixes.length ? ` (No fix: ${fix.note}.)` : ''}`
-        : `nothing to fix (${checked} unlocked starters checked).`,
+        : `nothing to fix (${checked} unlocked starters checked).`)
+        + (ir.note ? ` (IR slot ${ir.note}.)` : ''),
     };
   } catch (err) {
     return { linked: true, text: `check failed, ${String(err.message || err)}.` };
@@ -3437,4 +3609,4 @@ function normalizeGames(sb) {
   return out;
 }
 
-export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, tick, weekOf, normalizeGames };
+export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, reserveAllowed, irTraps, irText, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, tick, weekOf, normalizeGames };
