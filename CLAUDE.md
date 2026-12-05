@@ -21,7 +21,7 @@ node tools/defence-test.mjs                     # team-defence counting; offline
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
 node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 274 passed, 0 failed
 node tools/pwin-source-test.mjs                 # win-probability constants equal gridiron's fitted file (docs/live_pwin_v1.json); offline. expect: 12 passed, 0 failed
-node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 80 passed, 0 failed
+node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 92 passed, 0 failed
 node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
 node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
 node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 67 passed, 0 failed
@@ -648,7 +648,11 @@ npm test                                        # the same, then tools/worker-li
   settled 2026-12-05): normal(mean, SD), points for, 10,000 sims and
   "simulate the unbooked week whole". Each is stated in the tab's caption;
   keep the caption in step with `DEFAULTS` in `playoffs.js`, and change none
-  of them without asking the owner again.
+  of them without asking the owner again. The normal's parameters are not
+  each team's raw average and SD: `pool()` shrinks the averages to the
+  league's and shares one SD (owner's yes, 2026-12-05), because raw
+  few-week averages made the odds overconfident early. Do not "simplify"
+  it back.
 - **A finished week's projections are still the pre-game ones - measured, not
   assumed - and the timestamps cannot tell you.** Every row of a finished week
   is restamped together the Tuesday after Monday night, so `updated_at` says
