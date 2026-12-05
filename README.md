@@ -553,6 +553,63 @@ player starts, so the side with more players reads high. The verdict needs a
 counted player on both sides, and it isn't coloured while anyone is left out.
 The view doesn't tell you whether to accept.
 
+### Find trades
+
+**Find trades** searches your roster against every other roster for trades
+that raise *both* teams' best weekly lineup (`js/trades.js`, tested by
+`tools/trades-test.mjs`). The shapes are 1-for-1, 2-for-1 and 1-for-2.
+
+- **Basis.** Season points per game, players with at least **Minimum games**
+  (the same control as Trade). A lineup is `season.optimalLineup()` over those
+  players, before and after, so overlapping flex slots are valued exactly.
+- **Listed** only when both gains are above zero. **Ranked** by the smaller
+  gain (the one the other manager would also take), then the sum, then your
+  gain. Both gains are shown in lineup points per week. The top 30 are listed,
+  with a count of the rest.
+- **Not searched, and named:** players under the minimum, players with no
+  stats row, players with no position, and players on IR or taxi. A
+  season-ending IR stash with a high per-game average would otherwise top the
+  list. All of them still count toward roster size.
+- **Roster spots.** Giving two for one frees a spot. Taking two for one with a
+  full roster means a cut. Roster size is at least the number of starting
+  slots, so the cut is always a bench player. It is named, not priced.
+- **Tapping a row** loads the trade into Trade. Trade's verdict sums per-game
+  points without lineups, so a 2-for-1 can read negative there and positive
+  here. The finder's text says so.
+
+**What it costs.** It was measured on a public 12-team league (rosters of 13 to 15, week 13,
+minimum 3 games). Node 24 timings are the median of 15 runs:
+
+| Slots | Mutual trades | Trades fully valued | Time (pruned) | Time (exhaustive) |
+|---|---|---|---|---|
+| The league's own (QB, FLEX, 2 W/R, 3 W/T, SUPER_FLEX) | 220 | 2,582 of 7,903 | 177 ms | 543 ms |
+| Standard 1QB (QB, 2 RB, 2 WR, TE, FLEX, K, DEF) | 412 | 2,715 of 7,939 | 216 ms | 471 ms |
+
+In both cases the pruned and exhaustive searches return the identical list.
+Two prunes do the work, and both are sound:
+
+1. **Player-level prune.** A player is searched only if he starts for his own
+   team now, or could start for the other team after a trade. He can't start
+   for them if at least `room + 2` of their players at his position score more,
+   where `room` is the number of slots that take his position. After the
+   search, the same rule is applied exactly to each trade, and a trade carrying
+   a throw-in is dropped.
+2. **Monotone bound.** When no player's per-game value is negative, adding a
+   player never lowers a lineup. So a 2-for-1 can help you only if both of its
+   1-for-1 halves do, and a 1-for-2 can help them only if both of theirs do.
+   One negative value anywhere switches this bound off, along with the
+   player-level prune and the throw-in drop. Every slot is filled before
+   points are counted, so taking a player away can push a negative one into
+   an empty slot. A player who starts for nobody can then be what makes a
+   trade work. Such a league is searched exhaustively instead.
+
+The test runs 40 seeded random leagues, a quarter of them with negative
+values, through both searches and requires identical lists. Making either
+prune unsound turns the test red.
+
+The result is cached by season, rosters and minimum games, so the search runs
+once per change and not on every render.
+
 ### Defences: points allowed by position, and the playoff schedule
 
 **Defences** is the last mode in the bar, drawn into the same tool host as Bench, Luck, Trade and Proj. It has two tables:
@@ -1726,6 +1783,63 @@ is body text.
 Motion respects `prefers-reduced-motion`. Filters and game rows are real
 buttons carrying `aria-pressed`; the feed is an `aria-live="polite"` region so
 new plays are announced without stealing focus.
+
+## Upstream drift check
+
+ESPN's endpoints are undocumented and Sleeper's change without notice, and
+this site is built to degrade quietly when a field goes missing: a box score
+without `scoringPlays` still renders, it just scores a kicker with two or more
+makes as if every one were a 30-39 yarder. That is the right behaviour for a page and
+the wrong one for finding out. So once a day,
+`.github/workflows/upstream-drift.yml` runs the live checks that the PR
+workflow cannot (they need the network and move with the slate):
+
+| Step | Passes when |
+|---|---|
+| syntax check of `js/*.js` | every file parses |
+| `tools/upstream-check.mjs` | every field the code reads is still on the live endpoint, on the rows it is read from (161 checks, ~1-2 s, ~20 MB raw, 14 MB of it the player dictionary) |
+| `tools/worker-test.mjs` | 0 failed, bar the one assertion that needs a receiver over 25 yards on today's slate |
+| `tools/defence-audit.mjs` over every settled week | exactly the two named team-sides fail (CHI week 1 `fum_rec`, CAR week 2 `sack`), each on its count and its total, and nothing else bar a lone `yds_allow` one yard off (cosmetic, scores nothing; noted). ~15 s for weeks 1-12 |
+| `tools/history-audit.mjs` | 0 failed; only runs if the `GZ_HISTORY_LEAGUE_IDS` secret is set |
+
+What `upstream-check.mjs` asserts, read off the code rather than guessed:
+the ESPN scoreboard's competitors, ids, abbreviations and scores; a finished
+game's summary (box-score categories and the exact stat keys `scoring.js`
+reads, the team lines for sacks and yards, `scoringPlays` with a field-goal
+text the distance regex still reads, `winprobability[].playId`, the drives'
+play-by-play the fumble walk needs); the core play feed (participants'
+athlete `$ref`, tail paging with `limit` and `page`, and the win-probability
+join onto its ids); a team roster; and on Sleeper the state, the projections
+(`injury_status` on every row; `team`, `game_id` and `opponent` on every row
+projected above zero - 416 of 3,303 rows in week 13, the rest are filler),
+both weekly stats forms (v1 vocabulary; non-v1 `team`/`opponent` matching
+the schedule on every row), the schedule, trending adds through the page's
+own `parseTrending()`, and the player dictionary. It also runs
+`espn.fetchSummary()` on the same game, so the production parser is checked,
+not only the raw fields. Every failure names the endpoint and the field.
+
+**Settled weeks.** Sleeper corrects stat lines for days after a game, so the
+defence audit takes every week before Sleeper's transaction week and drops
+the newest one unless ESPN reads all its games final and the last kickoff is
+at least 77 hours old (5 for the game, 72 to settle). In the postseason and
+offseason it audits all 18, week 18 under the same rule. `settledWeeks()` in `tools/drift-lib.mjs`.
+
+**The issue.** Red with no open issue: it opens one titled *Upstream drift:
+live checks failing*, labelled `upstream-drift` (creating the label the first
+time), listing the failing lines. Red again: it comments, unless the failing
+lines are the same as the last report on the issue (compared without the
+counts after the dash, which move daily), so a week of one breakage is one
+issue and not seven comments. Green with the issue open: it
+says so and closes it. A live step that fails is run once more a minute later
+and only the second result counts, so one 503 from ESPN opens nothing. The
+workflow uses only `GITHUB_TOKEN` with `issues: write`. A manual run defaults
+to `dry_run`, which prints the requests instead of sending them.
+
+**Optional secrets.** `GZ_LEAGUE_ID` adds the league, rosters and matchups
+endpoints to `upstream-check.mjs`; `GZ_HISTORY_LEAGUE_IDS` (space-separated)
+turns on the history audit. Each id is masked in the log one by one (GitHub
+masks only a secret's whole value) and replaced by `<league>` in every line
+the report, job summary or issue carries; none belongs in the repository.
 
 ## Known limitations
 

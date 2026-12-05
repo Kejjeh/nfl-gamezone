@@ -183,6 +183,8 @@ header {
   transition: color 0.15s var(--ease), background 0.15s var(--ease);
 }
 .icon-btn:hover { color: var(--fg); background: var(--surface-2); }
+/* The gridiron link is an <a> styled as an icon button: no underline. */
+a.icon-btn, a.icon-btn:hover { text-decoration: none; }
 
 /* The panel toggle is the only icon button that holds a state, and it has to
    show it: below 1180px the panel is hidden by default, so an unlit button
@@ -1565,6 +1567,10 @@ body.panel-closed #panel { display: none; }
   cursor: pointer;
 }
 
+/* The calendar link wears the button's look. */
+a.t-action { display: inline-block; text-decoration: none; }
+a.t-action[hidden] { display: none; }
+
 .t-action:hover:not(:disabled) { border-color: var(--accent); }
 .t-action:disabled { opacity: 0.5; cursor: default; }
 
@@ -2208,6 +2214,52 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
 .tr-verdict.is-up { color: var(--mine); }
 .tr-verdict.is-down { color: var(--rz); }
 
+/* Trade finder: one suggestion per row - team and both gains on top, then
+   what you give and what you get, each wrapping on a narrow screen. */
+.fd-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s1) var(--s3);
+  padding: var(--s3) var(--s4);
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  transition: background 0.15s var(--ease);
+}
+.fd-row:hover { background: var(--surface); }
+.fd-team {
+  font-size: var(--t-base);
+  font-weight: 600;
+  color: var(--fg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fd-gain { font-size: var(--t-sm); color: var(--fg-2); text-align: right; white-space: nowrap; }
+.fd-side {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--s3);
+  font-size: var(--t-base);
+  color: var(--fg);
+}
+.fd-lbl {
+  width: 34px;
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.fd-pos { font-family: var(--mono); font-size: var(--t-xs); color: var(--fg-3); }
+.fd-note { grid-column: 1 / -1; font-size: var(--t-xs); color: var(--fg-3); }
+.fd-left { padding: var(--s3) var(--s4); font-size: var(--t-sm); color: var(--fg-3); }
+.fd-left summary { cursor: pointer; color: var(--fg-2); }
+.fd-left p { margin-top: var(--s2); line-height: 1.5; }
+.fd-left strong { color: var(--fg-2); }
+
 /* --- week navigation, in the header --- */
 
 #weeknav {
@@ -2285,7 +2337,7 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
   .pl-table.pl-luck :is(th, td):nth-child(6) { display: table-cell; }
   .pl-table.pl-luck :is(th, td):nth-child(3) { display: none; }
   .cm-row.tr-pick { grid-template-columns: 34px minmax(0, 1fr) 40px auto; }
-  .pl-note, .tr-verdict { padding-inline: var(--s3); }
+  .pl-note, .tr-verdict, .fd-row, .fd-left { padding-inline: var(--s3); }
 
   #weeknav button { width: 30px; height: 30px; }
   #wk-label { min-width: 38px; }
@@ -2356,6 +2408,12 @@ table.po-table {
    fill, and a Questionable-style tag beside the name. */
 .pl-table td.st-up { color: var(--mine); }
 .st-tag { margin-left: 4px; font-size: var(--t-xs); font-weight: 500; color: var(--warn); }
+/* Usage (js/usage-ui.js) reuses .st-up for the count that tripped the rule;
+   the waiver strip's usage line sits under the alert, as context. */
+.us-table .cm-sub, .fa-table .cm-sub { font-size: var(--t-xs); color: var(--fg-3); }
+.wa-usage { display: block; }
+.fa-table tr.po-mine td { background: var(--surface-2); }
+.fa-table tr.po-mine .po-team { color: var(--mine); }
 .pl-table td.dvp-easy { color: var(--mine); }
 .pl-table td.dvp-hard { color: var(--rz); }
 .dvp-bye { font-family: var(--mono); font-size: var(--t-xs); color: var(--fg-3); letter-spacing: 0.06em; }

@@ -65,6 +65,10 @@ export const state = {
   season: {
     weeks: new Map(), through: 0, loaded: false, loading: false,
     error: null, rulesTag: null,
+    // Week -> { pid: usage entry } (usage.js extractUsage), from the same
+    // weekly files as `weeks`. A week missing here is a week the Usage mode
+    // could not read; its points are unaffected.
+    usage: new Map(),
     // Sleeper's transaction week: weeks before it are finished (season.js
     // completedWeeks). The bench and luck tools read only those.
     nflWeek: 0,
