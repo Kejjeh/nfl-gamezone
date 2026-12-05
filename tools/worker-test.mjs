@@ -867,13 +867,17 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
   const LEAGUE = '223456789012345678';
   const ENDPOINT = 'https://fake.push.test/lock-1';
   const pushes = [];
-  const calls = { matchups: 0, projections: 0 };
+  const calls = { matchups: 0, projections: 0, league: 0, rosters: 0 };
   // The early window kicks off 50 minutes from now; the late one 4 hours on.
   const kick = Date.now() + 50 * 60000;
   const world = {
     starters: ['1001', '3003', '0'],
     projFail: false,
     sbFail: false,
+    // The best fix needs both; scenarios 1-7 run without them, so the
+    // reminder must go out unchanged when they are missing.
+    positions: undefined,
+    rosters: false,
     games: () => [
       { id: '501', at: kick, home: 'KC', away: 'BUF' },
       { id: '502', at: kick + 4 * 3600000, home: 'SF', away: 'SEA' },
@@ -886,6 +890,13 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
       player: { first_name: 'Ruth', last_name: 'Out', position: 'RB', team: 'KC', injury_status: 'Out' } },
     { player_id: '4004', team: 'SF', stats: { rec_yd: 60 },
       player: { first_name: 'Sam', last_name: 'Late', position: 'WR', team: 'SF', injury_status: 'IR' } },
+    // My bench, and two free agents, for the best fix.
+    { player_id: '5005', team: 'SF', opponent: 'SEA', game_id: 'g502', stats: { rush_yd: 42 },
+      player: { first_name: 'Kay', last_name: 'Moore', position: 'RB', team: 'SF', injury_status: null } },
+    { player_id: '6006', team: 'BUF', opponent: 'KC', game_id: 'g501', stats: { rush_yd: 60 },
+      player: { first_name: 'Lou', last_name: 'Lutz', position: 'RB', team: 'BUF', injury_status: null } },
+    { player_id: '7007', team: 'SEA', opponent: 'SF', game_id: 'g502', stats: { rec_yd: 45 },
+      player: { first_name: 'Wes', last_name: 'Wide', position: 'WR', team: 'SEA', injury_status: null } },
   ];
 
   globalThis.fetch = async (url) => {
@@ -911,7 +922,20 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
         { roster_id: 2, matchup_id: 4, starters: ['4004'], points: 0 },
       ]));
     }
-    if (u.endsWith(`/league/${LEAGUE}`)) return new Response(JSON.stringify({ scoring_settings: { pass_yd: 0.04 } }));
+    if (u.endsWith(`/league/${LEAGUE}`)) {
+      calls.league += 1;
+      return new Response(JSON.stringify({
+        scoring_settings: { pass_yd: 0.04, rush_yd: 0.1, rec_yd: 0.1 }, roster_positions: world.positions,
+      }));
+    }
+    if (u.endsWith(`/league/${LEAGUE}/rosters`)) {
+      calls.rosters += 1;
+      if (!world.rosters) throw new Error('rosters not served in this scenario');
+      return new Response(JSON.stringify([
+        { roster_id: 1, players: ['1001', '3003', '5005'], starters: world.starters, reserve: null, taxi: null },
+        { roster_id: 2, players: ['4004'], starters: ['4004'], reserve: null, taxi: null },
+      ]));
+    }
     if (u.startsWith('https://api.sleeper.app/projections/nfl/2026/13?')) {
       calls.projections += 1;
       if (world.projFail) return new Response('busy', { status: 503 });
@@ -1062,6 +1086,152 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
     ok('test route: a failed check says it failed, never "nothing to fix"', /check failed/.test(f.lineup?.text || ''),
       JSON.stringify(f.lineup));
     world.projFail = false;
+    ok('test route: with no league rosters it sends the lineup line without a fix, and says why',
+      /^Lineup: 2 starters to fix\. Ruth Out \(Out\), 1 empty slot\. \(No fix: not checked: /.test(r.lineup?.text || '')
+      && !/Fix:/.test(r.lineup?.text || ''), r.lineup?.text);
+  }
+
+  // 8. The best fix: a bench swap and a free agent, in the push, on /health
+  //    and on the test route - and nothing extra fetched once checked.
+  {
+    world.positions = ['QB', 'RB', 'FLEX', 'BN', 'BN', 'IR'];
+    world.rosters = true;
+    const FIX = 'Fix: start Kay Moore for Ruth Out (+4.2) or add FA Lou Lutz (+6.0); '
+      + 'add FA Wes Wide for empty FLEX (+4.5).';
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets };
+    await subscribe(env);
+    pushes.length = 0;
+    const c0 = { ...calls };
+    await tick(env);
+    const msg = await (await post(env, '/pending', { endpoint: ENDPOINT })).json();
+    ok('fix: the reminder names the best bench swap, a better free agent, and a free agent for the empty slot',
+      pushes.length === 1 && msg.body.startsWith(`Ruth Out (Out), 1 empty slot. ${FIX} Kickoff in `), msg.body);
+    check('fix: one league and one rosters fetch for the window', [calls.league - c0.league, calls.rosters - c0.rosters], [1, 1]);
+    check('health: the last check says a fix was suggested', (await health(env)).last?.fix, 'suggested');
+    const n = { ...calls };
+    KV.reset();
+    await tick(env);
+    check('fix: the rest of the window fetches nothing and writes nothing',
+      [calls.league - n.league, calls.rosters - n.rosters, KV.ops.put], [0, 0, 0]);
+
+    const r = await (await post(env, '/test', { endpoint: ENDPOINT })).json();
+    ok('test route: shows the same fix', r.lineup?.fix === 'suggested' && r.lineup.text.includes(FIX), r.lineup?.text);
+    check('test route: the fix is listed in the reply',
+      (r.lineup?.fixes || []).map((f) => [f.bench?.pid || null, f.fa?.pid || null]), [['5005', '6006'], [null, '7007']]);
+
+    // Two devices following the same league: one league and one rosters
+    // fetch between them, and both get the fix.
+    {
+      const KVd = makeKV();
+      const envd = { GZ: KVd, ...secrets };
+      await subscribe(envd);
+      const E2 = 'https://fake.push.test/lock-2';
+      await post(envd, '/subscribe', { subscription: { endpoint: E2, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
+      await post(envd, '/matchup', { endpoint: E2, matchup: { leagueId: LEAGUE, rosterId: 1 } });
+      pushes.length = 0;
+      const d0 = { ...calls };
+      await tick(envd);
+      const b1 = (await (await post(envd, '/pending', { endpoint: ENDPOINT })).json()).body;
+      const b2 = (await (await post(envd, '/pending', { endpoint: E2 })).json()).body;
+      check('fix: two devices in one league share one league and one rosters fetch',
+        [calls.league - d0.league, calls.rosters - d0.rosters, pushes.length], [1, 1, 2]);
+      ok('fix: and both reminders carry it', b1.includes(FIX) && b2.includes(FIX), `${b1} | ${b2}`);
+    }
+
+    // A clean lineup never fetches the rosters at all.
+    world.starters = ['1001'];
+    const KV2 = makeKV();
+    const env2 = { GZ: KV2, ...secrets };
+    await subscribe(env2);
+    const r0 = calls.rosters;
+    await tick(env2);
+    check('fix: a clean lineup costs no rosters fetch', calls.rosters, r0);
+    world.starters = ['1001', '3003', '0'];
+
+    // Rosters down: the reminder still goes, with no fix, and /health says why.
+    world.rosters = false;
+    const KV3 = makeKV();
+    const env3 = { GZ: KV3, ...secrets };
+    await subscribe(env3);
+    pushes.length = 0;
+    await tick(env3);
+    const m3 = await (await post(env3, '/pending', { endpoint: ENDPOINT })).json();
+    ok('fix: rosters down - the reminder goes without a fix', pushes.length === 1 && !/Fix:/.test(m3.body)
+      && /^Ruth Out \(Out\), 1 empty slot\. Kickoff/.test(m3.body), m3.body);
+    ok('health: and names why there was no fix', /^not checked: rosters not served/.test((await health(env3)).last?.fix || ''),
+      JSON.stringify((await health(env3)).last));
+
+    // Slot labels that do not line up with the lineup: never a guessed fix.
+    world.rosters = true;
+    world.positions = ['QB', 'RB', 'BN'];
+    const KV4 = makeKV();
+    const env4 = { GZ: KV4, ...secrets };
+    await subscribe(env4);
+    await tick(env4);
+    const m4 = await (await post(env4, '/pending', { endpoint: ENDPOINT })).json();
+    ok('fix: slot labels that do not match the lineup - no fix, reason on /health',
+      !/Fix:/.test(m4.body) && /2 lineup slots for 3 starters/.test((await health(env4)).last?.fix || ''), m4.body);
+    world.positions = ['QB', 'RB', 'FLEX', 'BN', 'BN', 'IR'];
+  }
+
+  // 9. The calendar feed: no KV, cacheable, RFC 5545, and a failure is a 502.
+  {
+    const KV = makeKV();
+    const env = { GZ: KV, ...secrets };
+    const get = (q, e = env) => worker.fetch(new Request(`https://w/calendar.ics${q}`), e);
+    const before = { ...calls };
+    const res = await get(`?league=${LEAGUE}&roster=1`);
+    const body = await res.text();
+    check('calendar: 200 as text/calendar', [res.status, res.headers.get('content-type')], [200, 'text/calendar; charset=utf-8']);
+    check('calendar: cacheable for 30 minutes', res.headers.get('cache-control'), 'public, max-age=1800');
+    check('calendar: no KV operation of any kind', KV.ops, { get: 0, put: 0, delete: 0, list: 0 });
+    check('calendar: one matchups and one projections fetch, no league and no rosters',
+      [calls.matchups - before.matchups, calls.projections - before.projections, calls.league - before.league,
+        calls.rosters - before.rosters], [1, 1, 0, 0]);
+    ok('calendar: CRLF line endings only', body.endsWith('\r\n') && !/\r(?!\n)|(?<!\r)\n/.test(body));
+    ok('calendar: no line over 75 octets', body.split('\r\n').every((l) => Buffer.byteLength(l) <= 75));
+    const lines = body.replace(/\r\n /g, '').split('\r\n');
+    const kickIcs = new Date(kick).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    ok('calendar: one event, both starters in its title, UID, DTSTAMP and a UTC start',
+      lines.filter((l) => l === 'BEGIN:VEVENT').length === 1
+      && lines.includes('SUMMARY:Kay Cee\\, Ruth Out (BUF @ KC)')
+      && lines.includes(`UID:501-${LEAGUE}-1@gamezone-push`)
+      && lines.some((l) => /^DTSTAMP:\d{8}T\d{6}Z$/.test(l))
+      && lines.includes(`DTSTART:${kickIcs}`), lines.join(' | '));
+    ok('calendar: the description says the lineup locks at kickoff, the alarm matches LOCK_LEAD_MIN',
+      lines.some((l) => l.startsWith('DESCRIPTION:Lineup locks at kickoff.')) && lines.includes('TRIGGER:-PT60M'));
+    const r45 = await (await get(`?league=${LEAGUE}&roster=1`, { ...env, LOCK_LEAD_MIN: '45' })).text();
+    ok('calendar: the alarm follows LOCK_LEAD_MIN', r45.includes('TRIGGER:-PT45M'));
+    const rOff = await (await get(`?league=${LEAGUE}&roster=1`, { ...env, LOCK_LEAD_MIN: 'off' })).text();
+    ok('calendar: lock reminders off means no alarm', !rOff.includes('VALARM') && rOff.includes('BEGIN:VEVENT'));
+
+    const bad = await get('?league=abc&roster=1');
+    check('calendar: a bad league id is a 400', bad.status, 400);
+    const none = await get(`?league=${LEAGUE}&roster=9`);
+    check('calendar: a roster not in the league is a 404', none.status, 404);
+    world.projFail = true;
+    const down = await get(`?league=${LEAGUE}&roster=1`);
+    check('calendar: projections down is a 502, never an empty calendar, and never cached',
+      [down.status, down.headers.get('cache-control'), /BEGIN:VCALENDAR/.test(await down.text())], [502, 'no-store', false]);
+    world.projFail = false;
+
+    // Cloudflare's edge cache: the second request is served without a fetch,
+    // whichever order the query string is in.
+    const store = new Map();
+    globalThis.caches = { default: {
+      match: async (req) => store.get(req.url)?.clone(),
+      put: async (req, r) => { store.set(req.url, r); },
+    } };
+    const waits = [];
+    await worker.fetch(new Request(`https://w/calendar.ics?league=${LEAGUE}&roster=1`), env, { waitUntil: (p) => waits.push(p) });
+    await Promise.all(waits);
+    const c1 = { ...calls };
+    const hit = await worker.fetch(new Request(`https://w/calendar.ics?roster=1&league=${LEAGUE}`), env, { waitUntil: () => {} });
+    ok('calendar: a repeat is served from the edge cache with no upstream fetch',
+      hit.status === 200 && calls.projections === c1.projections && calls.matchups === c1.matchups
+      && (await hit.text()).includes('BEGIN:VEVENT'));
+    delete globalThis.caches;
   }
 
   globalThis.fetch = prevFetch;
