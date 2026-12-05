@@ -36,7 +36,7 @@ node tools/faab-test.mjs                        # FAAB bid guide; offline. expec
 node tools/usage-fixtures-gen.mjs               # rebuild the usage fixtures; calls LIVE Sleeper (free). expect: wrote tools/usage-fixtures.mjs, 12 weeks
 node tools/faab-fixtures-gen.mjs <league_id> 5 13   # rebuild the FAAB fixture from a public FAAB league, anonymised; LIVE Sleeper (free). never commit the id
 node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 36 passed, 0 failed
-node tools/worker-pure-test.mjs                 # Worker lineup fix + calendar feed (RFC 5545); offline. expect: 56 passed, 0 failed
+node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-live.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
@@ -692,11 +692,19 @@ npm test                                        # the same, then tools/worker-li
   and the projections all present, and only a player whose game is on the
   scoreboard and still `pre`, not `isOut()`, `eligible()` for the slot, and
   projected above 0. Anything missing: the reminder goes without a fix and
-  `/health`'s `lock.last.fix` reads `not checked: <why>`. The rosters fetch
-  happens only for a lineup with a fixable hole (`hasFixable()`), so a clean
-  window costs nothing extra; the league's `roster_positions` ride on the
-  swing alert's weekly copy (`rec.matchup.slots`). Waiver status is not in
+  `/health`'s `lock.last.fix` reads `not checked: <why>`. The rosters are
+  fetched once per league in every due window, for the IR slot below; the
+  league's `roster_positions` ride on the swing alert's weekly copy
+  (`rec.matchup.slots`). Waiver status is not in
   Sleeper's public API, so "add FA" can still be a waiver claim.
+- **The reminder checks the IR slot first** (`irTraps()` in
+  `worker/src/lineup.js`, ported from gridiron's `irslot.py` and ADR-0002): a
+  player there whose tag the league does not allow makes Sleeper block every
+  lineup move, add and drop. The allowed tags are read off the league
+  (`reserveAllowed()`: `IR` plus each `reserve_allow_<tag>` that is 1), never
+  listed here, and never `isOut()` - a different question. No row or no
+  league settings is "could not check", never allowed. A rosters failure
+  costs the IR line only (`lock.last.ir`), never the starters' reminder.
 - **`GET /calendar.ics` takes `league` and `roster` in the query string and
   touches no KV.** Both ids are public on Sleeper, so the URL holds no
   secret. It answers 502, `no-store`, on any upstream failure - never an

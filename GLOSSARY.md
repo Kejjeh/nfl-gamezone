@@ -112,7 +112,7 @@ A free agent ranked by this week's projection against the weakest open slot that
 How many games a player needs before his points per game count; the manager sets it.
 
 **Lineup-lock reminder**:
-A phone push before a kickoff window naming every hole.
+A phone push before a kickoff window naming every hole, and first any player in the IR slot whose tag no longer allows him there (an **IR trap**: Sleeper then blocks every lineup move).
 
 ## Bets
 
