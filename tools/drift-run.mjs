@@ -31,20 +31,47 @@ const failing = [];
 const notes = [];
 const logs = [];
 
+// League ids come only from secrets and must never reach a log, the job
+// summary or the issue. GitHub masks a secret only as its whole value, and
+// GZ_HISTORY_LEAGUE_IDS holds several, so each id is masked on its own for
+// the log and replaced in every line this script keeps (history.js puts the
+// id in its own error text).
+const SECRET_IDS = [process.env.GZ_LEAGUE_ID, ...(process.env.GZ_HISTORY_LEAGUE_IDS || '').split(/[\s,]+/)]
+  .map((x) => String(x || '').trim()).filter(Boolean);
+if (process.env.GITHUB_ACTIONS) for (const id of SECRET_IDS) console.log(`::add-mask::${id}`);
+const redact = (text) => SECRET_IDS.reduce((t, id) => t.split(id).join('<league>'), String(text));
+
 function run(label, args, env = {}) {
   const t0 = Date.now();
   const r = spawnSync(process.execPath, args, {
     encoding: 'utf8', env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024, timeout: 15 * 60 * 1000,
   });
+  // Judged raw; only what is shown or kept is redacted, so redaction can
+  // never change a verdict.
   const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}`;
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
-  logs.push(`### ${label} (exit ${r.status}, ${secs}s)\n${out}`);
+  logs.push(redact(`### ${label} (exit ${r.status}, ${secs}s)\n${out}`));
   console.log(`\n### ${label}: exit ${r.status}, ${secs}s`);
-  console.log(out.trimEnd());
+  console.log(redact(out.trimEnd()));
   return { out, code: r.status ?? 1 };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A JSON GET that checks the status and, like the live steps, gets one more
+// try: the week list must not turn one 503 into an issue.
+async function getJson(url) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+      return await res.json();
+    } catch (e) {
+      if (attempt >= 1 || RETRY_MS < 0) throw e;
+      await sleep(RETRY_MS);
+    }
+  }
+}
 
 // A live step: run, judge, and on failure run and judge once more.
 async function live(label, args, judge, env) {
@@ -81,13 +108,15 @@ await live('worker-test', ['tools/worker-test.mjs'], ({ out, code }) => judgeWor
 {
   let weeks = null;
   try {
-    const state = await (await fetch(`${SLEEPER}/state/nfl`)).json();
+    const state = await getJson(`${SLEEPER}/state/nfl`);
     // Only the newest candidate needs ESPN's word that it is over and settled.
     let lastKickoff = null, allFinal = false;
     const pre = settledWeeks({ state, season: SEASON, now: Date.now(), lastKickoff: 0, allFinal: true });
     const newest = pre[pre.length - 1];
-    if (newest && state.season_type === 'regular' && Number(state.season) === SEASON) {
-      const sb = await (await fetch(`${ESPN_SITE}/scoreboard?dates=${SEASON}&seasontype=2&week=${newest}`)).json();
+    // In the regular season and the postseason alike: week 18 needs the same
+    // settling time as any other week.
+    if (newest && Number(state.season) === SEASON) {
+      const sb = await getJson(`${ESPN_SITE}/scoreboard?dates=${SEASON}&seasontype=2&week=${newest}`);
       const ev = Array.isArray(sb?.events) ? sb.events : [];
       allFinal = ev.length > 0 && ev.every((e) => e?.status?.type?.completed);
       const ks = ev.map((e) => Date.parse(e?.date)).filter(Number.isFinite);
@@ -121,6 +150,8 @@ await live('worker-test', ['tools/worker-test.mjs'], ({ out, code }) => judgeWor
   }
 }
 
+for (let i = 0; i < failing.length; i++) failing[i] = redact(failing[i]);
+for (let i = 0; i < notes.length; i++) notes[i] = redact(notes[i]);
 const report = { ok: failing.length === 0, failing, notes, fingerprint: fingerprint(failing), at: new Date().toISOString() };
 writeFileSync(`${outBase}.json`, `${JSON.stringify(report, null, 2)}\n`);
 writeFileSync(`${outBase}.md`, [

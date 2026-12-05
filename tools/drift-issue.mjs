@@ -61,7 +61,10 @@ const candidates = issues.filter((i) => !i.pull_request && i.title === TITLE).so
 let lastFp = null;
 if (candidates.length) {
   const iss = candidates[0];
-  const comments = await gh('GET', `/issues/${iss.number}/comments?per_page=100`) || [];
+  // Comments come oldest first, 100 to a page: read the LAST page, where the
+  // newest report is, or an old fingerprint would be compared.
+  const lastPage = Math.max(1, Math.ceil((Number(iss.comments) || 0) / 100));
+  const comments = await gh('GET', `/issues/${iss.number}/comments?per_page=100&page=${lastPage}`) || [];
   const bodies = [iss.body, ...comments.map((c) => c.body)];
   for (let i = bodies.length - 1; i >= 0 && !lastFp; i--) lastFp = fpOf(bodies[i]);
 }

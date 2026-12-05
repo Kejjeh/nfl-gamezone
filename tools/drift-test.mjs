@@ -36,8 +36,9 @@ const throws = (name, fn) => {
   eq('week 1: nothing', settledWeeks({ state: st(1), season: 2026, now }), []);
   eq('week 2: week 1 only once settled', settledWeeks({ state: st(2), season: 2026, now, lastKickoff: now - 100 * H, allFinal: true }), [1]);
   eq('week 2: week 1 fresh -> nothing', settledWeeks({ state: st(2), season: 2026, now, lastKickoff: now - 10 * H, allFinal: true }), []);
-  eq('postseason: all 18', settledWeeks({ state: st(1, 'post'), season: 2026, now }).length, 18);
-  eq('offseason: all 18', settledWeeks({ state: st(0, 'off'), season: 2026, now }).length, 18);
+  eq('postseason, week 18 settled: all 18', settledWeeks({ state: st(1, 'post'), season: 2026, now, lastKickoff: now - 100 * H, allFinal: true }).length, 18);
+  eq('postseason days after week 18: week 18 waits', settledWeeks({ state: st(1, 'post'), season: 2026, now, lastKickoff: now - 50 * H, allFinal: true }).length, 17);
+  eq('offseason: all 18', settledWeeks({ state: st(0, 'off'), season: 2026, now, lastKickoff: now - 900 * H, allFinal: true }).length, 18);
   eq('preseason of this season: nothing', settledWeeks({ state: st(0, 'pre'), season: 2026, now }), []);
   eq('a later season: all 18 of ours', settledWeeks({ state: st(3, 'regular', '2027'), season: 2026, now }).length, 18);
   eq('an earlier season: nothing', settledWeeks({ state: st(3, 'regular', '2025'), season: 2026, now }), []);
@@ -110,6 +111,16 @@ const throws = (name, fn) => {
   const noRow = real.replace('===== week 5 =====\n', '===== week 5 =====\n  !! no Sleeper row for WSH\n');
   eq('defence: a missing Sleeper row is drift', judgeDefence(noRow, 1, W).failing, ['defence-audit week 5: !! no Sleeper row for WSH']);
 
+  // The known one-yard yds_allow difference is cosmetic; anything bigger is not.
+  const yard = real.replace('===== week 12 =====\n', '===== week 12 =====\n  FAIL NYG  yds_allow 301!=302\n').replace('4 failed', '5 failed');
+  const y = judgeDefence(yard, 1, W);
+  eq('defence: yds_allow off by one yard is tolerated', y.ok, true);
+  eq('defence: and named in the note', /cosmetic: week 12 NYG yds_allow 301!=302/.test(y.note), true);
+  const yards = real.replace('===== week 12 =====\n', '===== week 12 =====\n  FAIL NYG  yds_allow 290!=302\n').replace('4 failed', '5 failed');
+  eq('defence: yds_allow off by 12 is drift', judgeDefence(yards, 1, W).ok, false);
+  const scored = real.replace('===== week 12 =====\n', '===== week 12 =====\n  FAIL NYG  yds_allow 301!=302  TOTAL 3.00 != 2.00\n').replace('4 failed', '6 failed');
+  eq('defence: a yard that moves the total is drift', judgeDefence(scored, 1, W).ok, false);
+
   eq('defence: crash', judgeDefence('Error: 503 https://...', 1, W).ok, false);
 
   // Weeks that do not reach the named disagreements expect none.
@@ -121,6 +132,11 @@ const throws = (name, fn) => {
 {
   eq('fingerprint ignores order', fingerprint(['a', 'b']), fingerprint(['b', 'a']));
   eq('fingerprint tells lines apart', fingerprint(['a']) === fingerprint(['b']), false);
+  eq('fingerprint ignores the moving detail after " - "',
+    fingerprint(['sleeper /projections/nfl :: team - 911 of 3303 rows']),
+    fingerprint(['sleeper /projections/nfl :: team - 840 of 3290 rows']));
+  eq('fingerprint still tells fields apart',
+    fingerprint(['sleeper /projections/nfl :: team - 1 of 2 rows']) === fingerprint(['sleeper /projections/nfl :: opponent - 1 of 2 rows']), false);
   eq('fingerprint round-trips through the marker', fpOf(`text\n${fpMarker('0badf00d')}\n`), '0badf00d');
   eq('no marker reads null', fpOf('plain'), null);
 

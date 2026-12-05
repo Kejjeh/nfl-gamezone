@@ -1678,7 +1678,7 @@ workflow cannot (they need the network and move with the slate):
 | syntax check of `js/*.js` | every file parses |
 | `tools/upstream-check.mjs` | every field the code reads is still on the live endpoint, on the rows it is read from (161 checks, ~1-2 s, ~20 MB raw, 14 MB of it the player dictionary) |
 | `tools/worker-test.mjs` | 0 failed, bar the one assertion that needs a receiver over 25 yards on today's slate |
-| `tools/defence-audit.mjs` over every settled week | exactly the two named team-sides fail (CHI week 1 `fum_rec`, CAR week 2 `sack`), each on its count and its total, and nothing else. ~15 s for weeks 1-12 |
+| `tools/defence-audit.mjs` over every settled week | exactly the two named team-sides fail (CHI week 1 `fum_rec`, CAR week 2 `sack`), each on its count and its total, and nothing else bar a lone `yds_allow` one yard off (cosmetic, scores nothing; noted). ~15 s for weeks 1-12 |
 | `tools/history-audit.mjs` | 0 failed; only runs if the `GZ_HISTORY_LEAGUE_IDS` secret is set |
 
 What `upstream-check.mjs` asserts, read off the code rather than guessed:
@@ -1701,13 +1701,14 @@ not only the raw fields. Every failure names the endpoint and the field.
 defence audit takes every week before Sleeper's transaction week and drops
 the newest one unless ESPN reads all its games final and the last kickoff is
 at least 77 hours old (5 for the game, 72 to settle). In the postseason and
-offseason it audits all 18. `settledWeeks()` in `tools/drift-lib.mjs`.
+offseason it audits all 18, week 18 under the same rule. `settledWeeks()` in `tools/drift-lib.mjs`.
 
 **The issue.** Red with no open issue: it opens one titled *Upstream drift:
 live checks failing*, labelled `upstream-drift` (creating the label the first
 time), listing the failing lines. Red again: it comments, unless the failing
-lines are the same as the last report on the issue, so a week of one
-breakage is one issue and not seven comments. Green with the issue open: it
+lines are the same as the last report on the issue (compared without the
+counts after the dash, which move daily), so a week of one breakage is one
+issue and not seven comments. Green with the issue open: it
 says so and closes it. A live step that fails is run once more a minute later
 and only the second result counts, so one 503 from ESPN opens nothing. The
 workflow uses only `GITHUB_TOKEN` with `issues: write`. A manual run defaults
@@ -1715,8 +1716,9 @@ to `dry_run`, which prints the requests instead of sending them.
 
 **Optional secrets.** `GZ_LEAGUE_ID` adds the league, rosters and matchups
 endpoints to `upstream-check.mjs`; `GZ_HISTORY_LEAGUE_IDS` (space-separated)
-turns on the history audit. Neither id is ever printed, and none belongs in
-the repository.
+turns on the history audit. Each id is masked in the log one by one (GitHub
+masks only a secret's whole value) and replaced by `<league>` in every line
+the report, job summary or issue carries; none belongs in the repository.
 
 ## Known limitations
 
