@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, usage-spike, FAAB, trade-finder, Worker pure-logic and drift-check tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, recap, usage-spike, FAAB, trade-finder, Worker pure-logic and drift-check tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -99,6 +99,12 @@ jobs:
       # are counted and left out.
       - name: Streamers tests (offline)
         run: node tools/streamers-test.mjs
+
+      # Offline: hand-built weeks for each edge (ties, a median league, a
+      # missing score, byes) and one real, anonymised week of a public league
+      # whose stat lines were checked against Sleeper's own players_points.
+      - name: Weekly recap tests (offline)
+        run: node tools/recap-test.mjs
 
       # Offline: each window between two Sleeper polls moves the fantasy win
       # chance; only the points part goes on a play, only to starters whose

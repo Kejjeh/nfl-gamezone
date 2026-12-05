@@ -53,16 +53,18 @@ async function load(leagueId, token, onChange) {
   onChange();
 }
 
-// Exact 0 and 1 are kept for "every simulation"; anything short of that is
-// never rounded up into one, so a 99.96% does not read as a clinch.
-function pct(p) {
-  if (p == null) return '—';
-  if (p === 1) return '100%';
-  if (p === 0) return '0%';
-  if (p >= 0.995) return '>99%';
-  if (p < 0.005) return '<1%';
-  return `${Math.round(p * 100)}%`;
+// The odds for the connected league, for the recap's playoff line: the same
+// load and the same result the Playoffs tab shows, started here if neither
+// has run. { loading, error, fmt, odds }.
+export function oddsFor(onChange) {
+  const s = state.sleeper;
+  if (!s.leagueId) return { loading: false, error: 'no league' };
+  if (cur.leagueId !== s.leagueId || (!cur.loading && Date.now() - cur.at > MAX_AGE)) start(s.leagueId, onChange);
+  return { loading: cur.loading, error: cur.error, fmt: cur.fmt, odds: cur.odds };
 }
+
+// The percentage rule is shared with the recap's playoff line (playoffs.js).
+const pct = po.pct;
 
 const weeksLabel = (a, b) => (a === b ? `week ${a}` : `weeks ${a}–${b}`);
 

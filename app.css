@@ -2447,3 +2447,60 @@ table.po-table {
    so they are put back. Higher specificity, so no second media query. */
 .pl-table.dvp-table :is(th, td):nth-child(6),
 .pl-table.dvp-table :is(th, td):nth-child(8) { display: table-cell; }
+
+/* --- Recap mode: one finished week, as a commissioner would post it ---
+
+   Drawn into #pl-tool. A definition list of the week's items, then every
+   result with its series note, the playoff line and the notes saying what is
+   missing. No colour but the one for your own game: this is for reading out,
+   and the copy is plain text anyway. */
+.rc { padding: var(--s3) var(--s4) var(--s5); max-width: 760px; container-type: inline-size; }
+.rc h3 { margin: 0; font-size: var(--t-md); font-weight: 650; }
+.rc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  margin-bottom: var(--s3);
+}
+.rc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.rc-week { display: flex; align-items: center; gap: var(--s1); font-size: var(--t-sm); color: var(--fg-3); }
+.rc-week select {
+  font: inherit;
+  color: var(--fg-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.rc-sub { color: var(--fg-3); font-size: var(--t-sm); font-weight: 400; }
+.rc-warn { margin: 0 0 var(--s3); color: var(--warn); font-size: var(--t-sm); }
+.rc-items { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: var(--s2) var(--s4); }
+.rc-item { display: contents; }
+.rc-item dt { color: var(--fg-3); font-size: var(--t-sm); padding-top: 1px; }
+.rc-item dd { margin: 0; color: var(--fg-2); line-height: 1.45; }
+.rc-item b, .rc-games b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rc-h {
+  margin: var(--s4) 0 var(--s2);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+}
+.rc-games { list-style: none; margin: 0; padding: 0; }
+.rc-games li { padding: var(--s2) 0; border-top: 1px solid var(--line); color: var(--fg-2); }
+.rc-games li.rc-mine .rc-g { box-shadow: inset 2px 0 0 var(--mine); padding-left: var(--s2); }
+.rc-w { color: var(--fg); }
+.rc-dash { color: var(--fg-3); }
+.rc-note { display: block; margin-top: 2px; font-size: var(--t-sm); color: var(--fg-3); }
+.rc-po { margin: var(--s4) 0 var(--s1); color: var(--fg-2); }
+.rc-notes { margin: var(--s4) 0 var(--s2); font-size: var(--t-sm); color: var(--fg-3); line-height: 1.5; }
+/* Narrow (a phone): label above its value, so a long team name never
+   squeezes the label. A container query on the recap's own width, so this is
+   not another copy of the phone media query to keep in step. */
+@container (max-width: 520px) {
+  .rc-items { grid-template-columns: 1fr; gap: 0; }
+  .rc-item dt { padding-top: var(--s2); }
+}

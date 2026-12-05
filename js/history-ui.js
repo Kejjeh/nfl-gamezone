@@ -57,6 +57,15 @@ function load(rerender) {
 
 export function setSub(sub) { hist.sub = sub; }
 
+// The finished seasons for the connected league, for the recap's history
+// notes. Starts the same walk the History tab does (and shares its cache);
+// `seasons` is null until it lands.
+export function seasonsFor(rerender) {
+  if (!state.sleeper.leagueId) return { loading: false, seasons: null, error: 'no league' };
+  if (hist.forLeague !== state.sleeper.leagueId) load(rerender);
+  return { loading: hist.loading, seasons: hist.seasons, error: hist.error };
+}
+
 // Forget the last walk, so the next render starts another. Finished seasons
 // that loaded cleanly come back from the cache; only what failed is refetched.
 export function retry() { hist.forLeague = null; }
