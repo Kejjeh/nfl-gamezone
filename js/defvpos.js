@@ -197,9 +197,12 @@ export function playoffWeeks(league) {
 
 // Thirds of the ranked teams, on the average rank across the non-bye weeks:
 // with 32 ranked, 1-10 hard, 11-21 neutral, 22-32 easy (rank / 32 at or under
-// 1/3, over 2/3). A threshold, so a judgement call
-// - see the PR and README. Scaled by how many teams are ranked, so a position
-// with fewer ranked teams still splits in thirds.
+// 1/3, over 2/3). Thirds are the owner's choice (issue #34, 2026-12-05) over
+// quartiles, fifths and a points-based cut: the average over three playoff
+// weeks already pulls players toward the middle, so thirds flag about a third
+// of them and tighter cuts leave most rosters with almost nothing flagged.
+// Scaled by how many teams are ranked, so a position with fewer ranked teams
+// still splits in thirds.
 export const RATING_CUTS = { hard: 1 / 3, easy: 2 / 3 };
 
 export function rate(avgRank, ranked = 32) {

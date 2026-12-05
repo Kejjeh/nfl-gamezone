@@ -135,7 +135,7 @@ check('no league falls back to 15', dvp.playoffWeeks(null), { weeks: [15, 16, 17
 
 /* ---------------------------------------------------------- rating */
 
-check('rate: thirds, hard', dvp.rate(10, 32), 'hard');
+check('rate: thirds (owner, #34), hard', dvp.rate(10, 32), 'hard');
 check('rate: just past a third is neutral', dvp.rate(10.67, 32), 'neutral');
 check('rate: 11th of 32 is neutral', dvp.rate(11, 32), 'neutral');
 check('rate: neutral top edge', dvp.rate(21, 32), 'neutral');
