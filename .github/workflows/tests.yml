@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name and streamers tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers and drift-check tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -99,3 +99,10 @@ jobs:
       # are counted and left out.
       - name: Streamers tests (offline)
         run: node tools/streamers-test.mjs
+
+      # Offline: the daily upstream-drift workflow's judgement - which weeks
+      # are settled, which live failures are the documented ones, and when the
+      # one drift issue is opened, commented on or closed. The live run itself
+      # is .github/workflows/upstream-drift.yml and never runs here.
+      - name: Upstream-drift logic tests (offline)
+        run: node tools/drift-test.mjs

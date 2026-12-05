@@ -1,0 +1,451 @@
+// Upstream drift check: do the live endpoints still carry the fields this
+// site was built on, in the shapes CLAUDE.md records as measured?
+//
+//   node tools/upstream-check.mjs              expect: "0 failed"
+//   node tools/upstream-check.mjs --no-players skip the 14.6 MB player dictionary
+//
+// Calls LIVE ESPN and Sleeper (free, unauthenticated), so it is not in
+// tests.yml. `.github/workflows/upstream-drift.yml` runs it daily and opens one
+// issue when it fails. Every failure names the endpoint and the field:
+//
+//   FAIL espn summary :: winprobability[].playId - 0 of 180 entries carry one
+//
+// What it does NOT do is re-measure the numbers (that is defence-audit.mjs and
+// worker-test.mjs). It checks that each field the code reads is still there,
+// with the type the code expects, on the rows the code reads it from. A missing
+// field here would not throw in the page - espn.js and friends degrade every
+// missing field to a default on purpose - so it would read as a plausible
+// zero. This is where that becomes loud.
+//
+// Set GZ_LEAGUE_ID to also check the league endpoints (league, rosters,
+// matchups). The id is never printed. Unset, those checks are reported as
+// skipped, not passed.
+import { fetchSummary } from '../js/espn.js';
+import { parseTrending, TRENDING_PATH } from '../js/season.js';
+import { SEASON, ESPN_SITE, ESPN_CORE, SLEEPER } from '../js/config.js';
+
+const SL = 'https://api.sleeper.app';
+const args = new Set(process.argv.slice(2));
+const WITH_PLAYERS = !args.has('--no-players');
+const LEAGUE = process.env.GZ_LEAGUE_ID || '';
+
+let checks = 0;
+const failures = [];
+const skipped = [];
+const timings = [];
+
+// One assertion. `endpoint` and `field` together must be enough for someone
+// reading only the issue to know what moved.
+function need(endpoint, field, cond, detail = '') {
+  checks += 1;
+  if (!cond) failures.push(`${endpoint} :: ${field}${detail ? ` - ${detail}` : ''}`);
+  return !!cond;
+}
+
+// Share of rows passing `pred`, asserted against a floor. Each floor is the
+// measured coverage (mostly "every row"), so a drop below it is drift.
+function coverage(endpoint, field, rows, pred, floor = 1) {
+  const n = rows.length;
+  const k = rows.filter(pred).length;
+  return need(endpoint, field, n > 0 && k / n >= floor,
+    `${k} of ${n} rows${floor < 1 ? ` (expected at least ${Math.round(floor * 100)}%)` : ''}`);
+}
+
+async function get(endpoint, url) {
+  const t0 = Date.now();
+  let res;
+  try {
+    res = await fetch(url, { cache: 'no-store' });
+  } catch (e) {
+    need(endpoint, 'reachable', false, e.message);
+    return null;
+  }
+  const text = await res.text();
+  timings.push({ endpoint, ms: Date.now() - t0, bytes: text.length });
+  if (!need(endpoint, `HTTP 200`, res.ok, `got HTTP ${res.status}`)) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    need(endpoint, 'JSON body', false, `not JSON: ${text.slice(0, 60)}`);
+    return null;
+  }
+}
+
+const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
+const isStr = (x) => typeof x === 'string' && x.length > 0;
+const finite = (x) => Number.isFinite(Number(x)) && x !== '' && x != null;
+
+/* ------------------------------------------------------------ Sleeper state */
+
+// Everything week-shaped below follows Sleeper's own clock, the same way the
+// page does: `week` is the transaction week, `display_week` the one with
+// results.
+const state = await get('sleeper /v1/state/nfl', `${SLEEPER}/state/nfl`);
+if (state) {
+  need('sleeper /v1/state/nfl', 'week (number)', Number.isInteger(state.week));
+  need('sleeper /v1/state/nfl', 'display_week (number)', Number.isInteger(state.display_week));
+  need('sleeper /v1/state/nfl', 'season', isStr(state.season));
+  need('sleeper /v1/state/nfl', 'season_type', ['pre', 'regular', 'post', 'off'].includes(state.season_type),
+    `got ${JSON.stringify(state.season_type)}`);
+}
+// A week whose games are all over: the one before the transaction week in
+// season, the last regular week once the season has moved past it.
+const inSeason = state && state.season === String(SEASON) && state.season_type === 'regular';
+const doneWeek = inSeason ? Math.max(1, Math.min(state.week - 1, state.display_week)) : 18;
+const liveWeek = inSeason ? state.week : 18;
+console.log(`season ${SEASON}: finished week ${doneWeek}, current week ${liveWeek}`
+  + (state ? ` (Sleeper: ${state.season_type} ${state.season}, week ${state.week}, display ${state.display_week})` : ''));
+
+/* ------------------------------------------------------------ ESPN */
+
+// Scoreboard: the page's game list (espn.normalizeGame).
+{
+  const ep = 'espn scoreboard';
+  const d = await get(ep, `${ESPN_SITE}/scoreboard?dates=${SEASON}&seasontype=2&week=${doneWeek}`);
+  const events = Array.isArray(d?.events) ? d.events : [];
+  need(ep, 'events[]', events.length >= 10, `${events.length} events for week ${doneWeek}`);
+  need(ep, 'week.number', d?.week?.number === doneWeek, `got ${JSON.stringify(d?.week?.number)}`);
+  const comps = events.flatMap((e) => e.competitions?.[0]?.competitors || []);
+  coverage(ep, 'competitions[0].competitors[] (2 per event)', events,
+    (e) => (e.competitions?.[0]?.competitors || []).length === 2);
+  coverage(ep, 'competitors[].homeAway', comps, (c) => c.homeAway === 'home' || c.homeAway === 'away');
+  coverage(ep, 'competitors[].team.id', comps, (c) => finite(c.team?.id));
+  coverage(ep, 'competitors[].team.abbreviation', comps, (c) => isStr(c.team?.abbreviation));
+  coverage(ep, 'competitors[].score', comps, (c) => finite(c.score));
+  coverage(ep, 'status.type.state', events, (e) => ['pre', 'in', 'post'].includes(e.status?.type?.state));
+  const finished = events.filter((e) => e.status?.type?.state === 'post' && e.status?.type?.completed);
+  need(ep, 'finished games (status.type.completed)', finished.length > 0,
+    `${finished.length} of ${events.length} in week ${doneWeek}`);
+
+  // Summaries of a few finished games: box score, scoring plays, win
+  // probability, drives. Stops once a game with a field goal has been seen,
+  // since the field-goal distance is the one text parse the scoring leans on.
+  const sums = [];
+  for (const e of finished.slice(0, 4)) {
+    const s = await get('espn summary', `${ESPN_SITE}/summary?event=${e.id}`);
+    if (s) sums.push({ id: e.id, s });
+    if (sums.some(({ s: x }) => (x.scoringPlays || []).some((p) => p?.type?.abbreviation === 'FG'))) break;
+  }
+  checkSummaries(sums);
+
+  // The play feed of the first of those games.
+  if (sums.length) await checkPlays(sums[0].id, sums[0].s);
+
+  // Rosters: the bridge's source of ESPN athlete -> name/position.
+  const r = await get('espn team roster', `${ESPN_SITE}/teams/kc/roster`);
+  const groups = Array.isArray(r?.athletes) ? r.athletes : [];
+  need('espn team roster', 'athletes[] grouped with items[]', groups.length > 0 && groups.every((g) => Array.isArray(g.items)),
+    `${groups.length} groups`);
+  const ath = groups.flatMap((g) => g.items || []);
+  need('espn team roster', 'athletes (roster size)', ath.length >= 45, `${ath.length} athletes`);
+  coverage('espn team roster', 'athletes[].items[].id', ath, (a) => finite(a.id));
+  coverage('espn team roster', 'athletes[].items[].fullName', ath, (a) => isStr(a.fullName));
+  coverage('espn team roster', 'athletes[].items[].position.abbreviation', ath, (a) => isStr(a.position?.abbreviation));
+}
+
+function checkSummaries(sums) {
+  const ep = 'espn summary';
+  if (!need(ep, 'at least one finished game summary', sums.length > 0)) return;
+  const all = sums.map((x) => x.s);
+
+  // Box score (normalizeBoxscore + scoring.js keys).
+  const CAT_KEYS = {
+    passing: ['completions/passingAttempts', 'passingYards', 'passingTouchdowns', 'interceptions'],
+    rushing: ['rushingAttempts', 'rushingYards', 'rushingTouchdowns'],
+    receiving: ['receptions', 'receivingYards', 'receivingTouchdowns', 'receivingTargets'],
+    fumbles: ['fumbles', 'fumblesLost'],
+    kicking: ['fieldGoalsMade/fieldGoalAttempts', 'longFieldGoalMade', 'extraPointsMade/extraPointAttempts'],
+    defensive: ['defensiveTouchdowns'],
+    interceptions: ['interceptions'],
+  };
+  const groups = all.flatMap((s) => (Array.isArray(s.boxscore?.players) ? s.boxscore.players : []));
+  need(ep, 'boxscore.players[] (2 per game)', groups.length === 2 * all.length, `${groups.length} for ${all.length} games`);
+  coverage(ep, 'boxscore.players[].team.id', groups, (g) => finite(g.team?.id));
+  coverage(ep, 'boxscore.players[].team.abbreviation', groups, (g) => isStr(g.team?.abbreviation));
+  for (const [cat, keys] of Object.entries(CAT_KEYS)) {
+    const cats = groups.map((g) => (g.statistics || []).find((c) => c.name === cat)).filter(Boolean);
+    if (!need(ep, `boxscore.players[].statistics[name=${cat}]`, cats.length === groups.length,
+      `${cats.length} of ${groups.length} teams`)) continue;
+    for (const k of keys) {
+      coverage(ep, `boxscore.players[].statistics[${cat}].keys has ${k}`, cats, (c) => (c.keys || []).includes(k));
+    }
+    const rows = cats.flatMap((c) => c.athletes || []);
+    if (cat === 'passing' || cat === 'receiving') {
+      coverage(ep, `statistics[${cat}].athletes[].athlete.id`, rows, (a) => finite(a.athlete?.id));
+      coverage(ep, `statistics[${cat}].athletes[].stats[] lines up with keys`, rows,
+        (a) => Array.isArray(a.stats) && a.stats.length === (cats[0].keys || []).length);
+    }
+  }
+
+  // Team stat lines: sacks and yards allowed come from the opponent's line.
+  const tstats = all.flatMap((s) => (Array.isArray(s.boxscore?.teams) ? s.boxscore.teams : []));
+  for (const name of ['sacksYardsLost', 'totalYards']) {
+    coverage(ep, `boxscore.teams[].statistics[name=${name}].displayValue`, tstats,
+      (t) => (t.statistics || []).some((x) => x.name === name && x.displayValue != null));
+  }
+  coverage(ep, 'boxscore.teams[].statistics sacksYardsLost reads "N-YY"', tstats,
+    (t) => /^\d+-\d+$/.test(String((t.statistics || []).find((x) => x.name === 'sacksYardsLost')?.displayValue)));
+
+  // Header: final score and the team codes the fumble walk resolves.
+  const hdr = all.flatMap((s) => s.header?.competitions?.[0]?.competitors || []);
+  need(ep, 'header.competitions[0].competitors[] (2 per game)', hdr.length === 2 * all.length, `${hdr.length}`);
+  coverage(ep, 'header...competitors[].team.id', hdr, (c) => finite(c.team?.id));
+  coverage(ep, 'header...competitors[].team.abbreviation', hdr, (c) => isStr(c.team?.abbreviation));
+  coverage(ep, 'header...competitors[].score', hdr, (c) => finite(c.score));
+
+  // Scoring plays: field-goal distance, 2-pt conversions, defensive scores.
+  const sp = all.flatMap((s) => (Array.isArray(s.scoringPlays) ? s.scoringPlays : []));
+  need(ep, 'scoringPlays[]', sp.length > 0, `${sp.length} across ${all.length} games`);
+  coverage(ep, 'scoringPlays[].text', sp, (p) => isStr(p.text));
+  coverage(ep, 'scoringPlays[].type.text', sp, (p) => isStr(p.type?.text));
+  // Absent on three plays in weeks 1-12, so a floor, not "every".
+  coverage(ep, 'scoringPlays[].type.abbreviation', sp, (p) => isStr(p.type?.abbreviation), 0.9);
+  coverage(ep, 'scoringPlays[].team.id', sp, (p) => finite(p.team?.id));
+  coverage(ep, 'scoringPlays[].awayScore/homeScore', sp, (p) => finite(p.awayScore) && finite(p.homeScore));
+  const fgs = sp.filter((p) => p.type?.abbreviation === 'FG');
+  if (need(ep, 'scoringPlays[] with a field goal (type.abbreviation FG)', fgs.length > 0,
+    `none in ${all.length} games`)) {
+    // espn.js FG_TEXT: "Brandon Aubrey 45 Yd Field Goal".
+    coverage(ep, 'scoringPlays[FG].text reads "<name> NN Yd Field Goal"', fgs,
+      (p) => /^(.+?)\s+(\d+)\s*Yd\s+Field\s+Goal/i.test(p.text || ''));
+  }
+
+  // Win probability: joins on the play feed's own ids (checked in checkPlays).
+  const wp = all.flatMap((s) => (Array.isArray(s.winprobability) ? s.winprobability : []));
+  need(ep, 'winprobability[]', wp.length > 0, `${wp.length} entries`);
+  coverage(ep, 'winprobability[].playId', wp, (w) => isStr(String(w.playId ?? '')) && w.playId != null);
+  coverage(ep, 'winprobability[].homeWinPercentage in 0..1', wp,
+    (w) => Number.isFinite(w.homeWinPercentage) && w.homeWinPercentage >= 0 && w.homeWinPercentage <= 1);
+
+  // Drives: the drive strip, plus the play-by-play the fumble and blocked-kick
+  // counts walk.
+  const drives = all.flatMap((s) => (Array.isArray(s.drives?.previous) ? s.drives.previous : []));
+  need(ep, 'drives.previous[]', drives.length > 0, `${drives.length} drives`);
+  coverage(ep, 'drives.previous[].id', drives, (d) => finite(d.id));
+  coverage(ep, 'drives.previous[].team.abbreviation', drives, (d) => isStr(d.team?.abbreviation));
+  coverage(ep, 'drives.previous[].description', drives, (d) => isStr(d.description));
+  const dplays = drives.flatMap((d) => (Array.isArray(d.plays) ? d.plays : []));
+  need(ep, 'drives.previous[].plays[]', dplays.length > 50, `${dplays.length} plays`);
+  coverage(ep, 'drives...plays[].text', dplays, (p) => typeof p.text === 'string');
+  coverage(ep, 'drives...plays[].type.text', dplays, (p) => isStr(p.type?.text), 0.99);
+  coverage(ep, 'drives...plays[].start.team.id', dplays, (p) => finite(p.start?.team?.id), 0.95);
+}
+
+// The production path too: espn.fetchSummary on the same game must produce a
+// box score with players, kicks and a defence, not a plausible empty one.
+async function checkPlays(id, summary) {
+  const ep = 'espn core plays';
+  const d = await get(ep, `${ESPN_CORE}/events/${id}/competitions/${id}/plays?limit=400`);
+  const items = Array.isArray(d?.items) ? d.items : [];
+  need(ep, 'items[] (whole game in one page)', items.length > 100 && d?.pageCount === 1,
+    `${items.length} items, pageCount ${d?.pageCount}`);
+  need(ep, 'count', d?.count === items.length, `count ${d?.count} vs ${items.length} items`);
+  coverage(ep, 'items[].id', items, (p) => finite(p.id));
+  coverage(ep, 'items[].sequenceNumber', items, (p) => finite(p.sequenceNumber));
+  coverage(ep, 'items[].type.text', items, (p) => isStr(p.type?.text), 0.99);
+  coverage(ep, 'items[].awayScore/homeScore', items, (p) => finite(p.awayScore) && finite(p.homeScore));
+  coverage(ep, 'items[].start.yardsToEndzone', items, (p) => p.start?.yardsToEndzone !== undefined, 0.95);
+  const parts = items.flatMap((p) => p.participants || []);
+  need(ep, 'items[].participants[]', parts.length > items.length / 2, `${parts.length} on ${items.length} plays`);
+  // espn.js idFromRef: the athlete id is the last path segment of the $ref.
+  coverage(ep, 'participants[].athlete.$ref ends in an athlete id', parts,
+    (x) => /\/(\d+)(?:\?|$)/.test(String(x.athlete?.$ref || '')));
+  coverage(ep, 'participants[].type (role)', parts, (x) => isStr(x.type));
+
+  // The win-probability join: measured 2,604 of 2,604 on a full slate.
+  const ids = new Set(items.map((p) => String(p.id)));
+  const wp = Array.isArray(summary.winprobability) ? summary.winprobability : [];
+  coverage('espn summary x core plays', 'winprobability[].playId found in the play feed', wp,
+    (w) => ids.has(String(w.playId)));
+
+  // Tail paging, which the live feed depends on: limit and page must both be
+  // honoured (sort is ignored upstream, which is why the feed pages to the end).
+  const p1 = await get('espn core plays (paged)', `${ESPN_CORE}/events/${id}/competitions/${id}/plays?limit=25&page=1`);
+  const p2 = await get('espn core plays (paged)', `${ESPN_CORE}/events/${id}/competitions/${id}/plays?limit=25&page=2`);
+  if (p1 && p2) {
+    need('espn core plays (paged)', 'limit=25 honoured', (p1.items || []).length === 25, `${(p1.items || []).length} items`);
+    need('espn core plays (paged)', 'pageCount', p1.pageCount === Math.ceil(items.length / 25),
+      `${p1.pageCount} for ${items.length} plays`);
+    need('espn core plays (paged)', 'page=2 returns the next plays', (p2.items || [])[0]?.id === items[25]?.id,
+      `page 2 starts at ${(p2.items || [])[0]?.id}, play 26 is ${items[25]?.id}`);
+  }
+
+  const box = await fetchSummary(id).catch((e) => { need('espn.fetchSummary', 'did not throw', false, e.message); return null; });
+  if (box) {
+    const ep2 = 'espn.fetchSummary (production path)';
+    need(ep2, 'teams (2)', box.teams.length === 2, `${box.teams.length}`);
+    need(ep2, 'winProb keyed by play', box.winProb.size > 100, `${box.winProb.size} plays`);
+    need(ep2, 'drives', box.drives.length > 5, `${box.drives.length}`);
+    for (const t of box.teams) {
+      need(ep2, `${t.abbr} categories passing/rushing/receiving`, ['passing', 'rushing', 'receiving'].every((c) => t.categories[c]?.rows?.length));
+      const def = t.defense;
+      need(ep2, `${t.abbr} defence counts not null`, def && ['sacks', 'ints', 'fumRec', 'blkKick', 'defTd', 'safeties', 'ptsAllowed']
+        .every((k) => def[k] != null), def ? JSON.stringify(def) : 'no defence');
+    }
+    const kicks = summary.scoringPlays.filter((p) => p.type?.abbreviation === 'FG').length;
+    need(ep2, 'field goals parsed from scoringPlays', box.teams.reduce((a, t) => a + t.fgMade.length, 0) === kicks,
+      `${box.teams.reduce((a, t) => a + t.fgMade.length, 0)} parsed of ${kicks}`);
+  }
+}
+
+/* ------------------------------------------------------------ Sleeper */
+
+// Projections: the win probability, the matchup preview, Streamers, the
+// lineup-lock push. Only this (non-v1) form carries injury_status.
+{
+  const ep = 'sleeper /projections/nfl';
+  const qs = new URLSearchParams({ season_type: 'regular' });
+  for (const p of ['QB', 'RB', 'WR', 'TE', 'K', 'DEF']) qs.append('position[]', p);
+  const d = await get(ep, `${SL}/projections/nfl/${SEASON}/${liveWeek}?${qs}`);
+  if (need(ep, 'a list', Array.isArray(d), typeof d) && need(ep, 'rows', d.length > 500, `${d.length} rows for week ${liveWeek}`)) {
+    coverage(ep, 'player_id', d, (r) => isStr(r.player_id));
+    coverage(ep, 'stats (object)', d, (r) => isObj(r.stats));
+    coverage(ep, 'player (object)', d, (r) => isObj(r.player));
+    // The key must be present on every row; its value is null for a healthy player.
+    coverage(ep, 'player.injury_status (key present)', d, (r) => isObj(r.player) && 'injury_status' in r.player);
+    need(ep, 'player.injury_status (some tagged)', d.some((r) => isStr(r.player?.injury_status)), 'no row carries a tag');
+    coverage(ep, 'player.position', d, (r) => isStr(r.player?.position));
+    coverage(ep, 'player.first_name/last_name', d, (r) => r.player?.position === 'DEF' || isStr(r.player?.last_name));
+    // Most rows are zero-projection filler (3,303 rows, 416 projected above 0,
+    // week 13 measured 2026-12-04) and many of those carry no team, game or
+    // opponent. Every row with points projected carries all three - that is
+    // the row Streamers ranks and the lock reminder reads.
+    const projected = d.filter((r) => Number(r.stats?.pts_ppr) > 0);
+    need(ep, 'rows with stats.pts_ppr > 0', projected.length > 150, `${projected.length} of ${d.length}`);
+    coverage(ep, 'team (rows projected > 0)', projected, (r) => isStr(r.team));
+    coverage(ep, 'game_id (rows projected > 0)', projected, (r) => isStr(r.game_id));
+    coverage(ep, 'opponent (rows projected > 0)', projected, (r) => isStr(r.opponent));
+    const def = d.filter((r) => r.player?.position === 'DEF');
+    need(ep, 'DEF rows keyed by team abbreviation', def.length >= 24 && def.every((r) => /^[A-Z]{2,3}$/.test(r.player_id)),
+      `${def.length} DEF rows`);
+    // winprob.ALIASES derives fgm_50_59/fgmiss from these.
+    const k = d.filter((r) => r.player?.position === 'K' && r.stats);
+    need(ep, 'kicker stats use fgm_50p', k.some((r) => 'fgm_50p' in r.stats), `${k.length} K rows`);
+  }
+}
+
+// Weekly stats, v1: { pid: stats } - the season table and the defence audit.
+{
+  const ep = 'sleeper /v1/stats/nfl/regular';
+  const d = await get(ep, `${SLEEPER}/stats/nfl/regular/${SEASON}/${doneWeek}`);
+  if (need(ep, 'an object keyed by player id', isObj(d), Array.isArray(d) ? 'got a list' : typeof d)) {
+    const rows = Object.values(d);
+    need(ep, 'rows', rows.length > 1000, `${rows.length} for week ${doneWeek}`);
+    // Scoring is a dot product with the league's settings, so the vocabulary
+    // must stay the settings' vocabulary.
+    for (const k of ['pass_yd', 'pass_td', 'rush_yd', 'rec', 'rec_yd', 'fum_lost', 'xpm', 'fgm_30_39', 'fgmiss']) {
+      need(ep, `stat key ${k}`, rows.some((r) => isObj(r) && k in r), 'in no row');
+    }
+    const teams = Object.keys(d).filter((k) => /^[A-Z]{2,3}$/.test(k));
+    need(ep, 'team defence rows keyed by abbreviation', teams.length >= 28, `${teams.length}`);
+    // Sleeper leaves a zero stat out of the row, so only the keys that are
+    // never zero are asserted per row; the rest must appear somewhere.
+    coverage(ep, 'team defence key pts_allow', teams.map((t) => d[t]), (r) => isObj(r) && 'pts_allow' in r);
+    for (const k of ['sack', 'int', 'yds_allow']) {
+      need(ep, `team defence key ${k}`, teams.some((t) => isObj(d[t]) && k in d[t]), 'in no team row');
+    }
+  }
+}
+
+// Weekly stats, non-v1: one row per player-week with team and opponent - the
+// Defences view (defvpos). Plus the schedule it is checked against.
+{
+  const ep = 'sleeper /stats/nfl (non-v1)';
+  const qs = ['QB', 'RB', 'WR', 'TE', 'K'].map((p) => `position[]=${p}`).join('&');
+  const d = await get(ep, `${SL}/stats/nfl/${SEASON}/${doneWeek}?season_type=regular&${qs}`);
+  const sch = await get('sleeper /schedule/nfl/regular', `${SL}/schedule/nfl/regular/${SEASON}`);
+  let games = null;
+  if (need('sleeper /schedule/nfl/regular', 'a list', Array.isArray(sch))) {
+    need('sleeper /schedule/nfl/regular', 'games (272 in a 17-game season)', sch.length === 272, `${sch.length}`);
+    coverage('sleeper /schedule/nfl/regular', 'week/home/away/status', sch,
+      (g) => Number.isInteger(g.week) && isStr(g.home) && isStr(g.away) && isStr(g.status));
+    need('sleeper /schedule/nfl/regular', 'status "complete" on finished games',
+      sch.some((g) => g.status === 'complete'), 'no game reads complete');
+    games = new Set(sch.filter((g) => g.week === doneWeek).flatMap((g) => [`${g.home}|${g.away}`, `${g.away}|${g.home}`]));
+  }
+  if (need(ep, 'a list', Array.isArray(d)) && need(ep, 'rows', d.length > 300, `${d.length}`)) {
+    coverage(ep, 'player.position', d, (r) => isStr(r.player?.position));
+    coverage(ep, 'stats (object)', d, (r) => isObj(r.stats));
+    const fantasy = d.filter((r) => ['QB', 'RB', 'WR', 'TE', 'K'].includes(r.player?.position));
+    // Measured 8,280 of 8,280 QB/RB/WR/TE/K rows over weeks 1-12.
+    coverage(ep, 'team and opponent', fantasy, (r) => isStr(r.team) && isStr(r.opponent));
+    if (games) coverage(ep, '(team, opponent) is a game on the schedule', fantasy.filter((r) => r.team && r.opponent),
+      (r) => games.has(`${r.team}|${r.opponent}`));
+  }
+}
+
+// Trending adds: parsed by the page's own parser, which throws on any other shape.
+{
+  const ep = 'sleeper /v1/players/nfl/trending/add';
+  const d = await get(ep, `${SLEEPER}${TRENDING_PATH}`);
+  if (d) {
+    let parsed = null;
+    try { parsed = parseTrending(d); } catch (e) { need(ep, 'season.parseTrending accepts it', false, e.message); }
+    if (parsed) {
+      need(ep, 'season.parseTrending accepts it', true);
+      need(ep, 'rows (limit 100)', parsed.size > 0 && d.length <= 100, `${d.length} rows`);
+    }
+  }
+}
+
+// The player dictionary: the bridge's input and every name on the page.
+if (WITH_PLAYERS) {
+  const ep = 'sleeper /v1/players/nfl';
+  const d = await get(ep, `${SLEEPER}/players/nfl`);
+  if (need(ep, 'an object keyed by player id', isObj(d))) {
+    const rows = Object.values(d);
+    const active = rows.filter((p) => p?.active && p?.team);
+    need(ep, 'active players on a team', active.length > 1500, `${active.length}`);
+    coverage(ep, 'full_name or first/last (active, on a team)', active,
+      (p) => isStr(p.full_name) || isStr(p.last_name));
+    coverage(ep, 'position (active, on a team)', active, (p) => isStr(p.position), 0.99);
+    // espn_id is a fast path only (null for ~74%), but the key itself must stay.
+    need(ep, 'espn_id key', active.some((p) => 'espn_id' in p && p.espn_id != null), 'no active player has one');
+    const defs = rows.filter((p) => p?.position === 'DEF');
+    need(ep, 'team defences (position DEF)', defs.length >= 32, `${defs.length}`);
+  }
+} else {
+  skipped.push('sleeper /v1/players/nfl (--no-players)');
+}
+
+// League endpoints, only when an id is supplied. Never printed.
+if (LEAGUE) {
+  const ep = 'sleeper /v1/league/<id>';
+  const lg = await get(ep, `${SLEEPER}/league/${encodeURIComponent(LEAGUE)}`);
+  if (lg) {
+    need(ep, 'scoring_settings (object)', isObj(lg.scoring_settings));
+    need(ep, 'roster_positions[]', Array.isArray(lg.roster_positions) && lg.roster_positions.length > 0);
+    need(ep, 'settings.playoff_week_start', 'playoff_week_start' in (lg.settings || {}));
+    need(ep, 'previous_league_id (key)', 'previous_league_id' in lg);
+  }
+  const ro = await get(`${ep}/rosters`, `${SLEEPER}/league/${encodeURIComponent(LEAGUE)}/rosters`);
+  if (need(`${ep}/rosters`, 'a list', Array.isArray(ro) && ro.length > 0)) {
+    coverage(`${ep}/rosters`, 'roster_id, owner_id, settings.wins', ro,
+      (r) => Number.isInteger(r.roster_id) && 'owner_id' in r && Number.isInteger(r.settings?.wins));
+  }
+  const mu = await get(`${ep}/matchups/<week>`, `${SLEEPER}/league/${encodeURIComponent(LEAGUE)}/matchups/${doneWeek}`);
+  if (need(`${ep}/matchups/<week>`, 'a list', Array.isArray(mu) && mu.length > 0)) {
+    coverage(`${ep}/matchups/<week>`, 'roster_id, matchup_id, points, starters[], players_points', mu,
+      (m) => Number.isInteger(m.roster_id) && 'matchup_id' in m && finite(m.points)
+        && Array.isArray(m.starters) && isObj(m.players_points));
+  }
+} else {
+  skipped.push('sleeper league/rosters/matchups (set GZ_LEAGUE_ID)');
+}
+
+/* ------------------------------------------------------------ report */
+
+const kb = (b) => `${(b / 1024).toFixed(0)} KB`;
+const byEp = new Map();
+for (const t of timings) {
+  const e = byEp.get(t.endpoint) || { n: 0, ms: 0, bytes: 0 };
+  e.n += 1; e.ms += t.ms; e.bytes += t.bytes;
+  byEp.set(t.endpoint, e);
+}
+console.log('\nfetched (raw bytes, wall time):');
+for (const [ep, e] of byEp) console.log(`  ${ep.padEnd(40)} ${String(e.n).padStart(2)} x  ${kb(e.bytes).padStart(8)}  ${e.ms} ms`);
+for (const s of skipped) console.log(`  SKIPPED ${s}`);
+
+console.log(`\n${checks - failures.length} passed, ${failures.length} failed`);
+for (const f of failures) console.log(`  FAIL ${f}`);
+process.exit(failures.length ? 1 : 0);
