@@ -183,6 +183,8 @@ header {
   transition: color 0.15s var(--ease), background 0.15s var(--ease);
 }
 .icon-btn:hover { color: var(--fg); background: var(--surface-2); }
+/* The gridiron link is an <a> styled as an icon button: no underline. */
+a.icon-btn, a.icon-btn:hover { text-decoration: none; }
 
 /* The panel toggle is the only icon button that holds a state, and it has to
    show it: below 1180px the panel is hidden by default, so an unlit button
