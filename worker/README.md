@@ -401,6 +401,52 @@ The tap: `sw.js` now keeps the `url` the Worker's message carries (only a
 open it moves that window there (`navigate()`, or a message `js/push.js`
 acts on).
 
+## gridiron's build trigger
+
+Kejjeh/gridiron rebuilds its decision pages from a GitHub Actions cron meant
+to run every 15 minutes. GitHub ran 15 of those in the week to 2026-12-04,
+about two a day (gridiron issue #45, item 3), and a build takes ~45 s, so the
+trigger was the bottleneck. This Worker already wakes every minute, so it
+calls the workflow's `workflow_dispatch` itself (`src/gridiron.js`):
+
+- Wednesday 03:20 ET (waivers), Friday 16:30 ET (injury designations),
+  Sunday 11:30 ET (inactives);
+- every 15 minutes, on the quarter-hour, from 90 minutes before any kickoff on
+  the scoreboard to 4.5 hours after it - 54 builds on a full Sunday.
+
+Decided from the clock and the scoreboard alone, so a minute that is not one
+of these costs no KV and no subrequest. A dispatch writes one status for
+`/health`. The fixed slots still fire when ESPN is down; game-day builds do
+not. A GitHub failure never stops a bet alert, and the next moment tries
+again. `GRIDIRON_DISPATCH` in `wrangler.toml` names the workflow (or `off`).
+
+**The token.** A fine-grained GitHub token, created by the owner at
+<https://github.com/settings/personal-access-tokens/new>: resource owner
+Kejjeh, *Only select repositories* -> `Kejjeh/gridiron`, repository
+permissions -> **Actions: Read and write** (Metadata read-only is added by
+GitHub), nothing else. Then, from `worker/`:
+
+```
+npx wrangler secret put GRIDIRON_TOKEN
+```
+
+and paste it at wrangler's prompt. It lives only in the Worker: never in a
+file, the repo, a chat or a log. Nothing in the Worker prints it, and
+`/health` shows only whether the trigger is on. When it expires, `/health`'s
+`gridiron.last` reads `HTTP 401 (token rejected or expired)`; make a new one
+and put it again.
+
+### Checking it
+
+1. After deploying, `/health` shows `"gridiron":{"on":true,"workflow":"Kejjeh/gridiron/dashboard-artifact.yml@main",...}`.
+   `"invalid":"GRIDIRON_TOKEN not set ..."` means the secret is missing.
+2. After the next moment, `/health`'s `gridiron.last` reads
+   `{"outcome":"sent","why":"...","at":"..."}`, and gridiron's Actions tab
+   (or `gh run list -R Kejjeh/gridiron --event workflow_dispatch`) shows a run
+   started within a minute of `at`.
+3. `node tools/gridiron-test.mjs` covers the schedule, the request and the
+   replies offline.
+
 ## Routes
 
 | | |
@@ -412,7 +458,7 @@ acts on).
 | `POST /test` | `{endpoint}` - send one alert now, to a subscription already stored. With a matchup linked it also runs the swing chain (Sleeper, projections, model) and puts the live number in the notification and in the reply's `matchup` field, without moving the swing baseline; and runs the lineup-lock check against every starter whose game has not started, putting the result in the notification (`Lineup: ...`) and the reply's `lineup` field - with the same best fix the cron would send, or `(No fix: <why>)` - without marking any window as reminded |
 | `POST /pending` | `{endpoint}` — the service worker fetches, and clears, the message |
 | `POST /unsubscribe` | `{endpoint}` |
-| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not; the weekly recap's days, time zone and look interval |
+| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not; the weekly recap's days, time zone and look interval; gridiron's trigger, its moments and the last dispatch's outcome (never the token) |
 | `GET /calendar.ics` | `?league=<id>&roster=<n>` - this week's kickoffs for that roster's starters, as iCalendar. No KV |
 
 A `404`/`410` from the push service means the subscription is dead, and it is
