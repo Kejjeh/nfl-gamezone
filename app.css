@@ -2504,3 +2504,8 @@ table.po-table {
   .rc-items { grid-template-columns: 1fr; gap: 0; }
   .rc-item dt { padding-top: var(--s2); }
 }
+
+/* ROS mode (js/ros-ui.js): sortable number headers and a quiet notes column. */
+.ros-sort { font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.ros-sort[aria-pressed="true"] { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.ros-table .pl-sub { font-size: var(--t-xs); color: var(--fg-3); }
