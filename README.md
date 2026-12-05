@@ -1297,6 +1297,51 @@ never stored.
 - A manager is named by their current display name if they are still in the
   league, and otherwise by the name in their most recent season.
 
+## Weekly recap
+
+The **Recap** mode of the player view (`t`, then Recap) writes up one finished
+week of the connected league the way a commissioner would post it: top and
+low score, the biggest blowout and the closest game, the luckiest win and the
+unluckiest loss against the week's median, the worst bench call, the starter
+who beat his projection by the most and the one who fell furthest short, every
+result with a line of series history where there is one ("4th straight win
+over...", "first win over... since 2024"), and the playoff picture.
+**Copy as text** puts a plain-text version on the clipboard for a group chat;
+**Copy link** gives `?recap=<week>`, which opens the recap directly for anyone
+with the league connected. A week that is not finished yet says so and shows
+the newest one that is.
+
+Nothing in it is a new number. Scores, margins and the median are Sleeper's
+matchup `points`. The bench call is the Bench tool's own `benchWeek()`, the
+projection items are the Proj mode's `projacc.pairs()` over that week's
+starters, the series notes read the History tab's games (managers matched by
+`user_id`), and the playoff line is the Playoffs tab's simulation, unchanged.
+The view fetches nothing of its own; it reads what those views load and says
+which item is still waiting.
+
+### Edges, each decided and tested (`tools/recap-test.mjs`)
+
+| Case | What the recap does |
+|---|---|
+| A team has no score yet | The whole week is skipped, naming the team, as Luck does |
+| Two teams on the same score, margin or gap | Both named, never broken |
+| A tied game | No winner; it can be the closest game (margin 0), never a lucky win or unlucky loss, and it breaks a series streak |
+| A bye (no `matchup_id`: playoff weeks, odd leagues) | Listed; not ranked for top or low score |
+| A score exactly on the median | Neither lucky nor unlucky - strictly below or above only |
+| A median league (`league_average_match`) | Names who went 2-0 and 0-2, and marks a lucky win or unlucky loss as 1-1 |
+| A roster `benchWeek()` flags (stats vs Sleeper's points) | Left out of the bench call and named |
+| Everyone started their best lineup | Says so, rather than crowning a 0.00 |
+| A starter with no projection row | Counted and not judged |
+| An older week | No playoff line: the odds are built from today's record, so only the newest booked week gets one |
+
+The median is the midpoint of the two middle scores, the rule Sleeper books
+the median game with (`playoffs.medianOf`). On a public median league's week
+12 the recap's 2-0 and 0-2 lists matched the wins Sleeper booked, 5 and 5
+teams exactly. On a public 12-team league with eight finished seasons, the
+live view and the offline fixture built from the same week read the same,
+item for item, and two series notes were checked by hand against the raw
+meetings.
+
 ## The day's plays
 
 Each game's play log is pulled **whole once, then tailed**. The tail alone is a

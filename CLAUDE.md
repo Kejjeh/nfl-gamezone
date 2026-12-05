@@ -27,13 +27,15 @@ node tools/defvpos-test.mjs                     # points allowed by position + p
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
 node tools/streamers-test.mjs                   # this week's free-agent pickups; offline. expect: 28 passed, 0 failed
+node tools/recap-test.mjs                       # weekly league recap; offline. expect: 97 passed, 0 failed
+node tools/recap-fixtures-gen.mjs <league_id> <week>   # rebuild the recap fixture from a public league; calls LIVE Sleeper (free). anonymises every id and name. expect: wrote tools/recap-fixtures.mjs ... N/N players agree with Sleeper
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
-npm test                                        # runs all twelve
+npm test                                        # runs all thirteen
 ```
 
-- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs`, `boxscore-test.mjs`, `names-test.mjs` and `streamers-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
+- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs`, `boxscore-test.mjs`, `names-test.mjs`, `streamers-test.mjs` and `recap-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network.
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs`, `winprob-test.mjs` and `defvpos-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
@@ -64,6 +66,7 @@ npm test                                        # runs all twelve
 | `js/projacc.js`, `js/projacc-view.js` | projection accuracy: Sleeper's pre-game projection against the points scored, per finished week, under the league's rules (bias, MAE, beat share by position and player; league starters or everyone projected >= 1). Pure logic tested by `tools/projacc-test.mjs` on real week-9 rows (`tools/projacc-fixtures.mjs`); the view is the **Proj** mode of the player table |
 | `js/defvpos.js`, `js/defvpos-ui.js` | the Defences mode of the player view: points allowed by position for every NFL team, and the user's roster against its fantasy playoff weeks. Pure logic (`defvpos.js`, tested by `tools/defvpos-test.mjs` on a hand-checkable five-team league), and fetch/cache/draw (`defvpos-ui.js`). Reads the **non-v1** stats rows, which carry the opponent, plus Sleeper's schedule; scores them with `season.scoreWith()` |
 | `js/streamers.js`, `js/streamers-ui.js` | the Streamers mode of the player view: free agents ranked by this week's Sleeper projection under the league's rules, each against the weakest open lineup slot that takes him (empty, out or no-game slots count 0; a kicked-off slot is locked). Pure logic tested by `tools/streamers-test.mjs`; the view reuses the header's projections and `buildSide()`, and fetches nothing of its own |
+| `js/recap.js`, `js/recap-ui.js` | the Recap mode of the player view: one finished week of the connected league for the group chat - top/low score, blowout, closest game, luckiest win / unluckiest loss against the week median, worst bench call (`season.benchWeek()`), biggest projection beat and miss among starters (`projacc.pairs()`), a series note per game (history.js games, keyed by user_id) and a playoff line (`playoffs.simulate()`, newest booked week only). `recapText()` is the plain-text copy. Pure part tested by `tools/recap-test.mjs` on hand-built weeks and one anonymised real week (`tools/recap-fixtures.mjs`, generated by `tools/recap-fixtures-gen.mjs`). The view fetches nothing of its own: matchups, week points, projections, past seasons and odds come from the Bench/Luck, season, Proj, History and Playoffs loaders. `?recap=<week>` opens it |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
 | `js/playoffs.js`, `js/playoffs-ui.js` | playoff odds for the connected league (the panel's Playoffs tab). `playoffs.js` is the pure part, tested by `tools/playoffs-test.mjs`: it reads the format, rebuilds the season and checks it against Sleeper's own record, then runs a seeded Monte Carlo. `playoffs-ui.js` is the loader and the table. Reads only Sleeper's `league`, `rosters` and `matchups`; no ESPN, no projections |
 | `js/panel.js`, `js/rail.js`, `js/matchup.js` | stats panel (incl. the per-game drive strip), game rail with starter markers, header score strip |
@@ -400,6 +403,31 @@ npm test                                        # runs all twelve
   position: left out and counted in the meta line. Projection rows now carry
   `pos`, `name`, `team`, `opp` and `gameId` for it; `winprob` reads only
   `stats` and `injury`.
+- **The recap computes no score.** Every score, margin and median is Sleeper's
+  matchup `points`, compared in whole cents. A week with any missing score is
+  skipped whole and says which team, as `allPlay()` does. Top and low score,
+  blowout, closest and luck read **teams in a game only**: a row with no
+  `matchup_id` is a bye (playoff weeks, odd leagues) and is listed, never
+  ranked. Luck is strictly below / above the week median, by the same
+  midpoint rule as `league_average_match` (`playoffs.medianOf`); a score on
+  the median and a tied game are neither. In a median league the recap names
+  who went 2-0 and 0-2 - checked on a public median league's week 12 against
+  the wins Sleeper booked (5 and 5 teams, exact). Every tie is named, never
+  broken. The bench item is `benchWeek()` per roster, a flagged roster is left
+  out and named, and "every lineup was best" is said rather than a 0.00
+  winner. History notes need at least 3 meetings for "first win", a loss in
+  between for "first win since <season>", and 3 straight for a streak; a tie
+  breaks a streak and an orphan roster is nobody's rival. This season's
+  games are paired from regular-season weeks only, under today's owners. The
+  playoff line is drawn only for `last_scored_leg`'s week and says "every
+  simulation", not "clinched".
+- **`tools/recap-fixtures.mjs` is generated; never hand-edit it.** The
+  generator refuses a week that is not booked, and refuses to write if any
+  rostered player's points under the league's rules differ from the
+  `players_points` Sleeper awarded on that matchup (263/263 for the committed
+  week). It replaces every user id, team name, display name and league id;
+  never commit a league id or a username, including on the command line in a
+  doc.
 - **`st_ff` and `st_fum_rec` are stats-only.** This league scores them and
   Sleeper's projection rows do not carry them, so a projected defence is a
   little light and there is no upstream number to fix it with. Known gap, not
@@ -571,6 +599,7 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | Any commit | `safe-commit` |
 | Opening or merging a PR / independent review before merge | `sop-ship-pr` / `code-review` |
 | Touching `playoffs.js` (format reading, record check, simulation) | `sop-fail-loud`, then `playoffs-test.mjs`; a modelling change is the owner's call (`sop-owner-decision`, issue #9) |
+| Touching `recap.js` or `recap-ui.js`, where a mis-paired game or a wrong median reads as a confident group-chat line | `sop-fail-loud`, then `recap-test.mjs`; regenerate the fixture only with `recap-fixtures-gen.mjs` on a public league |
 | Touching `defvpos.js` or `defvpos-ui.js`, where a wrong join ranks a defence and looks fine | `sop-fail-loud`, then `defvpos-test.mjs`; re-measure the README's "Where the opponent comes from" table if you change the endpoint or the join |
 | Touching `winprob.js`, its constants, or the projections path, where a wrong number reads as a confident percentage | `sop-fail-loud`, then re-run `winprob-test.mjs` |
 | Touching `projacc.js` or its view, where a wrong pairing reads as a confident bias | `sop-fail-loud`, then `projacc-test.mjs`, and open Proj mode with `/` to see weeks still pass the revision guard |

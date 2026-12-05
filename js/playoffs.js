@@ -96,7 +96,7 @@ const pairsOf = (week, rows) => {
 
 // Week median the way Sleeper's league_average_match books it: above the
 // midpoint of the two middle scores wins, below loses (measured, see top).
-function medianOf(scores) {
+export function medianOf(scores) {
   const s = [...scores].sort((a, b) => a - b);
   const n = s.length;
   return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
@@ -175,6 +175,20 @@ export function buildSeason(format, matchupsByWeek, rosters) {
     if (thin.length) throw new Error(`fewer than two booked weeks for roster ${thin.map((t) => t.id).join(', ')}, so no spread to draw from`);
   }
   return { teams, remaining };
+}
+
+/* ---------- percentages ---------- */
+
+// Exact 0 and 1 are kept for "every simulation"; anything short of that is
+// never rounded up into one, so a 99.96% does not read as a clinch. Shared by
+// the Playoffs tab and the recap's playoff line.
+export function pct(p) {
+  if (p == null) return '—';
+  if (p === 1) return '100%';
+  if (p === 0) return '0%';
+  if (p >= 0.995) return '>99%';
+  if (p < 0.005) return '<1%';
+  return `${Math.round(p * 100)}%`;
 }
 
 /* ---------- simulation ---------- */

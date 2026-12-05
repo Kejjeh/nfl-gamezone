@@ -71,6 +71,12 @@ async function loadWeek(week, set, tag) {
   return { proj, vocab };
 }
 
+// One week's projections scored under the rules in force, through the same
+// cache as this view - the recap's beat-and-miss item reads it.
+export function projectionsFor(week) {
+  return loadWeek(week, season.settings(), season.rulesTag());
+}
+
 // Every roster's starters for each finished week, from the league's own
 // matchups. Empty slots are "0" in `starters` and are not players.
 async function loadStarters(weeks) {

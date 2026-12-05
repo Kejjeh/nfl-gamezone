@@ -785,7 +785,18 @@ function parseUrl() {
   if (w >= 1 && w <= 22) state.weekOverride = w;
   const t = parseInt(q.get('seasontype'), 10);
   if (t >= 1 && t <= 3) state.seasonType = t;
+  // ?recap=13 opens the Players view on that week's recap. A bare ?recap
+  // opens the newest finished week. The recap itself says when the asked-for
+  // week is not finished, rather than this guessing.
+  if (q.has('recap')) {
+    const r = parseInt(q.get('recap'), 10);
+    state.players.mode = 'recap';
+    state.players.recapWeek = r >= 1 && r <= 22 ? r : null;
+    openRecap = true;
+  }
 }
+
+let openRecap = false;
 
 // The filter chips, left to right. Numbering them is the whole shortcut: the
 // order on screen is the order on the keyboard, so there is nothing to learn.
@@ -857,7 +868,7 @@ async function boot() {
   panel.wire();
   players.wire();
   wireViews();
-  setView('feed');
+  setView(openRecap ? 'players' : 'feed');
   wireMobile();
   // Three columns need room; between the phone breakpoint and that, the panel
   // overlays the feed, so it starts closed - but only until you say otherwise.

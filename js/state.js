@@ -80,6 +80,9 @@ export const state = {
     // 'bench', 'luck' and 'trade' are the other three modes. `benchWeek` is
     // the week whose best lineup is shown; `trade` holds Sleeper ids per side.
     benchWeek: null, trade: { give: [], get: [] },
+    // The week the Recap mode shows; null = the newest finished week.
+    // ?recap=<week> sets it and opens the view.
+    recapWeek: null,
     // Sleeper's trending adds (season.parseTrending): Map(id -> { rank,
     // count }), context for the waiver alerts and the table. null until
     // loaded; `trendingError` says why it is missing rather than reading as

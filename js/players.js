@@ -14,6 +14,7 @@ import * as alerts from './alerts.js';
 import * as projView from './projacc-view.js';
 import * as dvpUi from './defvpos-ui.js';
 import * as streamUi from './streamers-ui.js';
+import * as recapUi from './recap-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -415,7 +416,7 @@ async function ensureTrending() {
 
 // 'dvp' (Defences: points allowed by position and the playoff schedule) is
 // a tool too, but reads no season file: it is drawn before the season gate.
-const TOOLS = new Set(['bench', 'luck', 'trade', 'proj', 'dvp', 'stream']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'proj', 'dvp', 'stream', 'recap']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -500,6 +501,14 @@ function matchupGate(what) {
       <span class="pl-sub">The week being played is left out until it is over.</span></p>`;
   }
   return null;
+}
+
+/* recap: one finished week, for the group chat (recap.js, recap-ui.js) */
+
+function renderRecap(host) {
+  const gate = matchupGate('the weekly recap');
+  if (gate) { host.innerHTML = gate; return; }
+  recapUi.render(host);
 }
 
 /* bench: points left on the bench */
@@ -829,6 +838,7 @@ function renderTool(host) {
   if (m === 'bench') renderBench(host);
   else if (m === 'luck') renderLuck(host);
   else if (m === 'proj') { projView.render(host); projView.ensure(); }
+  else if (m === 'recap') renderRecap(host);
   else renderTrade(host);
 }
 
@@ -924,7 +934,7 @@ function syncControls() {
   show('#pl-pos', !compare && (!tool || proj || stream));
   show('#pl-own', !compare && !tool);
   show('#pl-scope', !tool);
-  show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck');
+  show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck' && p.mode !== 'recap');
   show('#pl-min', compare || p.mode === 'trade' || proj);
 
   const min = $('#pl-min-n');
@@ -994,6 +1004,7 @@ export function wire() {
   root.addEventListener('click', (e) => {
     if (projView.onClick(e)) return;
     if (dvpUi.onClick(e)) return;
+    if (recapUi.onClick(e)) return;
     const sortBtn = e.target.closest('[data-sort]');
     if (sortBtn) {
       const key = sortBtn.dataset.sort;
@@ -1078,6 +1089,9 @@ export function wire() {
       render();
     }
   });
+
+  // The recap's week picker is drawn into #pl-tool, so it is heard here.
+  root.addEventListener('change', (e) => { recapUi.onChange(e); });
 
   // How much of a sample counts as evidence is the manager's call, not a
   // constant: one 30-point week makes a waiver flyer top the per-game table.
