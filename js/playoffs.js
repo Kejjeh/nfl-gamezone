@@ -8,14 +8,15 @@
 // recomputed number, and the record built from them is checked against the
 // record Sleeper itself carries on each roster before anything is simulated.
 //
-// Three choices in here are the owner's to make and are stated in the UI
-// caption rather than decided quietly (DEFAULTS below):
+// Four modelling choices, decided by the owner on 2026-12-05 (issue #9) and
+// stated in the UI caption (DEFAULTS below):
 //   - the score distribution: normal from the team's mean and SD
 //   - the tiebreak: points for, which is what Sleeper's brackets show
-//   - the number of simulations
-// A fourth follows from the data: a week counts as played only once Sleeper
-// has booked it (`settings.last_scored_leg`); the week in progress is
-// simulated whole, its partial points ignored.
+//   - the number of simulations: 10,000
+//   - the week in progress: a week counts as played only once Sleeper has
+//     booked it (`settings.last_scored_leg`); until then it is simulated
+//     whole, its partial points ignored.
+// Change none of them without asking the owner again.
 //
 // Measured 2026-11-30 on four public 2026 leagues (10, 12, 12 with a median
 // game, 14 teams; 48 teams, weeks 1-11): the W/L/T and points for rebuilt

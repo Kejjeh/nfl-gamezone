@@ -882,6 +882,10 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
     // reminder must go out unchanged when they are missing.
     positions: undefined,
     rosters: false,
+    // The IR slot: who is in it, his tag, and the league's reserve switches.
+    reserve: null,
+    irTag: 'IR',
+    settings: { reserve_allow_out: 1, reserve_slots: 1 },
     games: () => [
       { id: '501', at: kick, home: 'KC', away: 'BUF' },
       { id: '502', at: kick + 4 * 3600000, home: 'SF', away: 'SEA' },
@@ -902,6 +906,9 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
     { player_id: '7007', team: 'SEA', opponent: 'SF', game_id: 'g502', stats: { rec_yd: 45 },
       player: { first_name: 'Wes', last_name: 'Wide', position: 'WR', team: 'SEA', injury_status: null } },
   ];
+  // In my IR slot when world.reserve says so; his tag is world.irTag.
+  const irRow = () => ({ player_id: '8008', team: 'SF', opponent: 'SEA', game_id: 'g502', stats: { rush_yd: 70 },
+    player: { first_name: 'Ira', last_name: 'Slot', position: 'RB', team: 'SF', injury_status: world.irTag } });
 
   globalThis.fetch = async (url) => {
     const u = String(url?.url || url);
@@ -930,20 +937,22 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
       calls.league += 1;
       return new Response(JSON.stringify({
         scoring_settings: { pass_yd: 0.04, rush_yd: 0.1, rec_yd: 0.1 }, roster_positions: world.positions,
+        settings: world.settings,
       }));
     }
     if (u.endsWith(`/league/${LEAGUE}/rosters`)) {
       calls.rosters += 1;
       if (!world.rosters) throw new Error('rosters not served in this scenario');
       return new Response(JSON.stringify([
-        { roster_id: 1, players: ['1001', '3003', '5005'], starters: world.starters, reserve: null, taxi: null },
+        { roster_id: 1, players: ['1001', '3003', '5005', ...(world.reserve || [])], starters: world.starters,
+          reserve: world.reserve, taxi: null },
         { roster_id: 2, players: ['4004'], starters: ['4004'], reserve: null, taxi: null },
       ]));
     }
     if (u.startsWith('https://api.sleeper.app/projections/nfl/2026/13?')) {
       calls.projections += 1;
       if (world.projFail) return new Response('busy', { status: 503 });
-      return new Response(JSON.stringify(PROJ));
+      return new Response(JSON.stringify([...PROJ, irRow()]));
     }
     if (u.startsWith('https://fake.push.test/')) { pushes.push(u); return new Response('', { status: 201 }); }
     throw new Error(`unexpected fetch ${u}`);
@@ -1143,14 +1152,16 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
       ok('fix: and both reminders carry it', b1.includes(FIX) && b2.includes(FIX), `${b1} | ${b2}`);
     }
 
-    // A clean lineup never fetches the rosters at all.
+    // A clean lineup with an empty IR slot costs one rosters fetch (to see
+    // the slot) and no league fetch.
     world.starters = ['1001'];
     const KV2 = makeKV();
     const env2 = { GZ: KV2, ...secrets };
     await subscribe(env2);
-    const r0 = calls.rosters;
+    const r0 = { ...calls };
     await tick(env2);
-    check('fix: a clean lineup costs no rosters fetch', calls.rosters, r0);
+    check('fix: a clean lineup with an empty IR slot costs one rosters fetch and no league fetch',
+      [calls.rosters - r0.rosters, calls.league - r0.league], [1, 0]);
     world.starters = ['1001', '3003', '0'];
 
     // Rosters down: the reminder still goes, with no fix, and /health says why.
@@ -1177,6 +1188,70 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
     ok('fix: slot labels that do not match the lineup - no fix, reason on /health',
       !/Fix:/.test(m4.body) && /2 lineup slots for 3 starters/.test((await health(env4)).last?.fix || ''), m4.body);
     world.positions = ['QB', 'RB', 'FLEX', 'BN', 'BN', 'IR'];
+  }
+
+  // 8b. The IR slot (gridiron's ADR-0002): a player there whose tag the
+  //     league does not allow locks every lineup move in Sleeper.
+  {
+    world.rosters = true;
+    world.starters = ['1001'];                  // otherwise clean
+    world.reserve = ['8008'];
+    const fresh = async () => {
+      const KVi = makeKV();
+      const envi = { GZ: KVi, ...secrets };
+      await subscribe(envi);
+      pushes.length = 0;
+      const t = await tick(envi);
+      const m = pushes.length ? await (await post(envi, '/pending', { endpoint: ENDPOINT })).json() : null;
+      return { envi, t, m };
+    };
+
+    world.irTag = null;                          // activated, still in the slot
+    const a = await fresh();
+    ok('ir: an activated player in the IR slot is a reminder on its own',
+      a.m?.title === 'Lineup: fix your IR slot'
+      && /^IR slot: move Ira Slot \(no injury tag\) out before your first kickoff, or Sleeper blocks every lineup move, add and drop\. Kickoff in (49|50) min\.$/.test(a.m.body),
+      JSON.stringify(a.m));
+    check('ir: the check sent', a.t.lock?.status?.outcome, 'sent');
+
+    world.irTag = 'Questionable';
+    const q = await fresh();
+    ok('ir: Questionable is not allowed there either', /Ira Slot \(tagged Questionable\)/.test(q.m?.body || ''), JSON.stringify(q.m));
+
+    for (const tag of ['IR', 'Out']) {
+      world.irTag = tag;
+      const c = await fresh();
+      check(`ir: tagged ${tag} in a league that allows it sends nothing`, [pushes.length, c.t.lock?.status?.outcome], [0, 'clean']);
+    }
+
+    world.irTag = 'Doubtful';                    // this league allows only out
+    const d = await fresh();
+    ok('ir: the league\'s own switches decide (Doubtful not allowed here)',
+      /Ira Slot \(tagged Doubtful\)/.test(d.m?.body || ''), JSON.stringify(d.m));
+
+    world.irTag = null;
+    world.starters = ['1001', '3003', '0'];
+    const both = await fresh();
+    ok('ir: with starters to fix too, the IR slot goes first',
+      both.m?.title === 'Lineup: IR slot + 2 starters to fix'
+      && /^IR slot: move Ira Slot .*\. Ruth Out \(Out\), 1 empty slot\. Fix: /.test(both.m.body), JSON.stringify(both.m));
+
+    const r = await (await post(both.envi, '/test', { endpoint: ENDPOINT })).json();
+    ok('ir: the test route reports the trap', (r.lineup?.irTraps || []).some((t) => t.name === 'Ira Slot' && t.kind === 'ir trap')
+      && /IR slot: move Ira Slot/.test(r.lineup?.text || ''), JSON.stringify(r.lineup));
+
+    // Rosters down: the starters' reminder still goes, unchanged, and /health
+    // says the IR slot was not checked.
+    world.rosters = false;
+    const down = await fresh();
+    ok('ir: rosters down - the reminder still goes without an IR line',
+      /^Ruth Out \(Out\), 1 empty slot\. Kickoff/.test(down.m?.body || ''), JSON.stringify(down.m));
+    ok('health: and says the IR slot was not checked',
+      /^not checked: rosters not served/.test((await health(down.envi)).last?.ir || ''), JSON.stringify((await health(down.envi)).last));
+
+    world.rosters = true;
+    world.reserve = null;
+    world.irTag = 'IR';
   }
 
   // 9. The calendar feed: no KV, cacheable, RFC 5545, and a failure is a 502.

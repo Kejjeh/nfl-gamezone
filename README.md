@@ -260,6 +260,52 @@ Compare mode. Checked in the browser against a synthetic league built from
 real week-12 player ids and projections, at desktop, 375×812 and 812×375; it
 has not been run against a connected league.
 
+### Best lineup and the IR-slot trap
+
+**Status: in the start/sit popover, built and tested offline; not yet seen
+against a real league.** `js/lineup.js`, pure, tested by
+`tools/lineup-test.mjs`. It is a page-only module, so the Worker bundle does
+not change; `winprob.js` is untouched.
+
+**Best lineup.** Above the single swaps, the popover lists the moves that turn
+the lineup into the best one by Sleeper's projection under the league's rules
+(the number the forecast and Streamers already use), and the projected points
+gained. The search is `season.optimalLineup()` - exact, so overlapping flex
+slots cannot fool it - over the slots that can still change. The rules that
+make the answer a lineup Sleeper would take, and a change the projections can
+support, are the ones `Kejjeh/gridiron`'s `lineup.py` settled on, so the two
+never disagree:
+
+- a player whose game has kicked off stays where he is (locked starters keep
+  their slots; locked bench players never come in);
+- a starter with a game and **no projection row** stays where he is and is
+  named: not knowing what he will score is not evidence that the bench is
+  better. A bench player with no projection is never proposed;
+- out (`isOut()`), no game and empty slots are worth 0;
+- ties keep the current lineup: a change is listed only when the best lineup
+  projects more in whole cents. Among equal answers it moves as few players
+  as it can - a starter keeps his own slot unless a newcomer needs it, and a
+  starter who only changes slot reads "Move", not "Start".
+
+`lineup-test.mjs` checks 150 seeded random lineups (three slot sets, locks,
+outs, byes, unprojected players, empty slots) against a brute force over every
+legal lineup: same best total, frozen players unmoved, no one in two slots,
+every player in a slot that takes him.
+
+**IR-slot trap.** Sleeper lets a player sit in the IR slot only while he
+carries a tag the league allows there: IR always, and Out, Doubtful, Sus, NA,
+COV and DNR when the league's `reserve_allow_*` flag is 1. When the tag
+clears and he is still in the slot, Sleeper blocks every lineup move, add and
+drop for the team until he is moved, and he cannot be moved once his own game
+kicks off. In week 10 of 2026 that froze the owner's lineup for a Sunday
+(gridiron ADR-0002). The popover's first line, and the header button, name any
+such player with the deadline: the first kickoff still to come among the
+roster's players. The tag is the live one on the projection row; a player with
+no row is flagged as "a tag that could not be read", never assumed allowed.
+
+Known limit: a tag outside that list (PUP, say) is flagged even if the league
+allows it, because no flag for it has been seen.
+
 ### Matchup preview
 
 **Status: in the header, built and tested offline; not yet seen against a real
@@ -353,13 +399,13 @@ loads when the tab opens and then at most hourly, or when you press Refresh.
   agreed. Otherwise it shows >99% or <1%, never rounded into a clinch. The
   caption also says that 100% is not a mathematical clinch.
 
-### Open choices (issue #9)
+### Modelling choices (issue #9)
 
-The defaults are stated in the tab's caption. Each one is awaiting the
-owner's call, with its measured effect in
-[issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
+The owner chose all four on 2026-12-05, keeping the original defaults. Each
+is stated in the tab's caption, with the measured effect of the alternative
+in [issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
 
-| Choice | Default | Measured effect of the alternative |
+| Choice | Decision | Measured effect of the alternative |
 |---|---|---|
 | Score distribution | normal(mean, SD) of the team's booked weeks | resampling its own scores moves P(playoffs) by up to 5.7 pts |
 | Tiebreak | points for | decides the last spot in 48-65% of simulations |
@@ -816,6 +862,52 @@ previous league's points until something thought to clear them. Keying on the
 rules means a change misses the cache and refetches. This was a real bug —
 week 9 served points scored under the full-PPR defaults after the league had
 connected — and the key is what fixed it.
+
+### Rest-of-season value (ROS)
+
+**Status: the ROS mode of the player view, built and tested offline; not yet
+seen against a real league.** `js/ros.js` (pure, `tools/ros-test.mjs`) and
+`js/ros-ui.js`.
+
+Every player's value from the first week that has not kicked off through the
+league's **championship week**: Sleeper's own weekly projection for each of
+those weeks, scored under the league's rules with `winprob.projectedPoints()`
+(the forecast's and Streamers' dot product, kicker aliases included), and
+summed. A second column sums the fantasy playoff weeks alone, and a third
+divides by projected games. Owner, position and search filter it like the
+table. There is **no minimum-games filter**: the value looks forward and
+divides by nothing played.
+
+Why Sleeper's numbers rather than a model of our own: `Kejjeh/gridiron`
+graded its served projection against Sleeper's and Sleeper's was closer in 7
+of 8 weeks (gridiron issue #45). Each week's row also already knows the bye
+and the opponent.
+
+The championship week is the last playoff round from `playoff_week_start` and
+the bracket size (the Defences view's `playoffWeeks()`), one week later with
+`playoff_round_type` 1, where the final spans two weeks (as `history.js` reads
+the bracket). Any other round type is refused, not guessed.
+
+No missing number is read as a real zero. Each player-week is one of:
+
+| kind | what Sleeper sent | counted |
+|---|---|---|
+| game | a row with `game_id` and an opponent | its projection |
+| bye | a row with no `game_id`, and Sleeper's NFL schedule shows the team off that week | 0 |
+| unconfirmed | the same row, with no schedule or a team it does not know | 0, total marked `+` |
+| conflict | bye filler while the schedule shows a game, or a projected game in a week the schedule calls a bye | 0, total marked `+` |
+| unprojected | a `game_id` and no opponent (zero-projection filler) | 0, total marked `+` |
+| missing | no row that week | 0, total marked `+` |
+
+A bye counts only when the schedule proves it, as `gridiron`'s `ros.py`
+does. A week Sleeper has not projected at all is left out of the sum and
+named in the meta line. Today's injury tag is shown beside the name; it does
+not change the number, which is Sleeper's.
+
+Cost: one projections file per week left (~236 KB gzipped, the header's
+endpoint, through the shared `projections.fetchWeek()`), kept in memory six
+hours, plus the ~3 KB schedule the Defences view already caches. Nothing is
+fetched until the mode is opened.
 
 ### Projection accuracy
 
@@ -1852,7 +1944,7 @@ workflow cannot (they need the network and move with the slate):
 | Step | Passes when |
 |---|---|
 | syntax check of `js/*.js` | every file parses |
-| `tools/upstream-check.mjs` | every field the code reads is still on the live endpoint, on the rows it is read from (161 checks, ~1-2 s, ~20 MB raw, 14 MB of it the player dictionary) |
+| `tools/upstream-check.mjs` | every field the code reads is still on the live endpoint, on the rows it is read from (162 checks, ~1-2 s, ~20 MB raw, 14 MB of it the player dictionary) |
 | `tools/worker-live.mjs` | 0 failed, bar the one assertion that needs a receiver over 25 yards on today's slate |
 | `tools/defence-audit.mjs` over every settled week | exactly the two named team-sides fail (CHI week 1 `fum_rec`, CAR week 2 `sack`), each on its count and its total, and nothing else bar a lone `yds_allow` one yard off (cosmetic, scores nothing; noted). ~15 s for weeks 1-12 |
 | `tools/history-audit.mjs` | 0 failed; only runs if the `GZ_HISTORY_LEAGUE_IDS` secret is set |
@@ -1869,7 +1961,10 @@ join onto its ids); a team roster; and on Sleeper the state, the projections
 projected above zero - 416 of 3,303 rows in week 13, the rest are filler),
 both weekly stats forms (v1 vocabulary; non-v1 `team`/`opponent` matching
 the schedule on every row), the schedule, trending adds through the page's
-own `parseTrending()`, and the player dictionary. It also runs
+own `parseTrending()`, and the player dictionary; and on GitHub, that
+gridiron's `data/reference/live_pwin_v1.json` on `main` still equals the copy
+at `docs/live_pwin_v1.json` (version, `a`, `b`, `g`, `k`, exactly), so a refit
+there that never reached this repo turns red. It also runs
 `espn.fetchSummary()` on the same game, so the production parser is checked,
 not only the raw fields. Every failure names the endpoint and the field.
 

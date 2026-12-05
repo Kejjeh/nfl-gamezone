@@ -1,0 +1,181 @@
+// The ROS mode of the Players view: every player's rest-of-season value, the
+// sum of Sleeper's own weekly projections from the first week that has not
+// kicked off through the league's championship week, scored under the
+// league's rules. The logic is ros.js; this file fetches the weeks and draws.
+//
+// Cost: one projections fetch per week left (~236 KB gzipped each, the same
+// endpoint the header reads), kept in memory for six hours, plus Sleeper's
+// NFL schedule (~3 KB, shared with the Defences view's cache). Fetched only
+// when the mode is opened.
+import { SEASON } from './config.js';
+import { state } from './state.js';
+import * as store from './store.js';
+import * as season from './season.js';
+import * as projections from './projections.js';
+import { scheduleIndex } from './defvpos.js';
+import { horizon, rosValues, sortRos } from './ros.js';
+
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const n1 = (v) => (v == null ? '·' : v.toFixed(1));
+
+const MAX_AGE = 6 * 36e5;
+const LIMIT = 150;
+const weeks = new Map();        // week -> { rows, at } | { error, at }
+let schedule = null;            // scheduleIndex() result, or { error }
+let loading = false;
+let sortKey = 'pts';
+
+// The first week none of whose games has kicked off. The week Sleeper is on
+// is that week until its first kickoff (Thursday night), the next one after.
+export function fromWeek() {
+  const cur = Number(state.sleeperWeek || state.week) || null;
+  if (!cur) return null;
+  const started = Number(state.week) === cur
+    && [...state.games.values()].some((g) => g.state && g.state !== 'pre');
+  return started ? cur + 1 : cur;
+}
+
+async function loadSchedule() {
+  const key = `dvpsched:${SEASON}`;
+  const cached = store.get(key);
+  if (cached) return cached;
+  const res = await fetch(`https://api.sleeper.app/schedule/nfl/regular/${SEASON}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`Sleeper schedule HTTP ${res.status}`);
+  const games = await res.json();
+  if (!Array.isArray(games) || !games.length) throw new Error('Sleeper returned an empty schedule');
+  store.set(key, games, MAX_AGE);
+  return games;
+}
+
+async function load(list) {
+  if (loading) return;
+  const fresh = (w) => weeks.has(w) && Date.now() - weeks.get(w).at < MAX_AGE;
+  const need = list.filter((w) => !fresh(w));
+  if (!need.length && schedule) return;
+  loading = true;
+  try {
+    if (!schedule) {
+      try { schedule = scheduleIndex(await loadSchedule()); }
+      catch (err) { schedule = { error: err.message }; }
+    }
+    await Promise.all(need.map(async (w) => {
+      try { weeks.set(w, { rows: await projections.fetchWeek(w), at: Date.now() }); }
+      catch (err) { weeks.set(w, { error: err.message, at: Date.now() }); }
+    }));
+  } finally {
+    loading = false;
+    render();
+  }
+}
+
+function message(html) {
+  return `<p class="pl-msg">${html}</p>`;
+}
+
+export function render(host = $('#pl-tool')) {
+  if (!host || state.players.mode !== 'ros') return;
+  const s = state.sleeper;
+  const meta = $('#pl-meta');
+  if (meta) meta.textContent = '';
+
+  if (!s.leagueId || !s.league) {
+    host.innerHTML = message('Connect a Sleeper league: the season ends at its championship week.');
+    return;
+  }
+  const from = fromWeek();
+  const h = horizon(s.league, from);
+  if (!h.ok) {
+    host.innerHTML = message(`No rest-of-season value: ${esc(h.reason)}.`);
+    return;
+  }
+  const pending = h.weeks.filter((w) => !weeks.has(w)).length;
+  if (pending || !schedule) {
+    load(h.weeks);
+    host.innerHTML = message(`Loading Sleeper’s projections for weeks ${h.weeks[0]}–${h.champ}…`
+      + `<br><span class="pl-sub">one file per week, ${h.weeks.length} week${h.weeks.length === 1 ? '' : 's'}</span>`);
+    return;
+  }
+  load(h.weeks);   // refreshes anything past its six hours, then redraws
+
+  // A week Sleeper has not projected is left out of the sum and named,
+  // never summed as zeros.
+  const got = h.weeks.filter((w) => weeks.get(w)?.rows).map((w) => ({ week: w, rows: weeks.get(w).rows }));
+  const failed = h.weeks.filter((w) => weeks.get(w)?.error);
+  if (!got.length) {
+    host.innerHTML = message(`No projections for weeks ${h.weeks[0]}–${h.champ}.`
+      + `<br><span class="pl-sub">${esc(weeks.get(failed[0])?.error || '')}</span>`);
+    return;
+  }
+
+  const scoring = season.settings();
+  const vals = rosValues({
+    weeks: got, scoring, playoff: h.playoff,
+    schedule: schedule?.error ? null : schedule,
+  });
+  const owners = season.ownerIndex();
+  const rows = [];
+  for (const v of vals.values()) {
+    if (!season.POS_ORDER.includes(v.pos)) continue;
+    rows.push({ ...v, name: v.name || v.pid, team: v.team || '', owner: owners.get(v.pid) || null });
+  }
+  const p = state.players;
+  const shown = sortRos(season.filterRows(rows, p), sortKey);
+  const top = shown.slice(0, LIMIT);
+
+  const th = (key, label, title) => `<th class="pl-c-num"><button type="button" class="ros-sort"
+    data-ros-sort="${key}" aria-pressed="${sortKey === key}" title="${esc(title)}">${label}</button></th>`;
+  const note = (r) => {
+    const bits = [];
+    const byeWeeks = r.weeks.filter((w) => w.kind === 'bye').map((w) => w.week);
+    if (byeWeeks.length) bits.push(`bye ${byeWeeks.join(', ')}`);
+    for (const [k, word] of [['conflict', 'schedule disagrees'], ['unconfirmed', 'bye unconfirmed'],
+      ['unprojected', 'no projection'], ['missing', 'no row']]) {
+      const ws = r.weeks.filter((w) => w.kind === k).map((w) => w.week);
+      if (ws.length) bits.push(`${word} wk ${ws.join(', ')}`);
+    }
+    return bits.join(' · ');
+  };
+  // The phone rule on .pl-table hides columns 6 and 8: per game and the
+  // notes, the two a phone can best do without.
+  host.innerHTML = top.length ? `<table class="pl-table ros-table">
+    <thead><tr>
+      <th>Player</th><th>Pos</th><th>Owner</th>
+      ${th('pts', 'ROS', `Sleeper's projections summed, weeks ${h.weeks[0]}-${h.champ}, under your league's rules`)}
+      ${th('playoffPts', 'Playoffs', `The same, fantasy playoff weeks ${h.playoff.join(', ')} only`)}
+      ${th('perGame', 'Per game', 'ROS over projected games')}
+      ${th('games', 'Games', 'Weeks with a projected game')}
+      <th>Notes</th>
+    </tr></thead>
+    <tbody>${top.map((r) => `<tr>
+      <td class="pl-c-name">${esc(r.name)}${r.injury ? ` <span class="st-tag">${esc(r.injury)}</span>` : ''}</td>
+      <td>${esc(r.pos)}</td>
+      <td>${r.owner ? esc(r.owner.label) : '<span class="pl-sub">FA</span>'}</td>
+      <td class="pl-c-num">${n1(r.pts)}${r.floor ? '<span title="Some weeks could not be counted; see notes">+</span>' : ''}</td>
+      <td class="pl-c-num">${n1(r.playoffPts)}</td>
+      <td class="pl-c-num">${n1(r.perGame)}</td>
+      <td class="pl-c-num">${r.games}</td>
+      <td class="pl-sub">${esc(note(r))}</td>
+    </tr>`).join('')}</tbody>
+  </table>` : message('No player matches these filters.');
+
+  if (meta) {
+    meta.textContent = [
+      `Weeks ${h.weeks[0]}–${h.champ}: Sleeper's projections under ${season.usingLeagueRules() ? 'your league’s rules' : 'full-PPR defaults'}`,
+      `${shown.length} player${shown.length === 1 ? '' : 's'}${shown.length > top.length ? `, top ${top.length} shown` : ''}`,
+      failed.length ? `week${failed.length === 1 ? '' : 's'} ${failed.join(', ')} not projected yet, left out` : null,
+      schedule?.error ? `byes unconfirmed: ${schedule.error}` : null,
+      'a + marks a total missing a week; a bye counts only when Sleeper’s schedule shows it',
+    ].filter(Boolean).join(' · ');
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest?.('[data-ros-sort]');
+    if (!b) return;
+    sortKey = b.dataset.rosSort;
+    render();
+  });
+}

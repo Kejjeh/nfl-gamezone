@@ -14,6 +14,7 @@ import * as alerts from './alerts.js';
 import * as projView from './projacc-view.js';
 import * as dvpUi from './defvpos-ui.js';
 import * as streamUi from './streamers-ui.js';
+import * as rosUi from './ros-ui.js';
 import * as usageUi from './usage-ui.js';
 import * as faabUi from './faab-ui.js';
 import * as trades from './trades.js';
@@ -426,7 +427,7 @@ async function ensureTrending() {
 
 // 'dvp' (Defences: points allowed by position and the playoff schedule) is
 // a tool too, but reads no season file: it is drawn before the season gate.
-const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'usage', 'faab', 'recap']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'usage', 'faab', 'recap', 'ros']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -997,6 +998,8 @@ export function render() {
   // Streamers reads this week's projections and the rosters, not the season
   // files, so it does not wait behind them either.
   if (mode === 'stream') { if (toolEl) streamUi.render(toolEl); return; }
+  // ROS reads future weeks' projections, not the season files.
+  if (mode === 'ros') { if (toolEl) rosUi.render(toolEl); return; }
   // FAAB reads the league's transactions, not the season files.
   if (mode === 'faab') { if (toolEl) faabUi.render(toolEl); return; }
 
@@ -1055,8 +1058,11 @@ function syncControls() {
   // Usage and FAAB filter by position and search too; Usage is always free
   // agents and the latest completed week, FAAB always the whole season.
   const usage = p.mode === 'usage' || p.mode === 'faab';
-  show('#pl-pos', !compare && (!tool || proj || stream || usage));
-  show('#pl-own', !compare && !tool);
+  // ROS filters like the table (position, ownership, search); it has no
+  // minimum-games control, because it divides by nothing played.
+  const ros = p.mode === 'ros';
+  show('#pl-pos', !compare && (!tool || proj || stream || usage || ros));
+  show('#pl-own', !compare && (!tool || ros));
   show('#pl-scope', !tool);
   show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck' && p.mode !== 'finder' && p.mode !== 'recap');
   show('#pl-min', compare || p.mode === 'trade' || p.mode === 'finder' || proj);

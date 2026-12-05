@@ -47,33 +47,7 @@ export async function ensure(week, seasonType = 2) {
   if (p.key !== key) { p.rows = null; p.key = key; p.week = week; }
   const promise = (async () => {
     try {
-      const qs = new URLSearchParams({ season_type: type });
-      for (const pos of POSITIONS) qs.append('position[]', pos);
-      const res = await fetch(`${HOST}/${SEASON}/${week}?${qs}`, { cache: 'no-store' });
-      if (!res.ok) throw new Error(`Sleeper projections HTTP ${res.status}`);
-      const list = await res.json();
-      if (!Array.isArray(list)) throw new Error('Sleeper projections: not a list');
-      const rows = new Map();
-      for (const r of list) {
-        if (!r?.player_id || !r.stats) continue;
-        const pl = r.player || {};
-        rows.set(String(r.player_id), {
-          stats: r.stats,
-          injury: pl.injury_status ?? null,
-          // For the Streamers view (streamers.js): who and against whom, off
-          // the same row, so a free agent outside the slim player cache still
-          // has a name. A row with no game_id (bye filler) or no opponent
-          // (zero-projection filler) is never ranked there.
-          pos: pl.position || null,
-          name: `${pl.first_name || ''} ${pl.last_name || ''}`.trim() || null,
-          team: r.team || pl.team || null,
-          opp: r.opponent || null,
-          gameId: r.game_id || null,
-        });
-      }
-      // An empty list is a week Sleeper has not projected, not a week where
-      // every player is projected at zero. Say so rather than forecasting.
-      if (!rows.size) throw new Error(`Sleeper has no projections for week ${week}`);
+      const rows = await fetchWeek(week, type);
       if (p.key === key) { p.rows = rows; p.at = Date.now(); p.error = null; }
       return p;
     } catch (err) {
@@ -85,6 +59,45 @@ export async function ensure(week, seasonType = 2) {
   })();
   inflight = { key, promise };
   return promise;
+}
+
+// One week's projection rows, slimmed, as a Map(player_id -> row). Shared by
+// the header's current week (ensure, above) and the rest-of-season view
+// (ros-ui.js), which reads every week to the championship. Throws on a failed
+// fetch and on an empty list: a week Sleeper has not projected is not a week
+// where every player is projected at zero.
+export async function fetchWeek(week, type = 'regular') {
+  const qs = new URLSearchParams({ season_type: type });
+  for (const pos of POSITIONS) qs.append('position[]', pos);
+  const res = await fetch(`${HOST}/${SEASON}/${week}?${qs}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`Sleeper projections HTTP ${res.status}`);
+  const list = await res.json();
+  if (!Array.isArray(list)) throw new Error('Sleeper projections: not a list');
+  const rows = slimRows(list);
+  if (!rows.size) throw new Error(`Sleeper has no projections for week ${week}`);
+  return rows;
+}
+
+export function slimRows(list) {
+  const rows = new Map();
+  for (const r of list) {
+    if (!r?.player_id || !r.stats) continue;
+    const pl = r.player || {};
+    rows.set(String(r.player_id), {
+      stats: r.stats,
+      injury: pl.injury_status ?? null,
+      // For the Streamers view (streamers.js): who and against whom, off
+      // the same row, so a free agent outside the slim player cache still
+      // has a name. A row with no game_id (bye filler) or no opponent
+      // (zero-projection filler) is never ranked there.
+      pos: pl.position || null,
+      name: `${pl.first_name || ''} ${pl.last_name || ''}`.trim() || null,
+      team: r.team || pl.team || null,
+      opp: r.opponent || null,
+      gameId: r.game_id || null,
+    });
+  }
+  return rows;
 }
 
 export const row = (pid) => state.projections.rows?.get(String(pid)) || null;
