@@ -1663,6 +1663,63 @@ Motion respects `prefers-reduced-motion`. Filters and game rows are real
 buttons carrying `aria-pressed`; the feed is an `aria-live="polite"` region so
 new plays are announced without stealing focus.
 
+## Upstream drift check
+
+ESPN's endpoints are undocumented and Sleeper's change without notice, and
+this site is built to degrade quietly when a field goes missing: a box score
+without `scoringPlays` still renders, it just scores a kicker with two or more
+makes as if every one were a 30-39 yarder. That is the right behaviour for a page and
+the wrong one for finding out. So once a day,
+`.github/workflows/upstream-drift.yml` runs the live checks that the PR
+workflow cannot (they need the network and move with the slate):
+
+| Step | Passes when |
+|---|---|
+| syntax check of `js/*.js` | every file parses |
+| `tools/upstream-check.mjs` | every field the code reads is still on the live endpoint, on the rows it is read from (161 checks, ~1-2 s, ~20 MB raw, 14 MB of it the player dictionary) |
+| `tools/worker-test.mjs` | 0 failed, bar the one assertion that needs a receiver over 25 yards on today's slate |
+| `tools/defence-audit.mjs` over every settled week | exactly the two named team-sides fail (CHI week 1 `fum_rec`, CAR week 2 `sack`), each on its count and its total, and nothing else bar a lone `yds_allow` one yard off (cosmetic, scores nothing; noted). ~15 s for weeks 1-12 |
+| `tools/history-audit.mjs` | 0 failed; only runs if the `GZ_HISTORY_LEAGUE_IDS` secret is set |
+
+What `upstream-check.mjs` asserts, read off the code rather than guessed:
+the ESPN scoreboard's competitors, ids, abbreviations and scores; a finished
+game's summary (box-score categories and the exact stat keys `scoring.js`
+reads, the team lines for sacks and yards, `scoringPlays` with a field-goal
+text the distance regex still reads, `winprobability[].playId`, the drives'
+play-by-play the fumble walk needs); the core play feed (participants'
+athlete `$ref`, tail paging with `limit` and `page`, and the win-probability
+join onto its ids); a team roster; and on Sleeper the state, the projections
+(`injury_status` on every row; `team`, `game_id` and `opponent` on every row
+projected above zero - 416 of 3,303 rows in week 13, the rest are filler),
+both weekly stats forms (v1 vocabulary; non-v1 `team`/`opponent` matching
+the schedule on every row), the schedule, trending adds through the page's
+own `parseTrending()`, and the player dictionary. It also runs
+`espn.fetchSummary()` on the same game, so the production parser is checked,
+not only the raw fields. Every failure names the endpoint and the field.
+
+**Settled weeks.** Sleeper corrects stat lines for days after a game, so the
+defence audit takes every week before Sleeper's transaction week and drops
+the newest one unless ESPN reads all its games final and the last kickoff is
+at least 77 hours old (5 for the game, 72 to settle). In the postseason and
+offseason it audits all 18, week 18 under the same rule. `settledWeeks()` in `tools/drift-lib.mjs`.
+
+**The issue.** Red with no open issue: it opens one titled *Upstream drift:
+live checks failing*, labelled `upstream-drift` (creating the label the first
+time), listing the failing lines. Red again: it comments, unless the failing
+lines are the same as the last report on the issue (compared without the
+counts after the dash, which move daily), so a week of one breakage is one
+issue and not seven comments. Green with the issue open: it
+says so and closes it. A live step that fails is run once more a minute later
+and only the second result counts, so one 503 from ESPN opens nothing. The
+workflow uses only `GITHUB_TOKEN` with `issues: write`. A manual run defaults
+to `dry_run`, which prints the requests instead of sending them.
+
+**Optional secrets.** `GZ_LEAGUE_ID` adds the league, rosters and matchups
+endpoints to `upstream-check.mjs`; `GZ_HISTORY_LEAGUE_IDS` (space-separated)
+turns on the history audit. Each id is masked in the log one by one (GitHub
+masks only a secret's whole value) and replaced by `<league>` in every line
+the report, job summary or issue carries; none belongs in the repository.
+
 ## Known limitations
 
 - **About 30 seconds behind the broadcast.** Measured against play `wallclock`.
