@@ -26,7 +26,13 @@ const RECENT = 25;
 // { key, loadingKey, claims, error, weeks } - key is league:week, so a new
 // league or a new transaction week refetches; a load that lands after a
 // league switch is discarded.
-const load = { key: null, loadingKey: null, claims: null, error: null, weeks: 0 };
+const load = { key: null, loadingKey: null, claims: null, error: null, weeks: 0, at: 0 };
+
+// A load is re-read after ten minutes (claims are processed during the
+// current week, and the budgets beside them come from rosters refreshed
+// every ten), and a failed one after a minute rather than never.
+const FRESH_MS = 6e5;
+const RETRY_MS = 6e4;
 
 export const cacheKey = (leagueId, week) => `faab:${SEASON}:${leagueId}:${week}`;
 
@@ -44,7 +50,8 @@ async function weekClaims(leagueId, week, current) {
 async function ensure(leagueId) {
   const { week } = await season.nflWeeks();
   const want = `${leagueId}:${week}`;
-  if (load.key === want || load.loadingKey === want) return;
+  if (load.loadingKey === want) return;
+  if (load.key === want && Date.now() - load.at < (load.error ? RETRY_MS : FRESH_MS)) return;
   load.loadingKey = want;
   load.error = null;
   render();
@@ -55,12 +62,15 @@ async function ensure(leagueId) {
     load.claims = all;
     load.weeks = week;
     load.key = want;
+    load.error = null;
+    load.at = Date.now();
   } catch (e) {
     if (load.loadingKey !== want) return;
     console.error('[faab] transactions failed', e);
     load.error = e.message || String(e);
     load.key = want;
     load.claims = null;
+    load.at = Date.now();
   } finally {
     if (load.loadingKey === want) load.loadingKey = null;
     render();
@@ -182,5 +192,5 @@ export const isFor = (leagueId) => !!leagueId
 
 // A league switch: drop what was loaded for the old one.
 export function reset() {
-  load.key = null; load.loadingKey = null; load.claims = null; load.error = null; load.weeks = 0;
+  load.key = null; load.loadingKey = null; load.claims = null; load.error = null; load.weeks = 0; load.at = 0;
 }

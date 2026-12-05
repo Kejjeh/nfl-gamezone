@@ -124,7 +124,9 @@ async function loadWeek(week, current, tag) {
   const ukey = usageKey(week);
   const cached = store.get(key);
   const cachedUse = store.get(ukey);
-  if (cached && cachedUse) return { pts: cached, usage: cachedUse.usage };
+  // A week whose usage could not be read is stored as { usage: null }, so it
+  // does not cost a re-download of the whole file on every load.
+  if (cached && cachedUse) return { pts: cached, usage: cachedUse.usage ?? null };
 
   const raw = await getJson(`/stats/nfl/regular/${SEASON}/${week}`);
   const ttl = week < current ? 7 * 864e5 : 12e4;
@@ -147,6 +149,7 @@ async function loadWeek(week, current, tag) {
     usage = u.usage;
   } catch (e) {
     console.warn(`[season] week ${week} usage unreadable`, e);
+    store.set(ukey, { usage: null, bad: null }, ttl);
   }
   return { pts: out, usage };
 }
