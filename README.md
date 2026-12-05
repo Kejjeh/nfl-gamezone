@@ -863,6 +863,52 @@ rules means a change misses the cache and refetches. This was a real bug —
 week 9 served points scored under the full-PPR defaults after the league had
 connected — and the key is what fixed it.
 
+### Rest-of-season value (ROS)
+
+**Status: the ROS mode of the player view, built and tested offline; not yet
+seen against a real league.** `js/ros.js` (pure, `tools/ros-test.mjs`) and
+`js/ros-ui.js`.
+
+Every player's value from the first week that has not kicked off through the
+league's **championship week**: Sleeper's own weekly projection for each of
+those weeks, scored under the league's rules with `winprob.projectedPoints()`
+(the forecast's and Streamers' dot product, kicker aliases included), and
+summed. A second column sums the fantasy playoff weeks alone, and a third
+divides by projected games. Owner, position and search filter it like the
+table. There is **no minimum-games filter**: the value looks forward and
+divides by nothing played.
+
+Why Sleeper's numbers rather than a model of our own: `Kejjeh/gridiron`
+graded its served projection against Sleeper's and Sleeper's was closer in 7
+of 8 weeks (gridiron issue #45). Each week's row also already knows the bye
+and the opponent.
+
+The championship week is the last playoff round from `playoff_week_start` and
+the bracket size (the Defences view's `playoffWeeks()`), one week later with
+`playoff_round_type` 1, where the final spans two weeks (as `history.js` reads
+the bracket). Any other round type is refused, not guessed.
+
+No missing number is read as a real zero. Each player-week is one of:
+
+| kind | what Sleeper sent | counted |
+|---|---|---|
+| game | a row with `game_id` and an opponent | its projection |
+| bye | a row with no `game_id`, and Sleeper's NFL schedule shows the team off that week | 0 |
+| unconfirmed | the same row, with no schedule or a team it does not know | 0, total marked `+` |
+| conflict | bye filler while the schedule shows a game, or a projected game in a week the schedule calls a bye | 0, total marked `+` |
+| unprojected | a `game_id` and no opponent (zero-projection filler) | 0, total marked `+` |
+| missing | no row that week | 0, total marked `+` |
+
+A bye counts only when the schedule proves it, as `gridiron`'s `ros.py`
+does. A week Sleeper has not projected at all is left out of the sum and
+named in the meta line. Today's injury tag is shown beside the name; it does
+not change the number, which is Sleeper's.
+
+Cost: one projections file per week left (~236 KB gzipped, the header's
+endpoint, through the shared `projections.fetchWeek()`), kept in memory six
+hours, plus the ~3 KB schedule the Defences view already caches. Nothing is
+fetched until the mode is opened.
+
 ### Projection accuracy
 
 The **Proj** arrangement puts Sleeper's pre-game projection for each
