@@ -105,7 +105,9 @@ export async function enable() {
     applicationServerKey: urlBase64ToUint8Array(config.vapidPublicKey),
   });
 
-  await post('/subscribe', { subscription: sub.toJSON(), bets: state.bets, matchup: matchupRef() });
+  await post('/subscribe', {
+    subscription: sub.toJSON(), bets: state.bets, matchup: matchupRef(), recap: !!state.settings.recapPush,
+  });
   sentMatchup = JSON.stringify(matchupRef());
   return sub;
 }
@@ -139,6 +141,37 @@ export async function sendTest() {
   sentMatchup = undefined;      // always relink: a cron tick may have overwritten it
   await syncMatchup();
   return post('/test', { endpoint: sub.endpoint });
+}
+
+/* ------------------------------------------------------ weekly recap */
+
+// The weekly recap push is opt-in (Settings -> Weekly recap). The Worker
+// keeps the choice per device; this tells it. Throws so the switch can say
+// why it did not take - a Worker that predates the route answers 404.
+export async function syncRecap(on) {
+  await loadConfig();
+  if (!configured()) throw new Error('Push is not set up yet - see worker/README.md.');
+  const sub = await current();
+  if (!sub) throw new Error('Turn phone alerts on first.');
+  try {
+    await post('/recap', { endpoint: sub.endpoint, on: !!on });
+  } catch (err) {
+    if (/returned 404/.test(String(err?.message))) {
+      throw new Error('The deployed sender is older than the recap push: redeploy worker/ first.');
+    }
+    throw err;
+  }
+}
+
+// A tap on the recap push, with the app already open, arrives here from the
+// service worker when it could not move the window itself.
+if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const m = e.data;
+    if (m?.type !== 'gz-open' || typeof m.url !== 'string') return;
+    const to = new URL(m.url, location.href);
+    if (to.origin === location.origin && to.href !== location.href) location.href = to.href;
+  });
 }
 
 /* ------------------------------------------------------ matchup swing */

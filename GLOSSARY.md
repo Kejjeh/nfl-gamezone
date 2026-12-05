@@ -55,6 +55,9 @@ _Avoid_: active player
 **Hole**:
 A slot that will score nothing while it can still be fixed: empty, a starter tagged out, or a starter with no game.
 
+**Recap push**:
+The opt-in phone notification sent once a week is booked, linking to that week's recap.
+
 **Free agent**:
 A player on no roster in the league.
 _Avoid_: waiver player, FA (in prose)

@@ -670,7 +670,18 @@ async function paintPush() {
   // Only offer the test once there is somewhere to send it.
   const test = document.getElementById('push-test');
   if (test) test.hidden = !st.subscribed;
+  paintRecap(st);
   paintCalendar();
+}
+
+// The weekly recap switch: only once phone alerts are on and a league is
+// connected, because the push is about that league's booked week.
+function paintRecap(st) {
+  const row = document.getElementById('recap-row');
+  const btn = document.getElementById('recap-toggle');
+  if (!row || !btn) return;
+  row.hidden = !(st?.subscribed && state.sleeper.leagueId && state.sleeper.myRosterId);
+  btn.setAttribute('aria-pressed', String(!!state.settings.recapPush));
 }
 
 // The calendar link needs only the sender's address and a connected league,
@@ -701,6 +712,26 @@ function wireSettings() {
     btn.disabled = false;
   });
 
+  document.getElementById('recap-toggle')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const msg = document.getElementById('recap-msg');
+    const next = !state.settings.recapPush;
+    btn.disabled = true;
+    try {
+      await push.syncRecap(next);
+      state.settings.recapPush = next;
+      saveSettings();
+      if (msg) {
+        msg.textContent = next ? 'On. The next booked week arrives on Tuesday or Wednesday.' : '';
+        msg.hidden = !next;
+      }
+    } catch (err) {
+      if (msg) { msg.textContent = String(err.message || err); msg.hidden = false; }
+    }
+    btn.disabled = false;
+    btn.setAttribute('aria-pressed', String(!!state.settings.recapPush));
+  });
+
   document.getElementById('push-toggle')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const on = btn.getAttribute('aria-pressed') === 'true';
@@ -721,6 +752,7 @@ function wireSettings() {
     renderSleeperInfo();
     renderDiag();
     paintCalendar();
+    push.status().then(paintRecap).catch(() => {});
     $('#settings').hidden = false;
   });
   $('#set-close').addEventListener('click', () => { $('#settings').hidden = true; });

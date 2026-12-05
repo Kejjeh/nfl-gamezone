@@ -60,6 +60,7 @@ const MODULES = [
   { file: 'js/season.js', only: 'scoreWith' },
   { file: 'js/winprob.js' },
   { file: 'js/streamers.js' },
+  { file: 'js/recapweek.js' },
   { file: 'worker/src/vapid.js' },
   { file: 'worker/src/swing.js' },
   { file: 'worker/src/lineup.js' },
