@@ -621,11 +621,11 @@ npm test                                        # the same, then tools/worker-li
   2 and a power of two gets 0; any other size shows no bye column. Six of 17
   leagues measured had no playoffs set at all.
 - **The playoff model's distribution, tiebreak, simulation count and
-  handling of the week in progress are the owner's open choices** (issue #9).
-  The defaults are normal(mean, SD), points for, 10,000 sims and "simulate
-  the unbooked week whole". Each is stated in the tab's caption; keep the
-  caption in step with `DEFAULTS` in `playoffs.js`, and change none of them
-  without the owner's answer on the issue.
+  handling of the week in progress are the owner's decisions** (issue #9,
+  settled 2026-12-05): normal(mean, SD), points for, 10,000 sims and
+  "simulate the unbooked week whole". Each is stated in the tab's caption;
+  keep the caption in step with `DEFAULTS` in `playoffs.js`, and change none
+  of them without asking the owner again.
 - **A finished week's projections are still the pre-game ones - measured, not
   assumed - and the timestamps cannot tell you.** Every row of a finished week
   is restamped together the Tuesday after Monday night, so `updated_at` says
@@ -736,7 +736,7 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | Starting a session or subagent that builds a feature | `grill-with-docs` with the owner first, here, then `to-spec`; the spec is the brief. Never inside the background session: nobody is there to answer |
 | Any commit | `safe-commit` |
 | Opening or merging a PR / independent review before merge | `sop-ship-pr` / `code-review` |
-| Touching `playoffs.js` (format reading, record check, simulation) | `sop-fail-loud`, then `playoffs-test.mjs`; a modelling change is the owner's call (`sop-owner-decision`, issue #9) |
+| Touching `playoffs.js` (format reading, record check, simulation) | `sop-fail-loud`, then `playoffs-test.mjs`; the four modelling choices are settled (issue #9); changing one is the owner's call (`sop-owner-decision`) |
 | Touching `recap.js` or `recap-ui.js`, where a mis-paired game or a wrong median reads as a confident group-chat line | `sop-fail-loud`, then `recap-test.mjs`; regenerate the fixture only with `recap-fixtures-gen.mjs` on a public league |
 | Touching `trades.js` (the trade finder's search or its prunes) | `sop-fail-loud`, then `trades-test.mjs`; its random-league check must still match `prune: false` |
 | Touching `defvpos.js` or `defvpos-ui.js`, where a wrong join ranks a defence and looks fine | `sop-fail-loud`, then `defvpos-test.mjs`; re-measure the README's "Where the opponent comes from" table if you change the endpoint or the join |
