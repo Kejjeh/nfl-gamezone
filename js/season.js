@@ -24,6 +24,7 @@ import * as scoring from './scoring.js';
 import * as sleeper from './sleeper.js';
 import { TEAMS } from './teams.js';
 import { TEAM_ALIASES } from './config.js';
+import { extractUsage } from './usage.js';
 
 /* ---------- scoring ---------- */
 
@@ -120,17 +121,38 @@ export async function nflWeeks() {
 // current one is still moving, so it gets two minutes.
 async function loadWeek(week, current, tag) {
   const key = `wkpts:${SEASON}:${week}:${tag}`;
+  const ukey = usageKey(week);
   const cached = store.get(key);
-  if (cached) return cached;
+  const cachedUse = store.get(ukey);
+  if (cached && cachedUse) return { pts: cached, usage: cachedUse.usage };
 
   const raw = await getJson(`/stats/nfl/regular/${SEASON}/${week}`);
-  const set = settings();
-  const out = {};
-  for (const [pid, stats] of Object.entries(raw || {})) out[pid] = scoreWith(stats, set);
-
-  store.set(key, out, week < current ? 7 * 864e5 : 12e4);
-  return out;
+  const ttl = week < current ? 7 * 864e5 : 12e4;
+  let out = cached;
+  if (!out) {
+    const set = settings();
+    out = {};
+    for (const [pid, stats] of Object.entries(raw || {})) out[pid] = scoreWith(stats, set);
+    store.set(key, out, ttl);
+  }
+  // Targets, carries and red-zone touches for the Usage mode, read from the
+  // same file rather than a second fetch (usage.js). They are counts, not
+  // points, so the key carries no rules tag. A file that cannot be read for
+  // usage costs the Usage mode that week, never the points.
+  let usage = null;
+  try {
+    const u = extractUsage(raw);
+    if (u.bad) console.warn(`[season] week ${week}: ${u.bad} stat rows had unreadable usage counts`);
+    store.set(ukey, u, ttl);
+    usage = u.usage;
+  } catch (e) {
+    console.warn(`[season] week ${week} usage unreadable`, e);
+  }
+  return { pts: out, usage };
 }
+
+// Rules-independent: the counts are the same under any scoring.
+export const usageKey = (week) => `wkuse:${SEASON}:${week}`;
 
 // Every completed week, newest first so the table fills in from the end the
 // user cares about. Failures degrade to a shorter season rather than an empty
@@ -139,10 +161,13 @@ export async function loadSeason(onWeek) {
   const { display } = await nflWeeks();
   const tag = rulesTag();
   const weeks = new Map();
+  const usage = new Map();
 
   for (let w = display; w >= 1; w -= 1) {
     try {
-      weeks.set(w, await loadWeek(w, display, tag));
+      const got = await loadWeek(w, display, tag);
+      weeks.set(w, got.pts);
+      if (got.usage) usage.set(w, got.usage);
       onWeek?.(weeks.size, display);
     } catch (e) {
       console.warn(`[season] week ${w} failed`, e);
@@ -150,6 +175,7 @@ export async function loadSeason(onWeek) {
   }
 
   state.season.weeks = weeks;
+  state.season.usage = usage;
   state.season.through = display;
   state.season.nflWeek = (await nflWeeks()).week;
   state.season.rulesTag = tag;      // what these numbers were scored under
