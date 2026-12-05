@@ -2,7 +2,7 @@
 //
 //   node tools/bundle-worker.mjs
 //
-// js/bets-core.js + js/config.js + js/winprob-consts.js + js/season.js (scoreWith) + js/winprob.js + worker/src/vapid.js + worker/src/swing.js + worker/src/lineup.js + worker/src/index.js,
+// js/bets-core.js + js/config.js + js/winprob-consts.js + js/season.js (scoreWith) + js/winprob.js + js/streamers.js + worker/src/vapid.js + worker/src/swing.js + worker/src/lineup.js + worker/src/fix.js + worker/src/calendar.js + worker/src/index.js,
 // flattened into one module so it can be pasted into the Cloudflare dashboard
 // editor, which takes a single file. Deploying with wrangler does NOT need
 // this - wrangler bundles the modules itself. Edit the sources, never this.
@@ -1540,6 +1540,124 @@ function describe(result, phase, names = {}) {
 // The namespace wp was imported as.
 const wp = { clockSeconds, remainingFraction, derivedKeys, projectedPoints, isOut, phi, starterTerms, sideTerms, pWin, swing, leverage, leaderboard, buildSide, eligible, lineupHoles, startSit, describeSwap, shareToCome, PRE_GAME_SHARE, phaseOf, describe };
 
+/* --------------------------------------------------- js/streamers.js */
+
+// Streamers: which free agents would help THIS week, by Sleeper's own
+// projection scored under the league's rules.
+//
+// Compare mode answers "is anyone better for the rest of the season" on
+// season points per game. That is the wrong question for a kicker or a
+// defence picked up for one week, or for a hole an injury opened on a Friday:
+// the answer there is "who is projected to score the most on Sunday, among
+// the players I can still add and start". Sleeper already projects every
+// player each week (projections.js fetches it for the header's forecast), so
+// this ranks that number rather than inventing one.
+//
+// Pure: no state, no DOM, no fetch. The view is in players.js.
+//
+// What it does NOT do:
+// - It never adds its own matchup adjustment. Sleeper's projection already
+//   prices the opponent in; the opponent's points-allowed rank is shown as
+//   context only, never mixed into the order.
+// - It never ranks a player who cannot help this week: rostered anywhere in
+//   the league, tagged out (winprob.isOut, the header's own rule), no game
+//   this week, or his game already kicked off (Sleeper locks him). Each is
+//   counted, so the view can say how many were left out and why.
+
+
+// The chips the player view already has. FLEX means the RB/WR/TE pool.
+const POS_FILTER = {
+  QB: ['QB'], RB: ['RB'], WR: ['WR'], TE: ['TE'], K: ['K'], DEF: ['DEF'],
+  FLEX: ['RB', 'WR', 'TE'],
+};
+
+// What each of my lineup slots is worth this week, as the comparison a
+// pickup has to beat. `mine` is a winprob.buildSide() result for my lineup,
+// `slots` the roster_positions labels in the same order.
+//
+// A slot whose player's game has started is locked and cannot be swapped, so
+// it is no target. An empty slot, a player tagged out or one with no game is
+// worth 0 - the same rule as waiver alerts' "empty slot = 0".
+// Returns null when the labels do not line up with the lineup: then which slot
+// a free agent could go into is unknown, and a guess could suggest an illegal
+// move (startSit refuses on the same condition).
+function slotValues(mine, slots) {
+  const list = mine?.starters || [];
+  if (!Array.isArray(slots) || slots.length !== list.length || !list.length) return null;
+  return list.map((st, i) => {
+    const empty = !st.pid || st.pid === '0';
+    const zero = empty || st.out || st.noGame;
+    return {
+      index: i,
+      slot: slots[i],
+      pid: empty ? null : st.pid,
+      proj: zero ? 0 : st.proj,
+      locked: !empty && st.started,
+      why: empty ? 'empty' : st.out ? 'out' : st.noGame ? 'no game' : null,
+    };
+  });
+}
+
+// The weakest open slot that takes this position: the one a pickup would
+// replace. null if no open slot accepts the position at all.
+function targetFor(pos, values) {
+  let best = null;
+  for (const v of values || []) {
+    if (v.locked || !eligible(v.slot, pos)) continue;
+    if (!best || v.proj < best.proj) best = v;
+  }
+  return best;
+}
+
+// rows:     Map pid -> { stats, injury, pos, team, opp, gameId, name }
+//           (projections.js keeps these off Sleeper's projection rows)
+// owned:    Set of every rostered player id in the league
+// values:   slotValues() result
+// scoring:  the league's scoring settings, unmerged (season.settings())
+// pos:      'all' or a key of POS_FILTER
+// started:  (team) => true once that team's game has kicked off
+// q:        optional search text, matched on name or team
+function streamers({ rows, owned, values, scoring, pos = 'all', started = () => false, q = '', limit = 30 }) {
+  const counts = { considered: 0, out: 0, noGame: 0, started: 0, noSlot: 0 };
+  if (!rows || !values) return { list: [], counts };
+
+  const allowed = pos === 'all' ? null : POS_FILTER[pos];
+  const needle = String(q || '').trim().toLowerCase();
+  const list = [];
+
+  for (const [pid, r] of rows) {
+    if (owned?.has(pid)) continue;
+    if (!r?.pos || (allowed && !allowed.includes(r.pos))) continue;
+    if (needle && !`${r.name || ''} ${r.team || ''}`.toLowerCase().includes(needle)) continue;
+
+    // A row with no game id is bye filler; a row with a game but no opponent
+    // is filler too (six kickers in week 14 of 2026, every one projected 0).
+    if (!r.gameId || !r.opp) { counts.noGame += 1; continue; }
+    if (isOut(r.injury)) { counts.out += 1; continue; }
+    if (started(r.team)) { counts.started += 1; continue; }
+    const target = targetFor(r.pos, values);
+    if (!target) { counts.noSlot += 1; continue; }
+
+    counts.considered += 1;
+    const proj = projectedPoints(r.stats, scoring);
+    list.push({
+      pid, name: r.name || pid, pos: r.pos, team: r.team, opp: r.opp,
+      injury: r.injury || null, proj,
+      gain: proj - target.proj,
+      target,
+    });
+  }
+
+  // Biggest gain over the slot first. Within one position every candidate
+  // faces the same slot, so this is projection order; across positions it
+  // stops a 16-point QB who would lose to your 20-point QB from topping an
+  // 8-point kicker who fills an empty slot (seen on "All", 2026-12-04).
+  // Ties: projection, then id, so the order never jitters between renders.
+  list.sort((a, b) => (b.gain - a.gain) || (b.proj - a.proj)
+    || (a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0));
+  return { list: list.slice(0, limit), total: list.length, counts };
+}
+
 /* ----------------------------------------------- worker/src/vapid.js */
 
 // VAPID: the signature that lets a push service accept a message from us.
@@ -2000,7 +2118,8 @@ function lineupRows(list, wanted) {
 //   window    the window being reminded about, or null for "every game not
 //             yet started" (the test route)
 //
-// Returns { issues: [{ pid, name, pos, team, kind, tag }], checked } with
+// Returns { issues: [{ index, pid, name, pos, team, kind, tag }], checked }
+// (`index` = the lineup slot, for fix.js) with
 // kind one of:
 //   'empty'    the slot is "0"
 //   'out'      isOut(injury) - the tag is carried, so the push says which
@@ -2015,19 +2134,19 @@ function checkLineup({ starters, rows, games, window }) {
   if (!Array.isArray(starters)) throw new Error('checkLineup: no starters list');
   const issues = [];
   let checked = 0;
-  for (const raw of starters) {
+  for (const [index, raw] of starters.entries()) {
     const pid = raw == null ? '' : String(raw);
     if (!pid || pid === '0') {
-      issues.push({ pid: '0', name: 'Empty slot', pos: '', team: '', kind: 'empty', tag: null });
+      issues.push({ index, pid: '0', name: 'Empty slot', pos: '', team: '', kind: 'empty', tag: null });
       continue;
     }
     let row = rows[pid];
     if (!row && TEAM_ID.test(pid)) row = { name: `${pid} defence`, pos: 'DEF', team: pid, injury: null };
     if (!row) {
-      issues.push({ pid, name: pid, pos: '', team: '', kind: 'unknown', tag: null });
+      issues.push({ index, pid, name: pid, pos: '', team: '', kind: 'unknown', tag: null });
       continue;
     }
-    const base = { pid, name: row.name, pos: row.pos, team: row.team };
+    const base = { index, pid, name: row.name, pos: row.pos, team: row.team };
     if (!row.team) { issues.push({ ...base, kind: 'no team', tag: null }); continue; }
     const game = games.find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team));
     if (!game) { issues.push({ ...base, kind: 'bye', tag: null }); continue; }
@@ -2052,8 +2171,8 @@ function describeIssue(i) {
 
 // The notification, or null when there is nothing to say. Only ever called
 // with a successful check: a failed one sends nothing at all, so this can
-// never be mistaken for an all-clear.
-function lockMessage(issues, minsToKick) {
+// never be mistaken for an all-clear. `fix` is fix.js fixText(), or ''.
+function lockMessage(issues, minsToKick, fix = '') {
   if (!issues.length) return null;
   const named = issues.map(describeIssue).filter(Boolean);
   const empty = issues.filter((i) => i.kind === 'empty').length;
@@ -2063,9 +2182,366 @@ function lockMessage(issues, minsToKick) {
     ? ` Kickoff in ${Math.max(1, Math.round(minsToKick))} min.` : '';
   return {
     title: n === 1 ? 'Lineup: 1 starter to fix' : `Lineup: ${n} starters to fix`,
-    body: `${named.join(', ')}.${when}`,
+    body: `${named.join(', ')}.${fix ? ` ${fix}` : ''}${when}`,
     tag: 'gz-lock',
   };
+}
+
+/* ------------------------------------------------- worker/src/fix.js */
+
+// The lineup-lock reminder's "best fix": the pure half.
+//
+// When the reminder has a starter who will score nothing, it also says what
+// to do about it: the best legal bench swap, or - when no bench player helps,
+// or a free agent helps more - the top free agent for that slot. Example:
+//   "Ruth Out (Out). Fix: start Kay Moore (+4.2), or add FA Lou Lutz (+6.0)."
+//
+// Nothing here fetches, stores or reads a clock; index.js does that. The
+// rules are the page's own, imported rather than copied:
+//   eligible()        which positions a lineup slot takes   (js/winprob.js)
+//   isOut()           who is out                           (js/winprob.js)
+//   projectedPoints() a projection under the league's rules (js/winprob.js)
+//   streamers()       free agents for an open slot          (js/streamers.js)
+//
+// Never a fix that is illegal or unchecked. Every input a suggestion depends
+// on - the league's slot labels lined up with the lineup, its scoring rules,
+// every roster in the league (who is owned, who is on IR or taxi), the
+// projections - must be present, or no fix is suggested at all and `reason`
+// says which was missing. A bench player or free agent is suggested only if
+// his game is on the scoreboard and has not kicked off, he is not out, the
+// slot takes his position, and his projection is above zero.
+
+
+
+
+// Issue kinds (lineup.js checkLineup) that a player in the slot cannot score
+// from. 'unknown' is not here: a starter the check could not see may be fine,
+// and replacing him would be a guess.
+const FIXABLE = new Set(['out', 'bye', 'no team', 'empty']);
+
+// Whether bestFixes() would have anything to look at - so the Worker fetches
+// the league and its rosters only when a fix could be suggested.
+const hasFixable = (issues) => (issues || []).some((i) => FIXABLE.has(i.kind));
+
+const OFF_LINEUP = new Set(['BN', 'IR', 'TAXI']);
+
+// league.roster_positions minus the bench, IR and taxi - the labels of the
+// starters array, in order. Same filter as js/sleeper.js slotLabels.
+function slotLabels(rosterPositions) {
+  if (!Array.isArray(rosterPositions)) return null;
+  return rosterPositions.filter((x) => !OFF_LINEUP.has(x));
+}
+
+// Every row of Sleeper's /projections/nfl/<season>/<week>, keyed by player
+// id, in the shape js/projections.js keeps (and streamers() reads). A row
+// with no stats is kept with empty stats: bye players arrive that way.
+function projectionPool(list) {
+  if (!Array.isArray(list)) throw new Error('Sleeper projections: not a list');
+  if (!list.length) throw new Error('Sleeper projections: empty - week not projected yet');
+  const pool = new Map();
+  for (const r of list) {
+    const pid = r?.player_id == null ? '' : String(r.player_id);
+    if (!pid) continue;
+    const pl = r.player || {};
+    pool.set(pid, {
+      stats: r.stats || {},
+      injury: pl.injury_status ?? null,
+      pos: pl.position || null,
+      name: `${pl.first_name || ''} ${pl.last_name || ''}`.trim() || null,
+      team: r.team || pl.team || null,
+      opp: r.opponent || null,
+      gameId: r.game_id || null,
+    });
+  }
+  return pool;
+}
+
+// Who is owned anywhere in the league, and my own roster, from
+// /league/<id>/rosters. An empty or malformed reply throws: read as "nobody
+// owns anyone", it would offer every rostered star as a free agent.
+function leagueRosters(list, rosterId) {
+  if (!Array.isArray(list)) throw new Error('Sleeper rosters: not a list');
+  if (!list.length) throw new Error('Sleeper rosters: empty');
+  const owned = new Set();
+  let mine = null;
+  for (const r of list) {
+    for (const k of ['players', 'starters', 'reserve', 'taxi']) {
+      for (const pid of r?.[k] || []) if (pid && pid !== '0') owned.add(String(pid));
+    }
+    if (Number(r?.roster_id) === Number(rosterId)) mine = r;
+  }
+  if (!mine) throw new Error(`Sleeper rosters: roster ${rosterId} is not in the league`);
+  return { owned, mine };
+}
+
+// The best fix for each fixable issue, in lineup order.
+//
+//   issues    checkLineup() issues (each carries its lineup `index`)
+//   starters  Sleeper's matchup `starters` for my roster
+//   slots     slotLabels(league.roster_positions)
+//   scoring   the league's scoring_settings, unmerged
+//   pool      projectionPool()
+//   rosters   leagueRosters() result
+//   games     normalizeGames() for the week
+//
+// Returns { fixes, reason }. `reason` is set, and `fixes` empty, when an
+// input is missing - a fix that could not be checked is never suggested.
+// fixes: [{ index, slot, who, bench, fa }] where bench / fa are
+// { pid, name, pos, proj } or null, and at least one is set.
+function bestFixes({ issues, starters, slots, scoring, pool, rosters, games }) {
+  const holes = (issues || []).filter((i) => FIXABLE.has(i.kind));
+  if (!holes.length) return { fixes: [], reason: null };
+  if (!Array.isArray(starters)) return { fixes: [], reason: 'no lineup' };
+  if (!Array.isArray(slots)) return { fixes: [], reason: 'league has no roster_positions' };
+  if (slots.length !== starters.length) {
+    return { fixes: [], reason: `${slots.length} lineup slots for ${starters.length} starters` };
+  }
+  if (!scoring || !Object.keys(scoring).length) return { fixes: [], reason: 'league has no scoring settings' };
+  if (!(pool instanceof Map) || !pool.size) return { fixes: [], reason: 'no projections' };
+  if (!rosters?.owned || !rosters?.mine) return { fixes: [], reason: 'no league rosters' };
+  if (holes.some((h) => !Number.isInteger(h.index) || h.index < 0 || h.index >= starters.length)) {
+    return { fixes: [], reason: 'issue without a lineup slot' };
+  }
+
+  const gameOf = (team) => (team
+    ? (games || []).find((g) => sameTeam(g.home.abbr, team) || sameTeam(g.away.abbr, team)) || null
+    : null);
+  // Movable = his game is on this week's scoreboard and has not kicked off.
+  // A team the scoreboard does not carry counts as not movable, never as
+  // "not started": that is a bye, or a game this check cannot see.
+  const movable = (team) => gameOf(team)?.state === 'pre';
+
+  const inLineup = new Set(starters.map(String));
+  const parked = new Set([...(rosters.mine.reserve || []), ...(rosters.mine.taxi || [])].map(String));
+  const bench = (rosters.mine.players || []).map(String)
+    .filter((pid) => pid && pid !== '0' && !inLineup.has(pid) && !parked.has(pid));
+
+  const used = new Set();
+  const fixes = [];
+  for (const h of holes) {
+    const slot = slots[h.index];
+
+    let best = null;
+    for (const pid of bench) {
+      if (used.has(pid)) continue;
+      const r = pool.get(pid);
+      if (!r?.pos || !r.gameId || !r.opp) continue;         // no game this week
+      if (isOut(r.injury) || !movable(r.team) || !eligible(slot, r.pos)) continue;
+      const proj = projectedPoints(r.stats, scoring);
+      if (!(proj > 0)) continue;
+      if (!best || proj > best.proj || (proj === best.proj && pid < best.pid)) {
+        best = { pid, name: r.name || pid, pos: r.pos, proj };
+      }
+    }
+
+    // The page's Streamers ranking, aimed at this one slot. The slot is worth
+    // 0 (empty, out, bye or no team), so gain is the projection itself.
+    const taken = new Set([...rosters.owned, ...used]);
+    const top = streamers({
+      rows: pool,
+      owned: taken,
+      values: [{ index: h.index, slot, pid: null, proj: 0, locked: false, why: h.kind }],
+      scoring,
+      started: (team) => !movable(team),
+      limit: 1,
+    }).list[0];
+    const fa = top && top.gain > 0 ? { pid: top.pid, name: top.name, pos: top.pos, proj: top.proj } : null;
+
+    // The bench swap is free, so it leads. The free agent is offered when no
+    // bench player helps, or when he helps more.
+    const showFa = fa && (!best || fa.proj > best.proj) ? fa : null;
+    if (!best && !showFa) continue;
+    if (best) used.add(best.pid);
+    if (showFa) used.add(showFa.pid);
+    fixes.push({
+      index: h.index,
+      slot,
+      who: h.kind === 'empty' ? `empty ${slot}` : h.name,
+      bench: best,
+      fa: showFa,
+    });
+  }
+  return { fixes, reason: null };
+}
+
+const pts = (x) => `+${(Math.round(x * 10) / 10).toFixed(1)}`;
+
+// The words. One hole: "Fix: start A (+4.2), or add FA B (+6.0)."
+// Several: "Fix: start A for Ruth Out (+4.2); add FA B for empty K (+8.0)."
+function fixText(fixes) {
+  if (!fixes?.length) return '';
+  const one = fixes.length === 1;
+  const part = (f) => {
+    const forWho = one ? '' : ` for ${f.who}`;
+    const s = f.bench ? `start ${f.bench.name}${forWho} (${pts(f.bench.proj)})` : null;
+    const a = f.fa ? `add FA ${f.fa.name}${s ? '' : forWho} (${pts(f.fa.proj)})` : null;
+    return [s, a].filter(Boolean).join(one ? ', or ' : ' or ');
+  };
+  return `Fix: ${fixes.map(part).join('; ')}.`;
+}
+
+/* -------------------------------------------- worker/src/calendar.js */
+
+// A subscribable calendar of my starters' kickoffs: the pure half.
+//
+// GET /calendar.ics?league=<league_id>&roster=<roster_id> returns one event
+// per game this week with at least one of my starters in it, titled with
+// their names, with a reminder LOCK_LEAD_MIN before kickoff (the same lead
+// as the lineup-lock push).
+//
+// Who it is for comes from the query string, not from a push subscription:
+// the calendar then works on any device, with or without phone alerts, and
+// a request needs no KV read. A league id and a roster id are not secrets -
+// Sleeper serves every league's rosters and matchups to anyone who asks, with
+// no key - so the URL exposes nothing Sleeper does not already publish.
+//
+// Nothing here fetches, stores or reads a clock; index.js does that.
+
+
+const DEF_ID = /^[A-Z]{2,3}$/;
+
+// Kickoff to an assumed final whistle. Only the start matters (the lineup
+// locks then); the length is so the event looks like a game in a calendar.
+const GAME_MINUTES = 210;
+
+// How long a calendar app, and Cloudflare's edge, may keep a copy. Lineups
+// change until kickoff; a calendar app polls on its own schedule anyway
+// (hours, not minutes), so a shorter value would buy nothing.
+const CALENDAR_MAX_AGE_S = 1800;
+
+// The query string, checked as strictly as POST /matchup checks its body.
+function calendarParams(search) {
+  const leagueId = String(search.get('league') ?? '');
+  const rosterId = Number(search.get('roster'));
+  if (!/^\d{6,24}$/.test(leagueId)) return { error: 'league must be a Sleeper league id (digits)' };
+  if (!Number.isInteger(rosterId) || rosterId < 1) return { error: 'roster must be a roster id (a whole number from 1)' };
+  return { leagueId, rosterId };
+}
+
+// My starters grouped by the game they play in.
+//
+//   starters  Sleeper matchup `starters`
+//   pool      fix.js projectionPool() - name and team per player id
+//   games     index.js normalizeGames()
+//
+// Returns { events: [{ game, names }], noGame: [name], unplaced: [pid] }.
+// A starter whose team is on no game is a bye (or a free agent) and gets no
+// event; one with no projection row who is not a defence cannot be placed at
+// all. Both are returned, never dropped silently.
+function startersByGame({ starters, pool, games }) {
+  const byGame = new Map();
+  const noGame = [];
+  const unplaced = [];
+  for (const raw of starters || []) {
+    const pid = raw == null ? '' : String(raw);
+    if (!pid || pid === '0') continue;                          // empty slot
+    let row = pool.get(pid);
+    if (!row && DEF_ID.test(pid)) row = { name: `${pid} defence`, team: pid };
+    if (!row) { unplaced.push(pid); continue; }
+    const name = row.name || pid;
+    const game = row.team
+      ? games.find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team))
+      : null;
+    if (!game || !Number.isFinite(Date.parse(game.date))) { noGame.push(name); continue; }
+    if (!byGame.has(game.id)) byGame.set(game.id, { game, names: [] });
+    byGame.get(game.id).names.push(name);
+  }
+  const events = [...byGame.values()].sort((a, b) => Date.parse(a.game.date) - Date.parse(b.game.date)
+    || (a.game.id < b.game.id ? -1 : 1));
+  return { events, noGame, unplaced };
+}
+
+/* ------------------------------------------------------- RFC 5545 */
+
+// 20261206T180000Z - UTC, so no VTIMEZONE is needed.
+function icsTime(ms) {
+  return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+// TEXT values escape backslash, semicolon, comma and newlines (3.3.11).
+function escapeText(s) {
+  return String(s ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+}
+
+// Lines longer than 75 octets are folded: CRLF then one space (3.1). Octets,
+// not characters - and never inside a multi-byte UTF-8 character, which a
+// calendar app would show as two broken glyphs.
+const enc = new TextEncoder();
+function foldLine(line) {
+  const out = [];
+  let cur = '';
+  let curBytes = 0;
+  let limit = 75;
+  for (const ch of line) {
+    const n = enc.encode(ch).length;
+    if (curBytes + n > limit) {
+      out.push(cur);
+      cur = '';
+      curBytes = 0;
+      limit = 74;                                // the leading space is an octet
+    }
+    cur += ch;
+    curBytes += n;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
+
+// The whole feed.
+//
+//   events    startersByGame().events
+//   now       ms, for DTSTAMP
+//   leadMin   LOCK_LEAD_MIN in force, or null for no reminder (lock off)
+//   leagueId, rosterId, week   for the UIDs and the calendar's description
+//   noGame, unplaced           named in the calendar's description
+function buildICS({ events, now, leadMin, leagueId, rosterId, week, noGame = [], unplaced = [] }) {
+  const stamp = icsTime(now);
+  const notes = [
+    week ? `Your starters' kickoffs, ${week.type === 'post' ? 'playoff ' : ''}week ${week.week} of ${week.season}.` : 'No NFL week on the scoreboard.',
+    noGame.length ? `No game this week: ${noGame.join(', ')}.` : '',
+    unplaced.length ? `Could not place: ${unplaced.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//NFL GameZone//gamezone-push//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'X-WR-CALNAME:GameZone lineup',
+    `X-WR-CALDESC:${escapeText(notes)}`,
+    `REFRESH-INTERVAL;VALUE=DURATION:PT${CALENDAR_MAX_AGE_S / 60}M`,
+    `X-PUBLISHED-TTL:PT${CALENDAR_MAX_AGE_S / 60}M`,
+  ];
+  for (const { game, names } of events) {
+    const start = Date.parse(game.date);
+    const who = names.join(', ');
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:${game.id}-${leagueId}-${rosterId}@gamezone-push`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART:${icsTime(start)}`,
+      `DTEND:${icsTime(start + GAME_MINUTES * 60000)}`,
+      `SUMMARY:${escapeText(`${who} (${game.away.abbr} @ ${game.home.abbr})`)}`,
+      `DESCRIPTION:${escapeText(`Lineup locks at kickoff. Starting: ${who}.`)}`,
+      'TRANSP:TRANSPARENT',
+    );
+    if (Number.isInteger(leadMin) && leadMin > 0) {
+      lines.push(
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        `TRIGGER:-PT${leadMin}M`,
+        `DESCRIPTION:${escapeText(`Lineup locks in ${leadMin} min: ${who}`)}`,
+        'END:VALARM',
+      );
+    }
+    lines.push('END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return `${lines.map(foldLine).join('\r\n')}\r\n`;
 }
 
 /* ----------------------------------------------- worker/src/index.js */
@@ -2081,6 +2557,8 @@ function lockMessage(issues, minsToKick) {
 // It evaluates bets with the SAME js/bets-core.js the page uses, imported
 // directly rather than reimplemented, so the phone and the browser can never
 // disagree about whether a leg has hit.
+
+
 
 
 
@@ -2161,9 +2639,14 @@ async function migrateSubs(env) {
 const saveSubs = (env, all) => env.GZ.put(SUBS_KEY, JSON.stringify(all));
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
+
+    // A calendar app subscribes with GET, and has no endpoint to send.
+    if (url.pathname === '/calendar.ics' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return calendarRoute(request, url, env, ctx);
+    }
 
     if (url.pathname === '/health') {
       // Name what is missing. A half-configured Worker still answers every
@@ -2319,6 +2802,66 @@ export default {
     ctx.waitUntil(tick(env));
   },
 };
+
+/* ------------------------------------------------------------ calendar */
+
+// GET /calendar.ics?league=<id>&roster=<n>. No KV at all - not a read, not a
+// write - so a calendar app polling it costs the daily budget nothing. Three
+// upstream fetches (scoreboard, matchups, projections) per miss; Cloudflare's
+// edge cache and the Cache-Control header absorb the repeats.
+//
+// A failure answers 502 and is never cached: an empty calendar sent in its
+// place would make the calendar app delete every game it already shows.
+async function calendarRoute(request, url, env, ctx) {
+  const p = calendarParams(url.searchParams);
+  const text = (body, status) => new Response(body, {
+    status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+  });
+  if (p.error) return text(`${p.error}\n`, 400);
+
+  // Cache by the normalised query, so ?roster=1&league=.. and ?league=..&roster=1
+  // share one copy.
+  const key = new Request(`${url.origin}/calendar.ics?league=${p.leagueId}&roster=${p.rosterId}`);
+  const edge = globalThis.caches?.default || null;
+  if (edge) {
+    const hit = await edge.match(key);
+    if (hit) return hit;
+  }
+
+  let body;
+  try {
+    const sb = await fetchJSON(`${ESPN}/scoreboard`);
+    const wk = weekOf(sb);
+    let built = { events: [], noGame: [], unplaced: [] };
+    if (wk) {
+      const { mine } = pairFor(await fetchJSON(`${SLEEPER_API}/league/${p.leagueId}/matchups/${wk.week}`), p.rosterId);
+      if (!mine) return text(`roster ${p.rosterId} is not in week ${wk.week}'s matchups for this league\n`, 404);
+      const pool = projectionPool(await fetchJSON(projectionsURL(wk)));
+      built = startersByGame({ starters: mine.starters || [], pool, games: normalizeGames(sb) });
+    }
+    const lk = lockConfig(env);
+    body = buildICS({
+      ...built, now: Date.now(), leadMin: lk.cfg ? lk.cfg.leadMin : null,
+      leagueId: p.leagueId, rosterId: p.rosterId, week: wk,
+    });
+  } catch (err) {
+    console.log('calendar failed', String(err));
+    return text(`calendar unavailable: ${String(err.message || err).slice(0, 200)}\n`, 502);
+  }
+
+  const res = new Response(request.method === 'HEAD' ? null : body, {
+    headers: {
+      'content-type': 'text/calendar; charset=utf-8',
+      'cache-control': `public, max-age=${CALENDAR_MAX_AGE_S}`,
+      'content-disposition': 'inline; filename="gamezone.ics"',
+    },
+  });
+  if (edge && request.method === 'GET') {
+    const put = edge.put(key, res.clone());
+    if (ctx?.waitUntil) ctx.waitUntil(put); else await put;
+  }
+  return res;
+}
 
 async function read(env, key) {
   const raw = await env.GZ.get(key);
@@ -2524,7 +3067,9 @@ async function leagueWeek(rec, wk, cache) {
   const scoringKey = `${wk.season}:${wk.type}:${wk.week}`;
   if (rec.matchup.scoringKey !== scoringKey || !rec.matchup.scoring) {
     const league = await fetchJSON(`${SLEEPER_API}/league/${leagueId}`);
-    rec.matchup = { ...rec.matchup, scoring: league?.scoring_settings || {}, scoringKey };
+    rec.matchup = {
+      ...rec.matchup, scoring: league?.scoring_settings || {}, slots: slotLabels(league?.roster_positions), scoringKey,
+    };
   }
   return pairFor(list, rec.matchup.rosterId);
 }
@@ -2532,7 +3077,9 @@ async function leagueWeek(rec, wk, cache) {
 // At most this many leagues a tick, so the run stays inside the free plan's
 // 50 subrequests: 1 scoreboard + up to 20 summaries + 2 per league + 1
 // projections for the swing, and in a due lineup-lock window 1 per league +
-// 1 projections more - 38 at the worst.
+// 1 projections more, plus - only for a lineup with a hole to fix - 1 rosters
+// per league (the league itself is the swing's weekly copy, already fetched
+// when a game is live) - 43 at the worst, before the pushes themselves.
 const MAX_LEAGUES = 5;
 
 async function swingTick(env, all, games, wk, now, betPushes = new Set()) {
@@ -2596,8 +3143,11 @@ const SCOREBOARD_FAIL_KEY = 'lock:scoreboard-failure';
 // Cost: the check fetches each linked league's matchups (one subrequest per
 // league, at most MAX_LEAGUES) and the week's projections once - FRESH, not
 // the swing alert's ten-minute cache, because an inactive tag that landed five
-// minutes ago is the whole point. Once every device is done the rest of the
-// window costs one KV read a minute and no fetches.
+// minutes ago is the whole point. A lineup with a hole to fix also costs the
+// league's rosters (once per league) and, unless the swing alert already
+// keeps this week's copy, the league itself - see lineupFix(). Once every
+// device is done the rest of the window costs one KV read a minute and no
+// fetches.
 async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
   const due = Object.entries(all).filter(([, rec]) => rec.matchup && rec.lock?.window !== win.key);
   if (!due.length) return { window: win.key, skipped: 'every linked device already checked' };
@@ -2637,14 +3187,20 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
   }
 
   let rows = null;
+  let projList = null;
   let projErr = null;
   if (wanted.size) {
     try {
-      rows = lineupRows(await fetchJSON(projectionsURL(wk)), wanted);
+      projList = await fetchJSON(projectionsURL(wk));
+      rows = lineupRows(projList, wanted);
     } catch (err) {
       projErr = err;
     }
   }
+
+  // The best fix needs the whole league's rosters, fetched once per league
+  // and only for a lineup that has a hole to fix.
+  const fixCtx = { wk, games, list: projList, pool: null, rosters: new Map(), leagues: new Map() };
 
   const subs = [];
   for (const [id, rec] of due) {
@@ -2652,7 +3208,10 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
     const fail = mine instanceof Error ? mine : projErr;
     if (fail) { subs.push({ id, error: String(fail.message || fail) }); continue; }
     const { issues, checked } = checkLineup({ starters: mine.starters || [], rows: rows || {}, games, window: win });
-    const msg = lockMessage(issues, (win.start - now) / 60000);
+    // A fix that cannot be worked out costs the reminder nothing: it goes
+    // without one, and the reason reaches /health.
+    const fix = hasFixable(issues) ? await lineupFix(rec, mine, issues, fixCtx) : null;
+    const msg = lockMessage(issues, (win.start - now) / 60000, fix?.text || '');
     rec.lock = { window: win.key, at: now, issues: issues.length };
     if (msg) {
       // One push a tick per device: anything already queued this minute
@@ -2661,15 +3220,63 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
         ? { ...rec.pending, body: `${rec.pending.body} - ${msg.title}: ${msg.body}` }
         : msg;
     }
-    subs.push({ id, push: !!msg, issues: issues.length, checked });
+    subs.push({ id, push: !!msg, issues: issues.length, checked, ...(fix ? { fix: fix.note } : {}) });
   }
 
   const failed = subs.filter((s) => s.error);
   const pushed = subs.filter((s) => s.push).length;
-  const status = failed.length
-    ? { window: win.key, outcome: 'failed', detail: [...new Set(failed.map((s) => s.error))].join('; ').slice(0, 300) }
-    : { window: win.key, outcome: pushed ? 'sent' : 'clean', devices: subs.length, pushed };
+  const fixNotes = [...new Set(subs.filter((s) => s.fix).map((s) => s.fix))];
+  const status = {
+    ...(failed.length
+      ? { window: win.key, outcome: 'failed', detail: [...new Set(failed.map((s) => s.error))].join('; ').slice(0, 300) }
+      : { window: win.key, outcome: pushed ? 'sent' : 'clean', devices: subs.length, pushed }),
+    // Kept on a mixed outcome too: one device failing must not hide why
+    // another's reminder went without a fix.
+    ...(fixNotes.length ? { fix: fixNotes.join('; ').slice(0, 300) } : {}),
+  };
   return { window: win.key, subs, status };
+}
+
+// The league's slot labels and scoring rules for this week. The swing alert
+// keeps a weekly copy on the record (leagueWeek); reuse it when it is this
+// week's and carries the slots, else fetch the league once and keep it there
+// the same way. `rec` may be a scratch copy (the test route). `leagues` is
+// the tick's per-league fetch cache, so several devices in one league cost
+// one league fetch between them, not one each.
+async function leagueRules(rec, wk, leagues) {
+  const scoringKey = `${wk.season}:${wk.type}:${wk.week}`;
+  const m = rec.matchup;
+  if (m.scoringKey === scoringKey && m.scoring && Array.isArray(m.slots)) return { scoring: m.scoring, slots: m.slots };
+  if (!leagues.has(m.leagueId)) leagues.set(m.leagueId, fetchJSON(`${SLEEPER_API}/league/${m.leagueId}`));
+  const league = await leagues.get(m.leagueId);
+  rec.matchup = {
+    ...m, scoring: league?.scoring_settings || {}, slots: slotLabels(league?.roster_positions), scoringKey,
+  };
+  return { scoring: rec.matchup.scoring, slots: rec.matchup.slots };
+}
+
+// The best fix for one lineup, as { text, note, fixes }. `note` is what
+// /health shows: "suggested", "none helps", or "not checked: <why>" - never
+// a fix that could not be checked.
+async function lineupFix(rec, mine, issues, ctx) {
+  try {
+    if (!ctx.list) throw new Error('no projections');
+    ctx.pool ||= projectionPool(ctx.list);
+    const { leagueId, rosterId } = rec.matchup;
+    if (!ctx.rosters.has(leagueId)) {
+      ctx.rosters.set(leagueId, fetchJSON(`${SLEEPER_API}/league/${leagueId}/rosters`));
+    }
+    const rosterList = await ctx.rosters.get(leagueId);
+    const { scoring, slots } = await leagueRules(rec, ctx.wk, ctx.leagues);
+    const { fixes, reason } = bestFixes({
+      issues, starters: (mine.starters || []).map(String), slots, scoring,
+      pool: ctx.pool, rosters: leagueRosters(rosterList, rosterId), games: ctx.games,
+    });
+    if (reason) return { text: '', note: `not checked: ${reason}`, fixes: [] };
+    return { text: fixText(fixes), note: fixes.length ? 'suggested' : 'none helps', fixes };
+  } catch (err) {
+    return { text: '', note: `not checked: ${String(err.message || err).slice(0, 200)}`, fixes: [] };
+  }
 }
 
 // The last lock check's outcome, for /health. Written only when it differs
@@ -2708,17 +3315,27 @@ async function testLineup(env, rec) {
     const list = await fetchJSON(`${SLEEPER_API}/league/${rec.matchup.leagueId}/matchups/${wk.week}`);
     const { mine } = pairFor(list, rec.matchup.rosterId);
     if (!mine) return { linked: true, text: 'check failed, your roster is not in this week\'s matchups.' };
-    const rows = lineupRows(await fetchJSON(projectionsURL(wk)), new Set((mine.starters || []).map(String)));
+    const projList = await fetchJSON(projectionsURL(wk));
+    const rows = lineupRows(projList, new Set((mine.starters || []).map(String)));
     const { issues, checked } = checkLineup({ starters: mine.starters || [], rows, games, window: null });
     const next = nextWindow(kickoffWindows(games), Date.now());
-    const msg = lockMessage(issues, null);
+    // The same fix the cron would suggest, worked out on a scratch copy so the
+    // test never writes the league's rules onto the stored record.
+    const fix = hasFixable(issues)
+      ? await lineupFix({ ...rec, matchup: { ...rec.matchup } }, mine, issues,
+        { wk, games, list: projList, pool: null, rosters: new Map(), leagues: new Map() })
+      : null;
+    const msg = lockMessage(issues, null, fix?.text || '');
     return {
       linked: true,
       week: wk.week,
       nextWindow: next?.key || null,
       checked,
       issues: issues.map(({ name, kind, tag }) => ({ name, kind, tag })),
-      text: msg ? `${msg.title}. ${msg.body}` : `nothing to fix (${checked} unlocked starters checked).`,
+      ...(fix ? { fix: fix.note, fixes: fix.fixes } : {}),
+      text: msg
+        ? `${msg.title}. ${msg.body}${fix && !fix.fixes.length ? ` (No fix: ${fix.note}.)` : ''}`
+        : `nothing to fix (${checked} unlocked starters checked).`,
     };
   } catch (err) {
     return { linked: true, text: `check failed, ${String(err.message || err)}.` };
@@ -2820,4 +3437,4 @@ function normalizeGames(sb) {
   return out;
 }
 
-export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, tick, weekOf, normalizeGames };
+export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, tick, weekOf, normalizeGames };
