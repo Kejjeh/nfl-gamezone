@@ -60,23 +60,23 @@ export function judgeUpstream(out, code) {
   return { ok: code === 0 && !fails.length, failing: fails, note: summary[0] };
 }
 
-// tools/worker-test.mjs: count varies with the slate; only `0 failed` is the
+// tools/worker-live.mjs: count varies with the slate; only `0 failed` is the
 // expectation, bar the one documented slate-dependent assertion.
 export const WORKER_TOLERATED = 'found a player with receiving yards to test against';
 export function judgeWorker(out, code) {
   const lines = out.split(/\r?\n/);
   const summary = /(\d+) passed, (\d+) failed/.exec(out);
-  if (!summary) return { ok: false, failing: ['worker-test printed no "N passed, M failed" line (crashed?)'] };
+  if (!summary) return { ok: false, failing: ['worker-live printed no "N passed, M failed" line (crashed?)'] };
   const names = lines.filter((l) => /^\s+FAIL\s{2}/.test(l)).map((l) => l.replace(/^\s+FAIL\s+/, '').trim());
   if (names.length !== Number(summary[2])) {
-    return { ok: false, failing: [`worker-test reported ${summary[2]} failed but listed ${names.length}`, ...names] };
+    return { ok: false, failing: [`worker-live reported ${summary[2]} failed but listed ${names.length}`, ...names] };
   }
   const real = names.filter((n) => n !== WORKER_TOLERATED);
   const tolerated = names.length - real.length;
-  if (!real.length && code !== 0 && !tolerated) return { ok: false, failing: [`worker-test exited ${code}`] };
+  if (!real.length && code !== 0 && !tolerated) return { ok: false, failing: [`worker-live exited ${code}`] };
   return {
     ok: !real.length,
-    failing: real.map((n) => `worker-test: ${n}`),
+    failing: real.map((n) => `worker-live: ${n}`),
     note: summary[0] + (tolerated ? ` (tolerated: "${WORKER_TOLERATED}" - no receiver over 25 yards on today's slate)` : ''),
   };
 }

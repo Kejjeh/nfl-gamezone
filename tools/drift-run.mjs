@@ -6,7 +6,7 @@
 // Steps, in order (each judged in tools/drift-lib.mjs):
 //   1. syntax check of js/*.js
 //   2. tools/upstream-check.mjs      every field the code reads, on the live endpoints
-//   3. tools/worker-test.mjs         0 failed, bar the one slate-dependent assertion
+//   3. tools/worker-live.mjs         0 failed, bar the one slate-dependent assertion
 //   4. tools/defence-audit.mjs       every settled week; exactly the 4 named failures
 //   5. tools/history-audit.mjs       only when GZ_HISTORY_LEAGUE_IDS is set (a secret)
 //
@@ -102,7 +102,7 @@ async function live(label, args, judge, env) {
 await live('upstream-check', ['tools/upstream-check.mjs'], ({ out, code }) => judgeUpstream(out, code));
 
 // 3. The push Worker's harness.
-await live('worker-test', ['tools/worker-test.mjs'], ({ out, code }) => judgeWorker(out, code));
+await live('worker-live', ['tools/worker-live.mjs'], ({ out, code }) => judgeWorker(out, code));
 
 // 4. Team defences over every settled week.
 {

@@ -1737,7 +1737,7 @@ deployed, the toggle stays off and says why rather than pretending.
 The push carries **no payload**: encrypting one needs ECDH, HKDF and AES-GCM in
 the sender, and gets silently dropped when wrong. An empty push needs only the
 VAPID signature, and `sw.js` fetches the message. The signature is generated and
-verified against its own public key in `tools/worker-test.mjs`.
+verified against its own public key in `tools/worker-live.mjs`.
 
 The service worker is **network-first for same-origin**. A cache-first shell
 would load faster, but this project lost time twice to a browser serving a stale
@@ -1843,7 +1843,7 @@ workflow cannot (they need the network and move with the slate):
 |---|---|
 | syntax check of `js/*.js` | every file parses |
 | `tools/upstream-check.mjs` | every field the code reads is still on the live endpoint, on the rows it is read from (161 checks, ~1-2 s, ~20 MB raw, 14 MB of it the player dictionary) |
-| `tools/worker-test.mjs` | 0 failed, bar the one assertion that needs a receiver over 25 yards on today's slate |
+| `tools/worker-live.mjs` | 0 failed, bar the one assertion that needs a receiver over 25 yards on today's slate |
 | `tools/defence-audit.mjs` over every settled week | exactly the two named team-sides fail (CHI week 1 `fum_rec`, CAR week 2 `sack`), each on its count and its total, and nothing else bar a lone `yds_allow` one yard off (cosmetic, scores nothing; noted). ~15 s for weeks 1-12 |
 | `tools/history-audit.mjs` | 0 failed; only runs if the `GZ_HISTORY_LEAGUE_IDS` secret is set |
 

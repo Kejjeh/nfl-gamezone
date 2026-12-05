@@ -64,7 +64,7 @@ const throws = (name, fn) => {
   eq('upstream exit 1 without FAIL lines is not ok', judgeUpstream('5 passed, 0 failed', 1).ok, false);
 }
 
-/* ------------------------------------------------------------ worker-test */
+/* ------------------------------------------------------------ worker-live */
 {
   eq('worker green', judgeWorker('target: worker/src/index.js\n42 passed, 0 failed\n', 0).ok, true);
   const tol = `41 passed, 1 failed\n\n  FAIL  ${WORKER_TOLERATED}\n      week 13\n`;
@@ -74,10 +74,10 @@ const throws = (name, fn) => {
   const both = `40 passed, 2 failed\n\n  FAIL  ${WORKER_TOLERATED}\n  FAIL  lock tick: projections down sends nothing\n      [1,"pushed"]\n`;
   const b = judgeWorker(both, 1);
   eq('worker: a real failure beside it is not', b.ok, false);
-  eq('worker: names only the real one', b.failing, ['worker-test: lock tick: projections down sends nothing']);
+  eq('worker: names only the real one', b.failing, ['worker-live: lock tick: projections down sends nothing']);
   eq('worker: crash', judgeWorker('Error: boom', 1).ok, false);
   eq('worker: count and list disagree', judgeWorker('40 passed, 2 failed\n  FAIL  one\n', 1).ok, false);
-  eq('worker: detail lines are not failures', judgeWorker('41 passed, 1 failed\n  FAIL  x\n      FAIL-looking detail\n', 1).failing, ['worker-test: x']);
+  eq('worker: detail lines are not failures', judgeWorker('41 passed, 1 failed\n  FAIL  x\n      FAIL-looking detail\n', 1).failing, ['worker-live: x']);
 }
 
 /* ------------------------------------------------------------ defence-audit */
