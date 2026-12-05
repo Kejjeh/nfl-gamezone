@@ -11,7 +11,7 @@
 //   FAIL espn summary :: winprobability[].playId - 0 of 180 entries carry one
 //
 // What it does NOT do is re-measure the numbers (that is defence-audit.mjs and
-// worker-test.mjs). It checks that each field the code reads is still there,
+// worker-live.mjs). It checks that each field the code reads is still there,
 // with the type the code expects, on the rows the code reads it from. A missing
 // field here would not throw in the page - espn.js and friends degrade every
 // missing field to a default on purpose - so it would read as a plausible
