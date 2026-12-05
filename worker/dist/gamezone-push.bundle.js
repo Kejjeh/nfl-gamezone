@@ -2,14 +2,14 @@
 //
 //   node tools/bundle-worker.mjs
 //
-// js/bets-core.js + worker/src/vapid.js + worker/src/index.js, flattened into
-// one module so it can be pasted into the Cloudflare dashboard editor, which
-// takes a single file. Deploying with wrangler does NOT need this - wrangler
-// bundles the three modules itself. Edit the sources, never this.
+// js/bets-core.js + js/config.js + js/winprob-consts.js + js/season.js (scoreWith) + js/winprob.js + worker/src/vapid.js + worker/src/swing.js + worker/src/lineup.js + worker/src/index.js,
+// flattened into one module so it can be pasted into the Cloudflare dashboard
+// editor, which takes a single file. Deploying with wrangler does NOT need
+// this - wrangler bundles the modules itself. Edit the sources, never this.
 //
-// Built 2026-11-09 from 18 bets-core exports.
+// Built 2026-12-05.
 
-/* ---------------------------------------------------- js/bets-core.js */
+/* --------------------------------------------------- js/bets-core.js */
 
 // Bet markets, progress and settlement. Pure functions, no browser APIs.
 //
@@ -319,6 +319,8 @@ const DONE = new Set(['won', 'push']);
 // well the others are doing - which is the whole reason a parlay tracker is
 // worth having.
 function betStatus(bet, ctx) {
+  if (bet?.settled) return thawed(bet);
+
   const legs = (bet.legs || []).map((leg) => ({ leg, prog: legProgress(leg, ctx) }));
   const states = legs.map((l) => l.prog.state);
 
@@ -342,6 +344,93 @@ function betStatus(bet, ctx) {
     toWin: profit(bet.stake, bet.odds),
     returned: state === 'won' ? (Number(bet.stake) || 0) + profit(bet.stake, bet.odds)
       : state === 'push' ? (Number(bet.stake) || 0) : 0,
+  };
+}
+
+/* ------------------------------------------------------ frozen settlement */
+
+// A decided bet has to stop being recomputed.
+//
+// legProgress resolves every leg against the CURRENT scoreboard. Once the week
+// rolls over, ctx.gameFor can no longer find the event, so the leg takes the
+// `!game` branch and reads 'unknown' - a state neither DEAD nor DONE contains.
+// betStatus then falls through to 'open', and a bet you won in week 8 reads as
+// still running in week 10, forever. The money summary is wrong with it: the
+// stake goes back to counting as live exposure instead of a settled return.
+//
+// So the moment a bet is decided and the games it depends on are over, the
+// settlement is written onto the record and read back from there. It is a
+// snapshot of the progress the UI renders, not a second source of truth: the
+// legs themselves are untouched.
+
+const TERMINAL = new Set(['won', 'lost', 'push']);
+
+// Everything legRow() draws, and nothing that holds a live game object.
+const snapLeg = ({ leg, prog }) => ({
+  id: leg.id,
+  state: prog.state,
+  label: prog.label || '',
+  detail: prog.detail || '',
+  current: prog.current ?? null,
+  line: prog.line ?? null,
+  side: prog.side || '',
+  unit: prog.unit || '',
+  pct: prog.pct ?? 0,
+});
+
+const gameOver = (l) => l.prog.game?.state === 'post';
+
+// Final means final. An under that is already busted is arithmetically decided
+// and the books would settle it, but ESPN revises stat lines during a game and
+// a wrong freeze is permanent - so waiting for the whistle costs nothing.
+function freezable(bet, status) {
+  if (bet?.settled) return false;
+  if (!TERMINAL.has(status.state)) return false;
+  if (!status.legs.length) return false;
+  // One dead leg in a finished game decides the whole bet whatever the others
+  // say, because a parlay cannot recover. A win needs all of them home.
+  if (status.state === 'lost') {
+    return status.legs.some((l) => DEAD.has(l.prog.state) && gameOver(l));
+  }
+  return status.legs.every(gameOver);
+}
+
+function snapshot(bet, status, now = Date.now()) {
+  return {
+    state: status.state,
+    returned: status.returned,
+    legsHit: status.legsHit,
+    legsTotal: status.legsTotal,
+    at: now,
+    legs: status.legs.map(snapLeg),
+  };
+}
+
+// The snapshot read back out, in the exact shape betStatus returns, so nothing
+// downstream needs to know a bet is frozen.
+function thawed(bet) {
+  const s = bet.settled;
+  const byId = new Map((s.legs || []).map((l) => [l.id, l]));
+  const legs = (bet.legs || []).map((leg) => {
+    const f = byId.get(leg.id);
+    return {
+      leg,
+      prog: f
+        ? { ...f, final: true, game: null }
+        : { ...bare('unknown', 'not recorded'), line: null, current: null, game: null },
+    };
+  });
+
+  return {
+    state: s.state,
+    legs,
+    legsHit: s.legsHit ?? legs.filter((l) => DONE.has(l.prog.state)).length,
+    legsTotal: s.legsTotal ?? legs.length,
+    outstanding: [],
+    toWin: profit(bet.stake, bet.odds),
+    returned: s.returned ?? 0,
+    frozen: true,
+    settledAt: s.at || null,
   };
 }
 
@@ -852,10 +941,606 @@ function parseLeg(line, ctx) {
 // A matched price like "+600" or "-110" from a regex result.
 const oddsFrom = (m) => (m ? Number(m[1] ?? m[0]) || 0 : 0);
 
-// The namespace index.js imported as `core`.
-const core = { MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, fmt, betStatus, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
+// The namespace core was imported as.
+const core = { MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
 
-/* ------------------------------------------------- worker/src/vapid.js */
+/* ------------------------------------------------------ js/config.js */
+
+// Endpoints and tuning constants. No keys, no secrets — every host below
+// serves Access-Control-Allow-Origin: * so the browser calls it directly.
+
+const ESPN_SITE = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
+const ESPN_CORE = 'https://sports.core.api.espn.com/v2/sports/football/leagues/nfl';
+const SLEEPER   = 'https://api.sleeper.app/v1';
+
+const SEASON = 2026;
+
+// Poll intervals (ms). Scoreboard beats its own max-age=4 cache.
+const INTERVALS = {
+  scoreboard: 6000,
+  plays:     10000,
+  matchups:  25000,
+  // 49-59 KB gzipped per game, mean 55, measured across five finished Week 8
+  // summaries - not the ~19 KB this comment used to claim. The payload also
+  // carries per-play win probability and the drive list, which the feed tiers
+  // and the panel both read, and it grows all afternoon as drives accumulate.
+  // It is three quarters of the whole network budget, so change this interval
+  // before any other.
+  boxscores: 30000,
+  league:   600000,
+  idle:      60000,   // used for every poller when nothing is live
+};
+
+// How many plays to pull per tail page. Far more than can appear in one
+// poll interval, so the newest page always contains every new play.
+const PLAYS_PAGE_SIZE = 25;
+
+// Cache lifetimes (ms)
+const TTL = {
+  espnTeams:    7 * 864e5,
+  espnRosters:  1 * 864e5,
+  sleeperPlayers: 1 * 864e5,
+};
+
+const LS_PREFIX = 'gamezone:';
+
+// Max play cards kept in the DOM. Phones get a smaller ceiling: same markup,
+// far less hardware, and nobody scrolls 400 cards on a 6-inch screen.
+const FEED_CAP = 400;
+const FEED_CAP_SMALL = 150;
+
+// ESPN uses a few team abbreviations that differ from Sleeper's.
+const TEAM_ALIASES = {
+  WSH: 'WAS', WAS: 'WSH',
+  LAR: 'LAR', LAC: 'LAC',
+  JAX: 'JAC', JAC: 'JAX',
+  LV: 'LVR',  LVR: 'LV',
+};
+
+/* ---------------------------------------------- js/winprob-consts.js */
+
+// Fitted constants for the live fantasy win probability (live_pwin_v1).
+//
+// Copied from Kejjeh/gridiron, where they were fitted and tested:
+// `data/reference/live_pwin_v1.json`, study in `docs/research/LIVE_PWIN.md`,
+// handoff in `docs/handoff/GAMEZONE_LIVE_PWIN.md`. The unmodified source file
+// is kept at `docs/live_pwin_v1.json` in this repo so the numbers below can be
+// checked against it without leaving the repo; this module carries only what
+// the model needs, because everything in `js/` ships to the browser.
+//
+// A JS module rather than the JSON it came from, for two reasons: the browser
+// would otherwise have to fetch it (this app has no build step), and
+// `node --check js/*.js` - the repo's CI syntax gate - reads .js only.
+//
+// Fitted on this league's 2023-2024 seasons, tested on 2025-2026, which the
+// fit never saw: 1,884 held-out matchup x checkpoint states.
+//
+//   log loss        live 0.424   pre-game frozen 0.680   points-share bar 1.153
+//   (coin flip 0.693; lower is better)
+//
+//   by share of projected points still to come:
+//     late (<25%)    0.215      early (60-90%)  0.573
+//     mid (25-60%)   0.455      pre (>90%)      0.663
+//
+// The last row is the one to say out loud in the UI: before kickoff this is
+// barely better than a coin flip, because Sleeper's pre-game projections are
+// weak in this league. It sharpens as games are played.
+const CONSTS = {
+  version: 'live_pwin_v1',
+
+  // sd_i = f^(g/2) * (a[pos] + b[pos] * proj)
+  // The near-zero values are the fit's floor, not a missing number: an RB's
+  // spread is essentially all proportional to his projection, a kicker's
+  // essentially all fixed.
+  a: {
+    QB: 4.02143864447464,
+    RB: 0.006737946999085467,
+    WR: 0.006737946999085467,
+    TE: 4.493370419661157,
+    K: 4.929100969863983,
+    DEF: 3.468049151057294,
+  },
+  b: {
+    QB: 0.18479214510602693,
+    RB: 0.5867645840366357,
+    WR: 0.6067590743163365,
+    TE: 0.1490236362681573,
+    K: 0.006737946999085467,
+    DEF: 0.39386201311013036,
+  },
+
+  // The spread shrinks as f^(g/2) = f^0.39. The study's prose says this is
+  // "faster early in a game than sqrt(f) would" - that is backwards, and the
+  // arithmetic is not ambiguous: an exponent below 0.5 keeps MORE spread at
+  // every f < 1 (at half a game, 0.762 of it against a square root's 0.707).
+  // The fitted value is what matters and it is used as fitted; only the
+  // sentence describing it is wrong.
+  g: 0.7828429400781572,
+
+  // Scale on the combined spread. The 2023-24 argmin was 0.85, but across
+  // 0.85-1.10 the training log loss moves by under 0.003 - noise. 1.0 wins on
+  // the held-out seasons and is what gridiron's pre-game board already uses,
+  // so the two agree at kickoff. Do not "optimise" this back to 0.85 without
+  // beating v1 on held-out seasons.
+  k: 1.0,
+};
+
+// Overtime: regulation is over, so almost nothing is left to project. The
+// study did not fit overtime separately (it is rare and the history has no
+// clean marker for it), so this is a small fixed stub rather than a fitted
+// value.
+const OT_FRACTION = 0.02;
+
+// Sleeper tags that mean a starter will score nothing more this week. Compared
+// case-insensitively; anything else (Questionable, Probable, null) is ignored,
+// because those players usually do play.
+const OUT_TAGS = ['out', 'ir', 'doubtful', 'inactive', 'sus', 'pup', 'dnr', 'na'];
+
+/* ------------------------------------- js/season.js (scoreWith only) */
+
+function scoreWith(stats, set) {
+  if (!stats || !set) return 0;
+  let pts = 0;
+  for (const key in set) {
+    const v = stats[key];
+    if (typeof v === 'number') pts += v * set[key];
+  }
+  return Math.round(pts * 100) / 100;
+}
+
+/* ----------------------------------------------------- js/winprob.js */
+
+// Live fantasy win probability.
+//
+// Pure functions: no DOM, no fetch, no state. Everything here takes its inputs
+// as arguments so `tools/winprob-test.mjs` can run the whole model offline
+// against the held-out fixtures that came with the calibration.
+//
+// The model, fitted and tested in Kejjeh/gridiron (see `js/winprob-consts.js`
+// for the numbers and what they are worth):
+//
+//   for each starter i on each side
+//     f    = share of his game still to play
+//     mu   = proj * f                     points still to come
+//     sd   = f^(g/2) * (a[pos] + b[pos] * proj)
+//
+//   P(A wins) = Phi( (nowA - nowB + sum muA - sum muB) / (k * sqrt(sum sd^2)) )
+//
+// `now` is Sleeper's own live total and is never recomputed here - the same
+// rule the matchup strip already follows. This module only ever adds what is
+// still to come.
+
+
+
+const QUARTER_SECONDS = 900;
+const REGULATION_SECONDS = 3600;
+
+/* ------------------------------------------------------------ the clock */
+
+// ESPN's displayClock is usually "M:SS", but under a minute some feeds send
+// tenths ("43.2"). Anything else is a missing clock, not a zero one - see
+// remainingFraction.
+function clockSeconds(display) {
+  if (display == null) return null;
+  const s = String(display).trim();
+  if (!s) return null;
+  if (s.includes(':')) {
+    const [m, sec] = s.split(':');
+    const mm = Number(m), ss = Number(sec);
+    if (!Number.isFinite(mm) || !Number.isFinite(ss)) return null;
+    return mm * 60 + ss;
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+// How much of a starter's game is still to play, 0..1.
+//
+// No game at all is 0, not 1: a player on a bye, an empty lineup slot, or
+// anyone the scoreboard does not carry will score nothing this week, and
+// treating him as a full game still to come would invent points on his side.
+function remainingFraction(game) {
+  if (!game) return 0;
+  if (game.state === 'pre') return 1;
+  if (game.state !== 'in') return 0;           // post, or anything unexpected
+
+  const period = Number(game.period);
+  // Live with no period yet means the kickoff has just happened.
+  if (!Number.isFinite(period) || period < 1) return 1;
+  // Overtime: regulation is spent, so only a stub is left.
+  if (period > 4) return OT_FRACTION;
+
+  // A live game with an unreadable clock still has at least the rest of its
+  // own quarter to run, so assume the quarter just started rather than
+  // dropping the player to zero. Degrade, never throw - ESPN has sent
+  // isRedZone with a null downDistanceText before now.
+  const secs = clockSeconds(game.clock) ?? QUARTER_SECONDS;
+  const left = (4 - period) * QUARTER_SECONDS + secs;
+  return Math.min(1, Math.max(0, left / REGULATION_SECONDS));
+}
+
+/* ------------------------------------------------- projections -> points */
+
+// Keys a league scores that Sleeper's *projection* rows do not carry, and
+// what to build them from. Both were measured against the live endpoint on
+// 2026-11-15 (week 9, 3,305 rows):
+//
+//   fgmiss      projections split misses by distance (fgmiss_30_39, ...) and
+//               carry no plain fgmiss; the weekly stats files carry both.
+//   fgm_50_59   projections carry one 50-plus band, fgm_50p, and no
+//               fgm_50_59 or fgm_60p; the stats files carry both.
+//
+// The second one is not in the handoff and is the larger of the two. Scoring
+// the 30 real week-9 kicker projections against Sleeper's own pts_std:
+// without this mapping the mean error is 1.43 points and the worst 2.32; with
+// it, 0.016 and 0.050, which is Sleeper's own two-decimal rounding. A plain
+// dot product silently under-projects every kicker by about a point and a
+// half, and a kicker is a tenth of a lineup.
+//
+// Each alias applies only if the league actually scores the target key and
+// the row does not already carry it, so a league that scores none of these is
+// untouched.
+const ALIASES = [
+  { target: 'fgmiss', from: /^fgmiss_/ },
+  // 60-plus field goals are a rounding error against 50-59 (and the two bands
+  // are worth 5 and 6 in every preset), so the whole 50-plus band is credited
+  // to fgm_50_59 rather than split on a guess.
+  { target: 'fgm_50_59', from: /^fgm_50p$/ },
+];
+
+// Sum every projection key the alias matches. Exported so the test can assert
+// the derivation directly rather than only through a score.
+function derivedKeys(stats, scoring) {
+  const out = {};
+  if (!stats || !scoring) return out;
+  for (const { target, from } of ALIASES) {
+    if (!(target in scoring)) continue;        // this league does not score it
+    if (typeof stats[target] === 'number') continue;   // already supplied
+    let sum = 0, found = false;
+    for (const key in stats) {
+      if (!from.test(key)) continue;
+      const v = stats[key];
+      if (typeof v !== 'number') continue;
+      sum += v;
+      found = true;
+    }
+    if (found) out[target] = sum;
+  }
+  return out;
+}
+
+// A projection row scored under the league's own settings. Same dot product
+// as the season table (`season.scoreWith`), so there is one scoring
+// implementation in this repo, not two - plus the derived keys above.
+function projectedPoints(stats, scoring) {
+  if (!stats || !scoring) return 0;
+  const derived = derivedKeys(stats, scoring);
+  return scoreWith(Object.keys(derived).length ? { ...stats, ...derived } : stats, scoring);
+}
+
+// Sleeper's injury_status, if it says this player is done for the week.
+// Questionable and Probable are deliberately not here: those players mostly
+// play, and zeroing them would be a bigger error than leaving them alone.
+function isOut(tag) {
+  if (!tag) return false;
+  return OUT_TAGS.includes(String(tag).trim().toLowerCase());
+}
+
+/* ------------------------------------------------------------ the model */
+
+// Abramowitz & Stegun 7.1.26. Maximum error 1.5e-7, which is four orders
+// below the +/-0.0005 the fixtures are checked to, and it costs no dependency.
+function erf(x) {
+  const sign = x < 0 ? -1 : 1;
+  const z = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * z);
+  const poly = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t
+    - 0.284496736) * t + 0.254829592) * t;
+  return sign * (1 - poly * Math.exp(-z * z));
+}
+
+const phi = (z) => 0.5 * (1 + erf(z / Math.SQRT2));
+
+// One starter's contribution: the points still to come and their spread.
+// An unknown position contributes mean but no spread rather than throwing -
+// if Sleeper ever adds a slot this does not know, the number degrades instead
+// of the panel disappearing.
+function starterTerms(starter, consts = CONSTS) {
+  const f = Math.min(1, Math.max(0, Number(starter?.f) || 0));
+  const proj = Number(starter?.proj) || 0;
+  const a = consts.a[starter?.pos] ?? 0;
+  const b = consts.b[starter?.pos] ?? 0;
+  const sd = Math.pow(f, consts.g / 2) * (a + b * Math.max(proj, 0));
+  return { mu: proj * f, sd };
+}
+
+// A side's totals. `now` is passed in, never summed from the starters:
+// Sleeper's matchup `points` is the truth this app has always used, and it
+// includes anything a starter-by-starter sum would miss.
+function sideTerms(side, consts = CONSTS) {
+  let mu = 0, variance = 0;
+  for (const s of side?.starters || []) {
+    const t = starterTerms(s, consts);
+    mu += t.mu;
+    variance += t.sd * t.sd;
+  }
+  return { now: Number(side?.now) || 0, mu, variance };
+}
+
+// P(side A wins), plus the pieces the UI wants to show.
+//
+// With nothing left to play the spread is zero and the normal CDF is
+// undefined, so the result is the settled one: whoever is ahead has won. A
+// finished week must read 0 or 1, never 50%.
+function pWin(sideA, sideB, consts = CONSTS) {
+  const A = sideTerms(sideA, consts);
+  const B = sideTerms(sideB, consts);
+  const margin = (A.now - B.now) + (A.mu - B.mu);
+  const sd = consts.k * Math.sqrt(A.variance + B.variance);
+  const p = sd > 0 ? phi(margin / sd) : (margin > 0 ? 1 : margin < 0 ? 0 : 0.5);
+  return {
+    p,
+    margin,
+    sd,
+    muA: A.mu,
+    muB: B.mu,
+    projA: A.now + A.mu,
+    projB: B.now + B.mu,
+    settled: sd === 0,
+  };
+}
+
+/* ---------------------------------------------------------- matters most */
+
+// How much one starter still swings the matchup: P(win) if he delivers his
+// whole remaining projection, minus P(win) if he delivers nothing.
+//
+// The handoff writes this as P(win | +10 for him) - P(win), and that does not
+// work in this model. P depends on the two side totals and on the spread; a
+// flat +10 on the side total is the same number whoever scored it, so every
+// starter would tie. The model only tells starters apart through what each
+// still has to come, so the question it can actually answer is "how much is
+// still riding on this man" - his own best case against his own worst case.
+//
+// Both branches take his spread off the board, because either way his game is
+// decided; what is left is the gap his points make. A starter with nothing
+// left to play swings nothing, which is why a finished lineup has no marker.
+//
+// Always >= 0, and on the same scale for either side, so the opponent's
+// starters can be ranked the same way.
+function swing(side, other, index, consts = CONSTS) {
+  const starters = side?.starters || [];
+  const s = starters[index];
+  if (!s || !(Number(s.f) > 0)) return 0;
+
+  const now = Number(side.now) || 0;
+  const settled = starters.map((x, i) => (i === index ? { ...x, f: 0 } : x));
+  const { mu } = starterTerms(s, consts);
+
+  const hit = pWin({ now: now + mu, starters: settled }, other, consts).p;
+  const bust = pWin({ now, starters: settled }, other, consts).p;
+  return hit - bust;
+}
+
+// Kept as the handoff's name for the same quantity.
+const leverage = swing;
+
+// Every starter's swing, biggest first, carrying the index back so the caller
+// can mark the right row.
+function leaderboard(side, other, consts = CONSTS) {
+  return (side?.starters || [])
+    .map((s, i) => ({ index: i, pos: s.pos, swing: swing(side, other, i, consts) }))
+    .sort((x, y) => y.swing - x.swing);
+}
+
+/* ------------------------------------------------- assembling a side */
+
+// One side of a matchup, from Sleeper's lineup ids, ready for pWin(). Every
+// lookup is passed in, so the test runs it offline:
+//
+//   rowFor(pid)  -> { stats, injury } | null   (projections.js)
+//   posFor(pid)  -> 'QB' | 'RB' | ... | ''     (Sleeper player cache)
+//   gameFor(pid) -> normalized ESPN game | null
+//
+// `now` is Sleeper's own matchup total and is passed through untouched.
+//
+// What could not be filled is returned rather than quietly zeroed, so the
+// header can say the forecast is missing something:
+//   unprojected  starters with game still to play and no projection row
+//   unknownPos   starters with game still to play whose position the model
+//                has no constants for (they add mean but no spread)
+function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts = CONSTS }) {
+  const starters = [], unprojected = [], unknownPos = [];
+  for (const raw of ids || []) {
+    const pid = raw == null ? '' : String(raw);
+    // Sleeper writes an empty lineup slot as "0". It scores nothing.
+    if (!pid || pid === '0') {
+      starters.push({ pid, pos: '', proj: 0, f: 0, out: false, started: false, tag: null, noGame: true,
+        projected: false, gameState: null, kickoff: null });
+      continue;
+    }
+    const row = rowFor(pid);
+    const pos = posFor(pid) || '';
+    const tag = row?.injury ?? null;
+    const out = !!row && isOut(tag);
+    const game = gameFor(pid);
+    const f = out ? 0 : remainingFraction(game);
+    const proj = row ? projectedPoints(row.stats, scoring) : 0;
+    // Sleeper locks a player at his own kickoff, so `started` is what decides
+    // whether he can still be moved in or out of the lineup. No game at all
+    // is not started: a bye can still be benched.
+    const started = !!game && game.state !== 'pre';
+    if (f > 0 && !row) unprojected.push(pid);
+    if (f > 0 && !(pos in consts.a)) unknownPos.push(pid);
+    // `projected` keeps "no projection row" apart from "projected at zero",
+    // and gameState/kickoff are what the matchup preview says about his game.
+    starters.push({ pid, pos, proj, f, out, started, tag, noGame: !game,
+      projected: !!row, gameState: game ? game.state : null, kickoff: game?.date ?? null });
+  }
+  return { now: Number(now) || 0, starters, unprojected, unknownPos };
+}
+
+/* --------------------------------------------- holes and start/sit swaps */
+
+// Which positions each of Sleeper's flex slots (league.roster_positions)
+// accepts. Any other slot - QB, RB, WR, TE, K, DEF, DL, LB, DB - takes only
+// its own position. A slot this table has never seen is matched exactly
+// rather than guessed at, because suggesting an illegal swap is worse than
+// suggesting none.
+const FLEX_SLOTS = {
+  FLEX: ['RB', 'WR', 'TE'],
+  WRRB_FLEX: ['RB', 'WR'],
+  REC_FLEX: ['WR', 'TE'],
+  SUPER_FLEX: ['QB', 'RB', 'WR', 'TE'],
+  IDP_FLEX: ['DL', 'LB', 'DB'],
+};
+const NOT_A_LINEUP_SLOT = new Set(['BN', 'IR', 'TAXI']);
+
+function eligible(slot, pos) {
+  if (!slot || !pos || NOT_A_LINEUP_SLOT.has(slot)) return false;
+  const list = FLEX_SLOTS[slot];
+  return list ? list.includes(pos) : slot === pos;
+}
+
+// Starters who will score nothing this week while there is still time to do
+// something about it: an empty slot, a player with no game (bye, or a team the
+// scoreboard does not carry), or one tagged out (isOut: Out, IR, Doubtful,
+// Inactive). Once his game has kicked off he is locked in Sleeper, so he is no
+// longer a hole worth shouting about. `side` is a buildSide() result.
+function lineupHoles(side, slots = []) {
+  const out = [];
+  (side?.starters || []).forEach((s, index) => {
+    if (s.started) return;
+    const why = !s.pid || s.pid === '0' ? 'empty'
+      : s.out ? 'out'
+      : s.noGame ? 'no-game'
+      : null;
+    if (why) out.push({ index, pid: s.pid, slot: slots[index] || '', why, tag: s.tag ?? null });
+  });
+  return out;
+}
+
+// Every legal single swap of a bench player into a lineup slot, with what it
+// does to P(win), biggest gain first.
+//
+// A swap is legal when the bench player's game has not kicked off (and he is
+// not out, and has a game at all - f > 0), the starter he replaces is not yet
+// locked, and the slot accepts his position. Both players are pre-game, so
+// neither has anything in Sleeper's `now`: swapping them is replacing one
+// starter's terms with the other's and nothing else.
+//
+// `slots` must line up one-to-one with `mine.starters`. If it does not the
+// labels are someone else's lineup, and every eligibility answer would be
+// wrong while looking right, so it refuses instead.
+function startSit({ mine, theirs, slots, bench, consts = CONSTS }) {
+  const starters = mine?.starters || [];
+  if (!Array.isArray(slots) || slots.length !== starters.length) {
+    return {
+      base: null, swaps: [],
+      error: `${slots?.length ?? 0} lineup slots for ${starters.length} starters`,
+    };
+  }
+  const base = pWin(mine, theirs, consts).p;
+  const swaps = [];
+  for (const b of bench || []) {
+    if (b.started || b.out || !(Number(b.f) > 0)) continue;
+    starters.forEach((cur, index) => {
+      if (cur.started || !eligible(slots[index], b.pos)) return;
+      const next = starters.map((x, i) => (i === index ? b : x));
+      const p = pWin({ ...mine, starters: next }, theirs, consts).p;
+      swaps.push({ pid: b.pid, index, slot: slots[index], replaces: cur.pid, p, delta: p - base });
+    });
+  }
+  swaps.sort((x, y) => y.delta - x.delta);
+  return { base, swaps, error: null };
+}
+
+// What a swap's change says. Pre-game the forecast is barely better than a
+// coin flip, so a swap gets a direction and its place in the list, never a
+// number; live it is whole percentage points of win chance.
+const NO_CHANGE = 0.0005;
+function describeSwap(swap, phase) {
+  const d = Number(swap?.delta) || 0;
+  if (phase === 'pre') {
+    if (Math.abs(d) < NO_CHANGE) return 'no change';
+    return d > 0 ? 'helps' : 'hurts';
+  }
+  const pts = Math.round(Math.abs(d) * 100);
+  if (pts < 1) return 'under 1 pt';
+  return `${d > 0 ? '+' : '−'}${pts} pt${pts === 1 ? '' : 's'}`;
+}
+
+// Share of both lineups' projected points still to come, 0..1. This is the
+// axis the study bucketed its log loss on, so it is also what decides when
+// the forecast is still a pre-game one.
+//
+// A starter with no game, or tagged out before his kickoff, is left out of
+// both sums: his projection is neither played nor still to come. Counted in
+// the total alone, two Out starters before any kickoff read as a game under
+// way and the header showed a percentage. One tagged out after he has played
+// (hurt Thursday, tagged Friday) stays in: his game was played.
+function shareToCome(...sides) {
+  let left = 0, all = 0;
+  for (const side of sides) {
+    for (const s of side?.starters || []) {
+      if ((s.out && !s.started) || s.noGame) continue;
+      const proj = Math.max(Number(s.proj) || 0, 0);
+      all += proj;
+      left += proj * Math.min(1, Math.max(0, Number(s.f) || 0));
+    }
+  }
+  return all > 0 ? left / all : 0;
+}
+
+// The study's "pre" bucket: more than 90% of projected points still to come.
+// Held-out log loss there is 0.663 against a coin flip's 0.693.
+const PRE_GAME_SHARE = 0.9;
+
+function phaseOf(result, share) {
+  if (result?.settled) return 'settled';
+  return share > PRE_GAME_SHARE ? 'pre' : 'live';
+}
+
+// What the header says. Pre-game it is words only, no number at all: the
+// forecast is barely better than a coin flip there and a percentage would
+// claim a precision it does not have. Live it is a whole percent, kept off 0
+// and 100 while anything is still to play - "100%" with a game running is a
+// promise the model cannot make.
+function describe(result, phase, names = {}) {
+  const me = names.me || 'You';
+  const them = names.them || 'Opponent';
+  const p = Number(result?.p);
+  if (!Number.isFinite(p)) return { text: '', title: '' };
+
+  if (phase === 'settled') {
+    const m = Number(result.margin) || 0;
+    return {
+      text: m > 0 ? 'Won' : m < 0 ? 'Lost' : 'Tied',
+      title: 'Every starter on both sides is finished. Sleeper can still correct a stat for a few days.',
+    };
+  }
+  if (phase === 'pre') {
+    const close = Math.abs(p - 0.5) < 0.05;
+    return {
+      text: close ? 'Pre-game: a coin flip'
+        : `Pre-game: near a coin flip, leaning ${p > 0.5 ? me : them}`,
+      title: 'Before kickoff this forecast is barely better than a coin flip: '
+        + "Sleeper's pre-game projections are weak in this league. "
+        + 'It sharpens as games are played.',
+    };
+  }
+  const pct = Math.min(99, Math.max(1, Math.round(p * 100)));
+  return {
+    text: `${pct}% to win`,
+    title: `${me}'s chance to win, from Sleeper's live totals plus the share `
+      + "of each starter's projection still to come.",
+  };
+}
+
+// The namespace wp was imported as.
+const wp = { clockSeconds, remainingFraction, derivedKeys, projectedPoints, isOut, phi, starterTerms, sideTerms, pWin, swing, leverage, leaderboard, buildSide, eligible, lineupHoles, startSit, describeSwap, shareToCome, PRE_GAME_SHARE, phaseOf, describe };
+
+/* ----------------------------------------------- worker/src/vapid.js */
 
 // VAPID: the signature that lets a push service accept a message from us.
 //
@@ -935,7 +1620,455 @@ async function sendPush(endpoint, env) {
   return { state: 'error', detail: `${res.status} ${(await res.text().catch(() => '')).slice(0, 120)}` };
 }
 
-/* ------------------------------------------------- worker/src/index.js */
+/* ----------------------------------------------- worker/src/swing.js */
+
+// Matchup swing alerts: the pure half.
+//
+// Everything here takes its inputs as arguments - no fetch, no KV, no clock -
+// so `tools/worker-test.mjs` can drive every branch offline. The Worker
+// (index.js) does the fetching and the storing; this file decides.
+//
+// The win probability itself is NOT reimplemented. It is the page's own model,
+// `js/winprob.js`, imported read-only, so the phone and the header can never
+// disagree about the number. This file only assembles the two sides from what
+// the Worker can fetch cheaply, and decides when a change is worth a push.
+
+
+
+/* ------------------------------------------------------------ config */
+
+// The defaults are a judgement call, not a measurement, and they are the
+// owner's to change - set SWING_LOW / SWING_HIGH / SWING_MOVE /
+// SWING_COOLDOWN_MIN in wrangler.toml [vars]. Whole percentages there, because
+// that is what a person types; fractions here.
+//
+//   low / high   push when P(win) newly drops to `low` or below, or rises to
+//                `high` or above
+//   move         push when P(win) has moved this far since the last push
+//                (or since the first live reading, before any push)
+//   hysteresis   once in a zone, P(win) has to come back this far past the
+//                line before it counts as having left - so 69% <-> 71% on
+//                alternate polls is one push, not one a minute
+//   cooldownMin  no two swing pushes closer together than this. A swing that
+//                is still true when the cooldown ends is sent then.
+const SWING_DEFAULTS = Object.freeze({
+  low: 0.30, high: 0.70, move: 0.20, hysteresis: 0.05, cooldownMin: 3,
+});
+
+const VARS = {
+  SWING_LOW: 'low', SWING_HIGH: 'high', SWING_MOVE: 'move', SWING_COOLDOWN_MIN: 'cooldownMin',
+};
+
+// Read the thresholds from the Worker's environment. A value that is set but
+// unreadable switches swing alerts OFF and is named, rather than quietly
+// falling back to a default: a typo in a threshold should be visible on
+// /health, not discovered as a Sunday with no alerts - or with sixty.
+function swingConfig(env = {}) {
+  const cfg = { ...SWING_DEFAULTS };
+  const invalid = [];
+  for (const [name, key] of Object.entries(VARS)) {
+    const raw = env[name];
+    if (raw === undefined || raw === null || String(raw).trim() === '') continue;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) { invalid.push(`${name}=${raw} (not a number)`); continue; }
+    cfg[key] = key === 'cooldownMin' ? n : n / 100;
+  }
+  if (!invalid.length) {
+    if (!(cfg.low > 0 && cfg.low < 0.5)) invalid.push(`SWING_LOW must be between 0 and 50 (got ${cfg.low * 100})`);
+    if (!(cfg.high > 0.5 && cfg.high < 1)) invalid.push(`SWING_HIGH must be between 50 and 100 (got ${cfg.high * 100})`);
+    if (!(cfg.move > 0 && cfg.move <= 1)) invalid.push(`SWING_MOVE must be above 0 and at most 100 (got ${cfg.move * 100})`);
+    if (!(cfg.cooldownMin >= 0)) invalid.push(`SWING_COOLDOWN_MIN must be 0 or more (got ${cfg.cooldownMin})`);
+  }
+  return { cfg: invalid.length ? null : cfg, invalid };
+}
+
+/* -------------------------------------------------------- the decision */
+
+// Which side of the lines P(win) is on, remembering where it was.
+function zoneOf(p, prevZone, cfg) {
+  if (p >= cfg.high) return 'high';
+  if (p <= cfg.low) return 'low';
+  if (prevZone === 'high' && p > cfg.high - cfg.hysteresis) return 'high';
+  if (prevZone === 'low' && p < cfg.low + cfg.hysteresis) return 'low';
+  return 'mid';
+}
+
+// One reading in, one verdict out.
+//
+//   reading  { p, phase, week }   phase from winprob.phaseOf()
+//   prev     what the last call returned as `next` (stored per subscription)
+//   now      ms; passed in so the test controls the clock
+//
+// Returns { push, reason, next, from }. `next` is `prev` itself, unchanged,
+// whenever nothing needs remembering - the caller writes KV only when the
+// stored record actually changed, so a quiet minute must not produce a new
+// object with the same contents.
+//
+// The baseline the move is measured from is the LAST PUSH, not the last poll.
+// That is what makes one swing one push: after a push at 74%, readings of 75,
+// 76 and 74 are measured against 74 and say nothing.
+function decideSwing(reading, prev, cfg, now) {
+  const p = Number(reading?.p);
+  if (!Number.isFinite(p) || p < 0 || p > 1) {
+    // A NaN here would compare false against every threshold and never push,
+    // which looks exactly like a quiet afternoon. Say it instead.
+    throw new Error(`decideSwing: P(win) is not a probability (${reading?.p})`);
+  }
+  const keep = (reason) => ({ push: false, reason, next: prev ?? null, from: prev?.p ?? null });
+
+  // Pre-game the model is barely better than a coin flip (held-out log loss
+  // 0.663 against 0.693), so it never alerts there, and a pre-game reading is
+  // not even used as a baseline: the first live reading is.
+  if (reading.phase === 'pre') return keep('pre-game');
+  // Every starter is finished. The result is not a swing.
+  if (reading.phase === 'settled') return keep('settled');
+  if (reading.phase !== 'live') throw new Error(`decideSwing: unknown phase ${reading.phase}`);
+
+  // First live reading of the week: remember it, say nothing. Switching alerts
+  // on at 80% must not announce that you are at 80%.
+  if (!prev || prev.week !== reading.week) {
+    return {
+      push: false,
+      reason: 'baseline',
+      next: { week: reading.week, p, zone: zoneOf(p, null, cfg), pushedAt: 0 },
+      from: null,
+    };
+  }
+
+  const zone = zoneOf(p, prev.zone, cfg);
+  const crossed = zone !== prev.zone && zone !== 'mid';
+  // A hair of tolerance so 50% -> 70% counts as the 20 points it is.
+  const moved = Math.abs(p - prev.p) >= cfg.move - 1e-9;
+
+  if (!crossed && !moved) {
+    // Drifted back into the middle: remember the zone (so coming back out is
+    // a fresh crossing) but not the number - the move is still measured from
+    // the last push.
+    if (zone !== prev.zone) return { push: false, reason: 'left zone', next: { ...prev, zone }, from: prev.p };
+    return keep('quiet');
+  }
+
+  if (prev.pushedAt && now - prev.pushedAt < cfg.cooldownMin * 60000) {
+    // Leave the baseline where it was, so a swing that holds is sent once
+    // the cooldown is over rather than lost.
+    return keep('cooldown');
+  }
+
+  return {
+    push: true,
+    reason: crossed ? `crossed ${zone}` : 'moved',
+    next: { week: reading.week, p, zone, pushedAt: now },
+    from: prev.p,
+  };
+}
+
+// The words on the lock screen. Whole percentages kept off 0 and 100, as the
+// header does: "100%" with a game still running is a promise the model
+// cannot make.
+const pct = (p) => Math.min(99, Math.max(1, Math.round(p * 100)));
+
+//
+// `from` is the last push (or the baseline), not the last reading. For a move
+// that is exactly the comparison that fired, so "Up from 48%" is true. For a
+// crossing it is not: push at 74%, drift to 60%, climb back to 72% - that is a
+// fresh crossing, and "Down from 74%" would point the wrong way. A crossing
+// names only the line, and the number in the title says the rest.
+function swingMessage({ p, from, reason }, cfg) {
+  const now = pct(p);
+  const was = from == null || reason !== 'moved' ? null : pct(from);
+  const dir = was == null ? '' : now > was ? `Up from ${was}%` : `Down from ${was}%`;
+  const line = reason === 'crossed high' ? `Crossed ${Math.round(cfg.high * 100)}%.`
+    : reason === 'crossed low' ? `Below ${Math.round(cfg.low * 100)}%.`
+      : '';
+  return {
+    title: `${now}% to win`,
+    body: [dir && `${dir}.`, line].filter(Boolean).join(' ') || 'Your matchup moved.',
+    tag: 'gz-swing',
+  };
+}
+
+/* ------------------------------------------------- assembling the sides */
+
+// ESPN and Sleeper disagree on a few abbreviations (WSH/WAS, JAX/JAC, LV/LVR).
+// Same rule as `sameTeam` in js/espn.js, from the same table in js/config.js;
+// espn.js itself is not imported because it carries the page's state.
+function sameTeam(a, b) {
+  if (!a || !b) return false;
+  const x = String(a).toUpperCase(), y = String(b).toUpperCase();
+  return x === y || TEAM_ALIASES[x] === y || TEAM_ALIASES[y] === x;
+}
+
+// Sleeper's projection rows (api.sleeper.app/projections/...) carry the
+// player's position, team and live injury tag alongside the stats - checked
+// 2026-11-30 on 3,303 week-13 rows, position on every one. So the Worker
+// needs neither the 14.6 MB player dictionary nor a second fetch for them.
+// Only the rows for starters being tracked are kept.
+function slimProjections(list, wanted) {
+  if (!Array.isArray(list)) throw new Error('Sleeper projections: not a list');
+  if (!list.length) throw new Error('Sleeper projections: empty - week not projected yet');
+  const want = new Set([...wanted].map(String));
+  const rows = {};
+  for (const r of list) {
+    const pid = r?.player_id == null ? '' : String(r.player_id);
+    if (!want.has(pid) || !r.stats) continue;
+    rows[pid] = {
+      stats: r.stats,
+      pos: r.player?.position || '',
+      team: r.team || r.player?.team || '',
+      injury: r.player?.injury_status ?? null,
+    };
+  }
+  return rows;
+}
+
+// P(win) for one matchup, from:
+//
+//   mine / theirs  Sleeper matchup entries: { starters: [pid], points }
+//   scoring        the league's own scoring_settings, unmerged (as the page)
+//   rows           slimProjections() output
+//   games          normalizeGames() output, carrying period and clock
+//
+// Returns { result, phase, share } or { reason } - never a made-up number.
+// A starter who is in neither the projections nor an empty slot cannot be
+// placed in a game, and would otherwise read as finished (f = 0): the
+// forecast refuses rather than swinging on a hole.
+function buildForecast({ mine, theirs, scoring, rows, games }) {
+  if (!mine) return { reason: 'your roster is not in this week\'s matchups' };
+  if (!theirs) return { reason: 'no opponent this week' };
+  if (!scoring || !Object.keys(scoring).length) return { reason: 'league has no scoring settings' };
+
+  const unplaced = [];
+  const gameFor = (pid) => {
+    const team = rows[pid]?.team || '';
+    return team ? games.find((g) => sameTeam(g.home.abbr, team) || sameTeam(g.away.abbr, team)) || null : null;
+  };
+  const side = (m) => {
+    for (const pid of m.starters || []) {
+      const id = pid == null ? '' : String(pid);
+      if (id && id !== '0' && !rows[id]) unplaced.push(id);
+    }
+    return wp.buildSide({
+      ids: m.starters || [],
+      now: m.points,
+      scoring,
+      rowFor: (pid) => (rows[pid] ? { stats: rows[pid].stats, injury: rows[pid].injury } : null),
+      posFor: (pid) => rows[pid]?.pos || '',
+      gameFor,
+    });
+  };
+  const A = side(mine);
+  const B = side(theirs);
+  if (unplaced.length) return { reason: `no projection row for starter(s) ${unplaced.join(', ')}` };
+
+  const result = wp.pWin(A, B);
+  if (!Number.isFinite(result.p)) return { reason: 'model returned no number' };
+  const share = wp.shareToCome(A, B);
+  return { result, phase: wp.phaseOf(result, share), share, text: wp.describe(result, wp.phaseOf(result, share)).text };
+}
+
+// The two entries of one matchup, from Sleeper's /league/<id>/matchups/<week>.
+function pairFor(list, rosterId) {
+  if (!Array.isArray(list)) throw new Error('Sleeper matchups: not a list');
+  const mine = list.find((m) => Number(m.roster_id) === Number(rosterId)) || null;
+  const theirs = mine && mine.matchup_id != null
+    ? list.find((m) => m.matchup_id === mine.matchup_id && Number(m.roster_id) !== Number(rosterId)) || null
+    : null;
+  return { mine, theirs };
+}
+
+/* ---------------------------------------------- worker/src/lineup.js */
+
+// Lineup-lock reminders: the pure half.
+//
+// About an hour before each kickoff window, one push naming any starter who
+// will score nothing as things stand: Out (or IR, Doubtful and the rest of
+// the page's out list), on a bye, not on an NFL team, or an empty slot.
+//
+// Everything here takes its inputs as arguments - no fetch, no KV, no clock -
+// so `tools/worker-test.mjs` can drive every branch offline. index.js fetches
+// and stores; this file decides.
+//
+// "Out" is the page's own rule, `isOut()` in js/winprob.js, imported rather
+// than copied, so the reminder and the header can never disagree about who is
+// out.
+
+
+
+/* ------------------------------------------------------------ config */
+
+// How long before a window's first kickoff the reminder goes. A judgement
+// call, and the owner's: set LOCK_LEAD_MIN in wrangler.toml [vars]. 60 is
+// after most inactive lists land (about 90 minutes before kickoff) and still
+// leaves time to swap a player. "off" switches reminders off. Anything else
+// unreadable also switches them off, and /health names it - a typo must not
+// quietly become a different lead time.
+const LOCK_DEFAULT_LEAD_MIN = 60;
+
+function lockConfig(env = {}) {
+  const raw = env.LOCK_LEAD_MIN;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { cfg: { leadMin: LOCK_DEFAULT_LEAD_MIN }, invalid: [] };
+  }
+  const s = String(raw).trim();
+  if (s.toLowerCase() === 'off') return { cfg: null, invalid: [] };
+  const n = Number(s);
+  if (!Number.isInteger(n) || n < 5 || n > 720) {
+    return { cfg: null, invalid: [`LOCK_LEAD_MIN must be a whole number of minutes from 5 to 720, or "off" (got ${raw})`] };
+  }
+  return { cfg: { leadMin: n }, invalid: [] };
+}
+
+/* ------------------------------------------------------- the windows */
+
+// Kickoffs closer than this to the previous one share a window: Sunday's
+// 4:05 and 4:25 games are one "late" window, not two reminders twenty minutes
+// apart. Every real gap between windows is three hours or more (Sunday 1:00
+// -> 4:05, a London 9:30 -> 1:00, Saturday's triple-header), so 90 minutes
+// separates them with room on both sides.
+const WINDOW_GAP_MIN = 90;
+
+// The scoreboard's games grouped into kickoff windows, earliest first:
+//   [{ key, start, games: [id] }]   start in ms; key = the first kickoff, ISO
+// A game with no readable kickoff time is left out of every window rather
+// than guessed at; it still counts as a game for the bye check.
+function kickoffWindows(games) {
+  const timed = (games || [])
+    .map((g) => ({ id: g.id, t: Date.parse(g.date) }))
+    .filter((g) => Number.isFinite(g.t))
+    .sort((a, b) => a.t - b.t);
+  const out = [];
+  let prev = null;
+  for (const g of timed) {
+    if (!out.length || g.t - prev > WINDOW_GAP_MIN * 60000) {
+      out.push({ key: new Date(g.t).toISOString(), start: g.t, games: [] });
+    }
+    out[out.length - 1].games.push(g.id);
+    prev = g.t;
+  }
+  return out;
+}
+
+// The window whose reminder is due now: its first kickoff is at most
+// `leadMin` away and has not happened yet. Past the kickoff it is too late
+// to be worth saying, so a Worker that was down for the whole lead time
+// stays quiet rather than reminding about a lineup that has already locked.
+function dueWindow(windows, now, leadMin) {
+  return windows.find((w) => now >= w.start - leadMin * 60000 && now < w.start) || null;
+}
+
+// The next window that has not kicked off, for the test route.
+const nextWindow = (windows, now) => windows.find((w) => w.start > now) || null;
+
+/* --------------------------------------------------- the lineup check */
+
+// A Sleeper defence's player id is its team abbreviation. Sleeper sends no
+// projection row at all for a defence on a bye (measured 2026-11-30: 28 DEF
+// rows in week 13, which had four teams on bye), so the id itself has to
+// stand in for the row.
+const TEAM_ID = /^[A-Z]{2,3}$/;
+
+// Only what the check reads, for the starters asked about. Unlike the swing
+// alert's slimProjections(), a row with no stats is kept: that is how a
+// player on a bye arrives (measured: all 108 week-13 bye-team rows carried
+// only `adp_dd_ppr`), and he is exactly who this check is for.
+function lineupRows(list, wanted) {
+  if (!Array.isArray(list)) throw new Error('Sleeper projections: not a list');
+  if (!list.length) throw new Error('Sleeper projections: empty - week not projected yet');
+  const want = new Set([...wanted].map(String));
+  const rows = {};
+  for (const r of list) {
+    const pid = r?.player_id == null ? '' : String(r.player_id);
+    if (!want.has(pid)) continue;
+    const p = r.player || {};
+    const name = [p.first_name, p.last_name].filter(Boolean).join(' ');
+    rows[pid] = {
+      name: name || pid,
+      pos: p.position || '',
+      team: r.team || p.team || '',
+      injury: p.injury_status ?? null,
+    };
+  }
+  return rows;
+}
+
+// Every starter who will score nothing as things stand, among those whose
+// lineup spot is still open.
+//
+//   starters  Sleeper's matchup `starters` for my roster
+//   rows      lineupRows() output
+//   games     normalizeGames() output for the week the matchup is in
+//   window    the window being reminded about, or null for "every game not
+//             yet started" (the test route)
+//
+// Returns { issues: [{ pid, name, pos, team, kind, tag }], checked } with
+// kind one of:
+//   'empty'    the slot is "0"
+//   'out'      isOut(injury) - the tag is carried, so the push says which
+//   'bye'      his team is on no game this week
+//   'no team'  Sleeper has him on no NFL team
+//   'unknown'  no projection row and not a defence: cannot be checked. Named,
+//              never skipped - a starter this cannot see must not let the
+//              lineup read as clean.
+// A starter whose game has kicked off, or kicks off before this window, is
+// locked already and left out: there is nothing left to do about him.
+function checkLineup({ starters, rows, games, window }) {
+  if (!Array.isArray(starters)) throw new Error('checkLineup: no starters list');
+  const issues = [];
+  let checked = 0;
+  for (const raw of starters) {
+    const pid = raw == null ? '' : String(raw);
+    if (!pid || pid === '0') {
+      issues.push({ pid: '0', name: 'Empty slot', pos: '', team: '', kind: 'empty', tag: null });
+      continue;
+    }
+    let row = rows[pid];
+    if (!row && TEAM_ID.test(pid)) row = { name: `${pid} defence`, pos: 'DEF', team: pid, injury: null };
+    if (!row) {
+      issues.push({ pid, name: pid, pos: '', team: '', kind: 'unknown', tag: null });
+      continue;
+    }
+    const base = { pid, name: row.name, pos: row.pos, team: row.team };
+    if (!row.team) { issues.push({ ...base, kind: 'no team', tag: null }); continue; }
+    const game = games.find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team));
+    if (!game) { issues.push({ ...base, kind: 'bye', tag: null }); continue; }
+    if (game.state !== 'pre') continue;                       // locked
+    const t = Date.parse(game.date);
+    if (window && Number.isFinite(t) && t < window.start) continue; // locked earlier
+    checked += 1;
+    if (isOut(row.injury)) issues.push({ ...base, kind: 'out', tag: String(row.injury) });
+  }
+  return { issues, checked };
+}
+
+/* ------------------------------------------------------- the words */
+
+const KIND_LABEL = { out: null, bye: 'bye', 'no team': 'no team', unknown: 'could not check' };
+
+function describeIssue(i) {
+  if (i.kind === 'empty') return null;
+  const what = i.kind === 'out' ? i.tag : KIND_LABEL[i.kind];
+  return `${i.name} (${what})`;
+}
+
+// The notification, or null when there is nothing to say. Only ever called
+// with a successful check: a failed one sends nothing at all, so this can
+// never be mistaken for an all-clear.
+function lockMessage(issues, minsToKick) {
+  if (!issues.length) return null;
+  const named = issues.map(describeIssue).filter(Boolean);
+  const empty = issues.filter((i) => i.kind === 'empty').length;
+  if (empty) named.push(empty === 1 ? '1 empty slot' : `${empty} empty slots`);
+  const n = issues.length;
+  const when = Number.isFinite(minsToKick) && minsToKick >= 0
+    ? ` Kickoff in ${Math.max(1, Math.round(minsToKick))} min.` : '';
+  return {
+    title: n === 1 ? 'Lineup: 1 starter to fix' : `Lineup: ${n} starters to fix`,
+    body: `${named.join(', ')}.${when}`,
+    tag: 'gz-lock',
+  };
+}
+
+/* ----------------------------------------------- worker/src/index.js */
 
 // gamezone-push: the part GitHub Pages cannot be.
 //
@@ -949,7 +2082,13 @@ async function sendPush(endpoint, env) {
 // directly rather than reimplemented, so the phone and the browser can never
 // disagree about whether a leg has hit.
 
+
+
+
+
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
+const SLEEPER_API = 'https://api.sleeper.app/v1';
+const SLEEPER_PROJ = 'https://api.sleeper.app/projections/nfl';
 
 /* ------------------------------------------------------------------ http */
 
@@ -1036,7 +2175,32 @@ export default {
         !env.VAPID_SUBJECT && 'VAPID_SUBJECT',
         !env.GZ && 'GZ (KV namespace)',
       ].filter(Boolean);
-      return json({ ok: true, configured: missing.length === 0, missing }, env);
+      // Matchup swing alerts have settings of their own. A threshold that is
+      // set but unreadable turns them off, and is named here.
+      const sw = swingConfig(env);
+      // Lineup-lock reminders: the lead time in force, and what the last
+      // check did. A check that could not load Sleeper or the scoreboard
+      // pushed nothing - it says so here, so silence is never mistaken for a
+      // clean lineup.
+      const lk = lockConfig(env);
+      const status = env.GZ ? await read(env, LOCK_STATUS_KEY) : null;
+      const sbFail = env.GZ ? await read(env, SCOREBOARD_FAIL_KEY) : null;
+      return json({
+        ok: true,
+        configured: missing.length === 0,
+        missing,
+        swing: sw.cfg
+          ? {
+            on: true, lowPct: pctOf(sw.cfg.low), highPct: pctOf(sw.cfg.high),
+            movePct: pctOf(sw.cfg.move), cooldownMin: sw.cfg.cooldownMin,
+          }
+          : { on: false, invalid: sw.invalid },
+        lock: {
+          ...(lk.cfg ? { on: true, leadMin: lk.cfg.leadMin } : { on: false, invalid: lk.invalid }),
+          last: status,
+          lastScoreboardFailure: sbFail,
+        },
+      }, env);
     }
 
     if (request.method !== 'POST') return json({ error: 'POST only' }, env, 405);
@@ -1055,10 +2219,32 @@ export default {
         // immediately announce everything that already happened today.
         lastSeen: {},
         primed: false,
+        matchup: matchupRef(body.matchup),
+        swing: null,
+        lock: null,
         updated: Date.now(),
       };
       await saveSubs(env, all);
       return json({ ok: true }, env);
+    }
+
+    // Which Sleeper matchup this device follows for swing alerts. The page
+    // sends it whenever the connected league or roster changes; null unlinks.
+    if (url.pathname === '/matchup') {
+      const ref = matchupRef(body.matchup);
+      if (body.matchup != null && !ref) return json({ error: 'bad matchup' }, env, 400);
+      const all = await loadSubs(env);
+      const rec = all[await idFor(body.endpoint || '')];
+      if (!rec) return json({ error: 'unknown subscription' }, env, 404);
+      const was = rec.matchup ? { leagueId: rec.matchup.leagueId, rosterId: rec.matchup.rosterId } : null;
+      if (JSON.stringify(was) !== JSON.stringify(ref)) {
+        rec.matchup = ref;
+        rec.swing = null;                  // a new matchup starts a new baseline
+        rec.lock = null;                   // and gets this window's reminder
+        rec.updated = Date.now();
+        await saveSubs(env, all);
+      }
+      return json({ ok: true, linked: !!ref }, env);
     }
 
     if (url.pathname === '/bets') {
@@ -1079,9 +2265,21 @@ export default {
       const id = await idFor(body.endpoint || '');
       const rec = all[id];
       if (!rec) return json({ error: 'unknown subscription' }, env, 404);
+      // With a matchup linked, the test also runs the swing chain for real -
+      // Sleeper's live totals, the projections, the page's own model - and
+      // puts the number it got on the lock screen, so one press proves the
+      // whole path a swing alert takes. It never moves the swing baseline.
+      const matchup = rec.matchup ? await testForecast(env, rec) : { linked: false };
+      // And the lineup-lock check, run now against every starter whose game
+      // has not started, whatever the clock says. It never marks a window as
+      // reminded, so pressing the button cannot swallow a real reminder.
+      const lineup = rec.matchup ? await testLineup(env, rec) : { linked: false };
       rec.pending = {
         title: 'GameZone test',
-        body: 'Phone alerts are working. Real ones look like this.',
+        body: 'Phone alerts are working. Real ones look like this.'
+          + (matchup.text ? ` Matchup now: ${matchup.text}.` : '')
+          + (matchup.reason ? ` Matchup alerts: ${matchup.reason}.` : '')
+          + (lineup.text ? ` Lineup: ${lineup.text}` : ''),
         tag: 'gz-test',
       };
       await saveSubs(env, all);
@@ -1090,7 +2288,7 @@ export default {
         delete all[id];
         await saveSubs(env, all);
       }
-      return json({ ok: out.state === 'ok', state: out.state, detail: out.detail },
+      return json({ ok: out.state === 'ok', state: out.state, detail: out.detail, matchup, lineup },
         env, out.state === 'ok' ? 200 : 502);
     }
 
@@ -1134,48 +2332,54 @@ async function tick(env) {
   // The scoreboard comes FIRST, before any KV call. A tick on a Tuesday, or at
   // 3am on a Monday, has to cost nothing at all: the free plan allows 1,000
   // writes and 1,000 list requests a day, and this cron fires 1,440 times.
-  const scoreboard = await fetchJSON(`${ESPN}/scoreboard`);
+  let scoreboard;
+  try {
+    scoreboard = await fetchJSON(`${ESPN}/scoreboard`);
+  } catch (err) {
+    // No scoreboard means no lineup check either. Push nothing, and leave a
+    // trace /health can show - written only when the error changes, so an
+    // outage costs one write, not one a minute.
+    await noteScoreboardFailure(env, err, Date.now());
+    throw err;
+  }
   const games = normalizeGames(scoreboard);
+  const week = weekOf(scoreboard);
   const live = games.filter((g) => g.state === 'in');
+  const now = Date.now();
 
-  // Nothing is moving, so nothing can have changed.
-  if (!live.length) return { skipped: 'no live games' };
+  // Is a lineup-lock reminder due? Decided from the scoreboard alone, so a
+  // quiet minute still costs no KV.
+  const lk = lockConfig(env);
+  const lockWin = lk.cfg ? dueWindow(kickoffWindows(games), now, lk.cfg.leadMin) : null;
+
+  // Nothing is moving and nothing is about to lock, so nothing can have changed.
+  if (!live.length && !lockWin) return { skipped: 'no live games' };
 
   const all = await loadSubs(env);
   const ids = Object.keys(all);
   if (!ids.length) return { skipped: 'no subscriptions' };
 
-  const stats = {};
-  const eventOf = {};
-  // Free plan allows 50 subrequests per invocation; a full slate is 16.
-  for (const g of live.slice(0, 20)) {
-    try {
-      const summary = await fetchJSON(`${ESPN}/summary?event=${g.id}`);
-      const flat = core.statsFromSummary(summary, g.id);
-      for (const [id, v] of Object.entries(flat)) {
-        stats[id] = v.cats;
-        eventOf[id] = g.id;
-      }
-    } catch (err) {
-      // One bad game must not cost everyone their alerts.
-      console.log('summary failed', g.id, String(err));
-    }
-  }
-
-  const byId = Object.fromEntries(games.map((g) => [g.id, g]));
-  const world = { stats, eventOf, byId, games };
   const before = JSON.stringify(all);
   const sending = [];
   const results = [];
+  const swings = [];
+  if (live.length) await liveTick(env, all, ids, games, live, week, now, sending, results, swings);
 
-  for (const id of ids) {
+  // Lineup-lock reminder. Its own try, like the swing: a Sleeper outage at
+  // 12:00 must not cost anyone a bet alert from the early window.
+  let lock = null;
+  if (lockWin) {
     try {
-      const out = evaluate(all[id], world);
-      results.push(out);
-      if (out.push) sending.push(id);
+      lock = await lockTick(env, all, games, week, lockWin, now, new Set(sending));
+      for (const s of lock.subs || []) if (s.push && !sending.includes(s.id)) sending.push(s.id);
     } catch (err) {
-      console.log('sub failed', id, String(err));
+      console.log('lock failed', String(err));
+      lock = {
+        window: lockWin.key,
+        status: { window: lockWin.key, outcome: 'failed', detail: String(err.message || err).slice(0, 300) },
+      };
     }
+    if (lock.status) await noteLockStatus(env, lock.status, now);
   }
 
   // One write for every device, and only when a tracked number actually moved.
@@ -1196,7 +2400,351 @@ async function tick(env) {
   }
   if (dropped) await saveSubs(env, all);
 
-  return { live: live.length, subs: ids.length, wrote, results };
+  return { live: live.length, subs: ids.length, wrote, results, swings, lock };
+}
+
+// Bet legs and matchup swings: everything that needs a game in progress.
+async function liveTick(env, all, ids, games, live, week, now, sending, results, swings) {
+  const stats = {};
+  const eventOf = {};
+  // Free plan allows 50 subrequests per invocation; a full slate is 16.
+  for (const g of live.slice(0, 20)) {
+    try {
+      const summary = await fetchJSON(`${ESPN}/summary?event=${g.id}`);
+      const flat = core.statsFromSummary(summary, g.id);
+      for (const [id, v] of Object.entries(flat)) {
+        stats[id] = v.cats;
+        eventOf[id] = g.id;
+      }
+    } catch (err) {
+      // One bad game must not cost everyone their alerts.
+      console.log('summary failed', g.id, String(err));
+    }
+  }
+
+  const byId = Object.fromEntries(games.map((g) => [g.id, g]));
+  const world = { stats, eventOf, byId, games };
+
+  for (const id of ids) {
+    try {
+      const out = evaluate(all[id], world);
+      results.push(out);
+      if (out.push) sending.push(id);
+    } catch (err) {
+      console.log('sub failed', id, String(err));
+    }
+  }
+
+  // Matchup swing alerts. Their own try: a Sleeper outage must not cost
+  // anyone the bet alerts decided above.
+  try {
+    for (const s of await swingTick(env, all, games, week, now, new Set(sending))) {
+      swings.push(s);
+      if (s.push && !sending.includes(s.id)) sending.push(s.id);
+    }
+  } catch (err) {
+    console.log('swing failed', String(err));
+    swings.push({ error: String(err) });
+  }
+}
+
+/* --------------------------------------------------------- matchup swing */
+
+const pctOf = (x) => Math.round(x * 1000) / 10;
+
+// Only what the Worker needs to find one Sleeper matchup. League ids are
+// digits; roster ids small integers. Anything else is refused, not stored.
+function matchupRef(m) {
+  if (!m || typeof m !== 'object') return null;
+  const leagueId = String(m.leagueId ?? '');
+  const rosterId = Number(m.rosterId);
+  if (!/^\d{6,24}$/.test(leagueId) || !Number.isInteger(rosterId) || rosterId < 1) return null;
+  return { leagueId, rosterId };
+}
+
+// The NFL week and season the scoreboard is showing - the week whose games
+// are live, which is the one a swing is about. Sleeper's own state.week is the
+// transaction week and has already rolled over by Tuesday.
+function weekOf(sb) {
+  const week = Number(sb?.week?.number);
+  const season = Number(sb?.season?.year);
+  const type = { 2: 'regular', 3: 'post' }[Number(sb?.season?.type)] || null;
+  return Number.isInteger(week) && Number.isInteger(season) && type ? { week, season, type } : null;
+}
+
+// Projections move slowly (inactives land about 90 minutes before kickoff),
+// so they are refetched at most every ten minutes - the page's cadence - and
+// only the tracked starters' rows are kept, in one KV record. That is at most
+// six writes an hour, and only while games are live.
+const PROJ_KEY = 'wp:proj';
+const PROJ_MAX_AGE = 10 * 60 * 1000;
+
+async function projectionsFor(env, wk, wanted, now, { allowWrite = true } = {}) {
+  const key = `${wk.season}:${wk.type}:${wk.week}`;
+  const cached = await read(env, PROJ_KEY);
+  const fresh = !!cached && cached.key === key && now - cached.at < PROJ_MAX_AGE;
+  // A starter swapped in since the last fetch is missing from the cache, so
+  // fetch again for him. One already known to have no row stays in `none`
+  // until the cache expires, so a starter Sleeper does not project cannot turn
+  // this into a 236 KB fetch every minute.
+  const known = new Set([...Object.keys(cached?.rows || {}), ...(cached?.none || [])]);
+  if (fresh && [...wanted].every((pid) => known.has(pid))) return cached.rows;
+
+  const list = await fetchJSON(projectionsURL(wk));
+  const want = new Set([...wanted, ...(fresh ? Object.keys(cached.rows) : [])]);
+  const rows = slimProjections(list, want);
+  if (allowWrite) {
+    const none = [...want].filter((pid) => !rows[pid]);
+    await env.GZ.put(PROJ_KEY, JSON.stringify({ key, at: now, rows, none }));
+  }
+  return rows;
+}
+
+// One week of Sleeper projections - the same endpoint the page uses, and the
+// only one carrying each player's live injury_status.
+function projectionsURL(wk) {
+  const qs = new URLSearchParams({ season_type: wk.type });
+  for (const pos of ['QB', 'RB', 'WR', 'TE', 'K', 'DEF']) qs.append('position[]', pos);
+  return `${SLEEPER_PROJ}/${wk.season}/${wk.week}?${qs}`;
+}
+
+// Every starter id a matchup pair names, empty slots excluded.
+const startersOf = (...ms) => ms.flatMap((m) => (m?.starters || []).map(String))
+  .filter((pid) => pid && pid !== '0');
+
+// What one league's matchup needs this tick: the live totals, every tick, and
+// the league's scoring settings once a week - kept on the subscription record,
+// so that is one write a week, not one a minute.
+async function leagueWeek(rec, wk, cache) {
+  const { leagueId } = rec.matchup;
+  if (!cache.has(leagueId)) {
+    cache.set(leagueId, fetchJSON(`${SLEEPER_API}/league/${leagueId}/matchups/${wk.week}`));
+  }
+  const list = await cache.get(leagueId);
+  const scoringKey = `${wk.season}:${wk.type}:${wk.week}`;
+  if (rec.matchup.scoringKey !== scoringKey || !rec.matchup.scoring) {
+    const league = await fetchJSON(`${SLEEPER_API}/league/${leagueId}`);
+    rec.matchup = { ...rec.matchup, scoring: league?.scoring_settings || {}, scoringKey };
+  }
+  return pairFor(list, rec.matchup.rosterId);
+}
+
+// At most this many leagues a tick, so the run stays inside the free plan's
+// 50 subrequests: 1 scoreboard + up to 20 summaries + 2 per league + 1
+// projections for the swing, and in a due lineup-lock window 1 per league +
+// 1 projections more - 38 at the worst.
+const MAX_LEAGUES = 5;
+
+async function swingTick(env, all, games, wk, now, betPushes = new Set()) {
+  const linked = Object.entries(all).filter(([, rec]) => rec.matchup);
+  if (!linked.length) return [];
+  const sw = swingConfig(env);
+  if (!sw.cfg) return [{ off: sw.invalid }];
+  if (!wk) return [{ skipped: 'no regular-season or playoff week on the scoreboard' }];
+
+  const leagues = [...new Set(linked.map(([, r]) => r.matchup.leagueId))].slice(0, MAX_LEAGUES);
+  const cache = new Map();
+  const pairs = [];
+  for (const [id, rec] of linked) {
+    if (!leagues.includes(rec.matchup.leagueId)) continue;
+    try {
+      pairs.push({ id, rec, ...(await leagueWeek(rec, wk, cache)) });
+    } catch (err) {
+      pairs.push({ id, rec, error: String(err) });
+    }
+  }
+
+  const ready = pairs.filter((x) => !x.error);
+  const wanted = new Set(ready.flatMap((x) => startersOf(x.mine, x.theirs)));
+  const rows = wanted.size ? await projectionsFor(env, wk, wanted, now) : {};
+
+  const out = [];
+  for (const x of pairs) {
+    if (x.error) { out.push({ id: x.id, error: x.error }); continue; }
+    const fc = buildForecast({
+      mine: x.mine, theirs: x.theirs, scoring: x.rec.matchup.scoring, rows, games,
+    });
+    if (fc.reason) { out.push({ id: x.id, reason: fc.reason }); continue; }
+    const d = decideSwing({ p: fc.result.p, phase: fc.phase, week: `${wk.season}:${wk.type}:${wk.week}` },
+      x.rec.swing, sw.cfg, now);
+    // `next` is the stored object itself when nothing changed, so a quiet
+    // minute leaves the record - and the KV write decision in tick() - alone.
+    if (d.next !== x.rec.swing) x.rec.swing = d.next;
+    if (d.push) {
+      const msg = swingMessage({ p: fc.result.p, from: d.from, reason: d.reason }, sw.cfg);
+      // One push a tick per device. If a bet leg also moved this minute, the
+      // swing rides along in the same notification instead of replacing it.
+      x.rec.pending = betPushes.has(x.id) && x.rec.pending
+        ? { ...x.rec.pending, body: `${x.rec.pending.body} - ${msg.title}` }
+        : msg;
+    }
+    out.push({ id: x.id, push: d.push, reason: d.reason, p: fc.result.p, phase: fc.phase });
+  }
+  return out;
+}
+
+/* ------------------------------------------------------ lineup lock */
+
+const LOCK_STATUS_KEY = 'lock:status';
+const SCOREBOARD_FAIL_KEY = 'lock:scoreboard-failure';
+
+// One reminder per device per kickoff window. A device is marked done for a
+// window only once its check SUCCEEDED - pushed or clean. A failure marks
+// nothing, so the next minute tries again, and pushes nothing, so a lineup
+// that could not be read is never reported as fine.
+//
+// Cost: the check fetches each linked league's matchups (one subrequest per
+// league, at most MAX_LEAGUES) and the week's projections once - FRESH, not
+// the swing alert's ten-minute cache, because an inactive tag that landed five
+// minutes ago is the whole point. Once every device is done the rest of the
+// window costs one KV read a minute and no fetches.
+async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
+  const due = Object.entries(all).filter(([, rec]) => rec.matchup && rec.lock?.window !== win.key);
+  if (!due.length) return { window: win.key, skipped: 'every linked device already checked' };
+  if (!wk) {
+    return {
+      window: win.key,
+      status: { window: win.key, outcome: 'failed', detail: 'no regular-season or playoff week on the scoreboard' },
+    };
+  }
+
+  const leagues = [...new Set(due.map(([, r]) => r.matchup.leagueId))].slice(0, MAX_LEAGUES);
+  const lists = new Map();
+  for (const leagueId of leagues) {
+    try {
+      lists.set(leagueId, await fetchJSON(`${SLEEPER_API}/league/${leagueId}/matchups/${wk.week}`));
+    } catch (err) {
+      lists.set(leagueId, err);
+    }
+  }
+
+  const mineOf = new Map();
+  for (const [id, rec] of due) {
+    const list = lists.get(rec.matchup.leagueId);
+    if (!list) { mineOf.set(id, new Error('league over the per-tick cap; next minute')); continue; }
+    if (list instanceof Error) { mineOf.set(id, list); continue; }
+    try {
+      const { mine } = pairFor(list, rec.matchup.rosterId);
+      mineOf.set(id, mine || new Error('your roster is not in this week\'s matchups'));
+    } catch (err) {
+      mineOf.set(id, err);
+    }
+  }
+
+  const wanted = new Set();
+  for (const m of mineOf.values()) {
+    if (!(m instanceof Error)) for (const pid of m.starters || []) wanted.add(String(pid));
+  }
+
+  let rows = null;
+  let projErr = null;
+  if (wanted.size) {
+    try {
+      rows = lineupRows(await fetchJSON(projectionsURL(wk)), wanted);
+    } catch (err) {
+      projErr = err;
+    }
+  }
+
+  const subs = [];
+  for (const [id, rec] of due) {
+    const mine = mineOf.get(id);
+    const fail = mine instanceof Error ? mine : projErr;
+    if (fail) { subs.push({ id, error: String(fail.message || fail) }); continue; }
+    const { issues, checked } = checkLineup({ starters: mine.starters || [], rows: rows || {}, games, window: win });
+    const msg = lockMessage(issues, (win.start - now) / 60000);
+    rec.lock = { window: win.key, at: now, issues: issues.length };
+    if (msg) {
+      // One push a tick per device: anything already queued this minute
+      // carries the reminder along instead of being replaced by it.
+      rec.pending = betPushes.has(id) && rec.pending
+        ? { ...rec.pending, body: `${rec.pending.body} - ${msg.title}: ${msg.body}` }
+        : msg;
+    }
+    subs.push({ id, push: !!msg, issues: issues.length, checked });
+  }
+
+  const failed = subs.filter((s) => s.error);
+  const pushed = subs.filter((s) => s.push).length;
+  const status = failed.length
+    ? { window: win.key, outcome: 'failed', detail: [...new Set(failed.map((s) => s.error))].join('; ').slice(0, 300) }
+    : { window: win.key, outcome: pushed ? 'sent' : 'clean', devices: subs.length, pushed };
+  return { window: win.key, subs, status };
+}
+
+// The last lock check's outcome, for /health. Written only when it differs
+// from what is stored (ignoring the time), so a failure that repeats every
+// minute for an hour is one write.
+async function noteLockStatus(env, status, now) {
+  const stored = await read(env, LOCK_STATUS_KEY);
+  const { since, ...prev } = stored || {};
+  if (JSON.stringify(prev) === JSON.stringify(status)) return;
+  await env.GZ.put(LOCK_STATUS_KEY, JSON.stringify({ ...status, since: new Date(now).toISOString() }));
+}
+
+// A scoreboard that would not load, for /health. Kept until a different
+// failure replaces it - it is history with a time on it, not current state.
+async function noteScoreboardFailure(env, err, now) {
+  if (!env.GZ) return;
+  try {
+    const error = String(err?.message || err).slice(0, 300);
+    const stored = await read(env, SCOREBOARD_FAIL_KEY);
+    if (stored?.error === error) return;
+    await env.GZ.put(SCOREBOARD_FAIL_KEY, JSON.stringify({ error, at: new Date(now).toISOString() }));
+  } catch (e) {
+    console.log('could not record scoreboard failure', String(e));
+  }
+}
+
+// The lineup check for the test route: every starter whose game has not
+// kicked off, now. It reads, never writes: no window is marked reminded.
+// A failure says so in the notification instead of reading as clean.
+async function testLineup(env, rec) {
+  try {
+    const sb = await fetchJSON(`${ESPN}/scoreboard`);
+    const wk = weekOf(sb);
+    if (!wk) return { linked: true, text: 'check skipped, no regular-season or playoff week on the scoreboard.' };
+    const games = normalizeGames(sb);
+    const list = await fetchJSON(`${SLEEPER_API}/league/${rec.matchup.leagueId}/matchups/${wk.week}`);
+    const { mine } = pairFor(list, rec.matchup.rosterId);
+    if (!mine) return { linked: true, text: 'check failed, your roster is not in this week\'s matchups.' };
+    const rows = lineupRows(await fetchJSON(projectionsURL(wk)), new Set((mine.starters || []).map(String)));
+    const { issues, checked } = checkLineup({ starters: mine.starters || [], rows, games, window: null });
+    const next = nextWindow(kickoffWindows(games), Date.now());
+    const msg = lockMessage(issues, null);
+    return {
+      linked: true,
+      week: wk.week,
+      nextWindow: next?.key || null,
+      checked,
+      issues: issues.map(({ name, kind, tag }) => ({ name, kind, tag })),
+      text: msg ? `${msg.title}. ${msg.body}` : `nothing to fix (${checked} unlocked starters checked).`,
+    };
+  } catch (err) {
+    return { linked: true, text: `check failed, ${String(err.message || err)}.` };
+  }
+}
+
+// The forecast for the test route: the cron's chain, on demand, whatever the
+// scoreboard says. It works on a copy of the record and never writes the
+// projections cache, so pressing the button cannot move the swing baseline.
+async function testForecast(env, rec) {
+  try {
+    const sb = await fetchJSON(`${ESPN}/scoreboard`);
+    const wk = weekOf(sb);
+    if (!wk) return { linked: true, reason: 'no regular-season or playoff week on the scoreboard' };
+    const scratch = { ...rec, matchup: { ...rec.matchup } };
+    const { mine, theirs } = await leagueWeek(scratch, wk, new Map());
+    const rows = await projectionsFor(env, wk, new Set(startersOf(mine, theirs)), Date.now(),
+      { allowWrite: false });
+    const fc = buildForecast({
+      mine, theirs, scoring: scratch.matchup.scoring, rows, games: normalizeGames(sb),
+    });
+    if (fc.reason) return { linked: true, week: wk.week, reason: fc.reason };
+    return { linked: true, week: wk.week, phase: fc.phase, p: fc.result.p, text: fc.text };
+  } catch (err) {
+    return { linked: true, reason: `forecast failed: ${String(err.message || err)}` };
+  }
 }
 
 // Decides what this subscription should be told and moves its baseline on.
@@ -1248,7 +2796,7 @@ async function fetchJSON(url) {
   return res.json();
 }
 
-// Only the fields the bet engine reads.
+// Only the fields the bet engine and the win probability read.
 function normalizeGames(sb) {
   const out = [];
   for (const ev of sb?.events || []) {
@@ -1262,6 +2810,9 @@ function normalizeGames(sb) {
       id: String(ev.id),
       state: (ev.status?.type || {}).state || 'pre',
       date: ev.date,
+      // How much of each game is left, for the win probability.
+      period: ev.status?.period ?? null,
+      clock: ev.status?.displayClock ?? null,
       home: side('home'),
       away: side('away'),
     });
@@ -1269,4 +2820,4 @@ function normalizeGames(sb) {
   return out;
 }
 
-export { authHeaders, sendPush, tick, normalizeGames };
+export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, tick, weekOf, normalizeGames };
