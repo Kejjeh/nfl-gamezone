@@ -341,6 +341,20 @@
     <button type="button" id="push-test" class="t-action" hidden>
       Send a test alert
     </button>
+    <!-- Opt-in weekly recap push (js/recapweek.js, worker/src/index.js):
+         shown once phone alerts are on and a league is connected. -->
+    <div class="toggle" id="recap-row" hidden>
+      <div>
+        <div class="t-name">Weekly recap</div>
+        <div class="t-desc">
+          One push on Tuesday or Wednesday once Sleeper books the week: your
+          result and the top score. Tap it to open that week's recap.
+        </div>
+      </div>
+      <button type="button" class="switch" id="recap-toggle"
+              aria-pressed="false" aria-label="Weekly recap push"></button>
+    </div>
+    <div class="t-msg" id="recap-msg" role="status" hidden></div>
     <a id="cal-link" class="t-action" hidden
        title="Your starters' kickoffs this week, with a reminder before the lineup locks">
       Subscribe in Calendar

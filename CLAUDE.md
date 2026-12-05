@@ -36,6 +36,7 @@ node tools/faab-test.mjs                        # FAAB bid guide; offline. expec
 node tools/usage-fixtures-gen.mjs               # rebuild the usage fixtures; calls LIVE Sleeper (free). expect: wrote tools/usage-fixtures.mjs, 12 weeks
 node tools/faab-fixtures-gen.mjs <league_id> 5 13   # rebuild the FAAB fixture from a public FAAB league, anonymised; LIVE Sleeper (free). never commit the id
 node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 36 passed, 0 failed
+node tools/recapweek-test.mjs                   # weekly recap push: week logic + the Worker's /recap route and tick, stubbed; offline. expect: 51 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors; offline. expect: 29 passed, 0 failed
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
 node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed
@@ -86,6 +87,7 @@ npm test                                        # the same, then tools/worker-li
 | `js/usage.js`, `js/usage-ui.js` | the Usage mode of the player view, and the usage line under a waiver alert: free agents (RB/WR/TE) whose targets+carries or red-zone touches jumped in the latest completed week against their own earlier games. Counts are read out of the same weekly stat files `season.js` already fetches (`loadWeek` -> `state.season.usage`, cached `wkuse:<season>:<week>`). Pure logic tested by `tools/usage-test.mjs` on real rows (`tools/usage-fixtures.mjs`) |
 | `js/faab.js`, `js/faab-ui.js` | the FAAB mode of the player view: winning bids by position, the most recent winning claims with how many teams they outbid, and every team's budget left. Data only, no suggested bid. Reads `/league/<id>/transactions/<week>`, cached slimmed per finished week (`faab:<season>:<league>:<week>`). Pure logic tested by `tools/faab-test.mjs` on one real anonymised league (`tools/faab-fixtures.mjs`) |
 | `js/trades.js` | the **Find trades** mode of the player view: 1-for-1, 2-for-1 and 1-for-2 trades with every other roster that raise both teams' `season.optimalLineup()` on season points per game, ranked by the smaller gain. Pure, tested by `tools/trades-test.mjs`; drawn by `renderFinder()` in `players.js`, and a row loads into Trade mode |
+| `js/recapweek.js` | the weekly recap push's shared week logic: `bookedWeek()` (`last_scored_leg`), `recapSlot()` (Tuesday/Wednesday Eastern, every 30 minutes), `recapDue()` (one push per booked week per device), `recapMessage()` (Sleeper's points only) and `recapLink()` (`./?recap=<week>`). Pure, no imports; in the Worker's `MODULES`, so a change to it rebuilds the bundle. Tested, with the Worker's `/recap` route and recap tick, by `tools/recapweek-test.mjs` |
 | `js/ros.js`, `js/ros-ui.js` | the **ROS** mode of the player view: Sleeper's weekly projections summed from the first week not yet kicked off through the championship week (`horizon()`), under the league's rules, with a playoff-weeks column; no minimum-games filter. Pure logic tested by `tools/ros-test.mjs`; the view fetches each week through `projections.fetchWeek()` when opened |
 | `js/lineup.js` | the start/sit popover's **best lineup** by this week's projection (`bestLineup()`: `season.optimalLineup()` over the slots that can still change, locks and unprojected starters frozen, ties keep the lineup) and the **IR-slot trap** (`reserveTraps()`: an IR-slot player whose tag the league's `reserve_allow_*` no longer allows). Pure, tested by `tools/lineup-test.mjs` against a brute force; drawn by `matchup.js`. Page-only: not in the Worker's `MODULES` |
 | `js/projections.js` | Sleeper's weekly projections with each player's live injury tag, refetched at most every ten minutes from `pollMatchups()`. Rows are kept raw and scored at render time under the league's rules |
@@ -717,6 +719,16 @@ npm test                                        # the same, then tools/worker-li
   league's `roster_positions` ride on the swing alert's weekly copy
   (`rec.matchup.slots`). Waiver status is not in
   Sleeper's public API, so "add FA" can still be a waiver claim.
+- **The weekly recap push is opt-in and announces only a booked week.**
+  `js/recapweek.js` decides, for the page and the Worker alike: a week is
+  booked once `last_scored_leg` reaches it, the Worker looks only on
+  Tuesday/Wednesday Eastern at :00 and :30 (`recapSlot()`, decided from the
+  clock before any KV call, so every other minute still costs nothing), and a
+  device is marked sent only after its message was built - an outage sends
+  nothing and is retried. The text is Sleeper's points only; a missing score
+  never names a winner. `tick(env, at)` takes a time for tests: a quiet-tick
+  assertion must not land on a recap slot (`worker-live.mjs` uses `offSlot()`).
+  `sw.js` follows only a `./?...` link from the message.
 - **The reminder checks the IR slot first** (`irTraps()` in
   `worker/src/lineup.js`, ported from gridiron's `irslot.py` and ADR-0002): a
   player there whose tag the league does not allow makes Sleeper block every

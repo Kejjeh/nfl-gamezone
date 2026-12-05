@@ -1468,6 +1468,16 @@ starters, the series notes read the History tab's games (managers matched by
 The view fetches nothing of its own; it reads what those views load and says
 which item is still waiting.
 
+### The recap push
+
+Opt-in in Settings (**Weekly recap**, once phone alerts are on): one push on
+Tuesday or Wednesday after Sleeper books the week - your result and the top
+score, from Sleeper's matchup points - and a tap opens this view on that
+week. The Worker looks every 30 minutes on those two days only; the week is
+the newest `last_scored_leg`, the same booked-week rule the playoff line uses.
+Both rules live in `js/recapweek.js`, which the page and the Worker share.
+Details and costs: `worker/README.md`, "Weekly recap push".
+
 ### Edges, each decided and tested (`tools/recap-test.mjs`)
 
 | Case | What the recap does |

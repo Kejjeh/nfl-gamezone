@@ -22,6 +22,10 @@ const mod = await import(BUNDLE
   : '../worker/src/index.js');
 const worker = mod.default;
 const { tick, normalizeGames } = mod;
+// The weekly recap looks on Tuesday and Wednesday every 30 minutes; a test
+// that asserts a quiet tick costs no KV must not run on one of those minutes.
+const { recapSlot } = await import('../js/recapweek.js');
+const offSlot = () => { const t = Date.now(); return recapSlot(t) ? t + 60000 : t; };
 const { authHeaders } = BUNDLE ? mod : await import('../worker/src/vapid.js');
 const sw = BUNDLE ? mod : await import('../worker/src/swing.js');
 const ln = BUNDLE ? mod : await import('../worker/src/lineup.js');
@@ -349,7 +353,7 @@ if (target) {
   {
     const KV = makeKV();
     stub('post');
-    const out = await tick({ GZ: KV, ...secrets });
+    const out = await tick({ GZ: KV, ...secrets }, offSlot());
     check('quiet tick skips before touching KV', out.skipped, 'no live games');
     check('quiet tick costs no KV operations', KV.ops, { get: 0, put: 0, delete: 0, list: 0 });
   }
@@ -969,7 +973,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
     const env = { GZ: KV, ...secrets, LOCK_LEAD_MIN: '30' };
     await subscribe(env);
     KV.reset();
-    const out = await tick(env);
+    const out = await tick(env, offSlot());
     check('lock tick: 50 minutes out with a 30-minute lead, the tick skips', out.skipped, 'no live games');
     check('lock tick: and costs no KV operations', KV.ops, { get: 0, put: 0, delete: 0, list: 0 });
   }

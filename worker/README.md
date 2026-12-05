@@ -378,17 +378,41 @@ The first tick after subscribing only records where everything stands, so
 switching alerts on mid-afternoon does not immediately announce every leg that
 already hit.
 
+## Weekly recap push
+
+Opt-in, per device (Settings -> **Weekly recap**, shown once phone alerts are
+on and a league is connected). On Tuesday and Wednesday, Eastern time, every
+30 minutes, the Worker reads each opted-in league's `last_scored_leg`. When
+Sleeper has booked a week newer than the last one sent to that device it
+pushes one notification - "Week 13 recap: You beat X 120.40-98.20. Top
+score: Y, 151.30." - and a tap opens the page's Recap view on that week
+(`?recap=13`). Which week and when are `js/recapweek.js`, shared with the
+page and flattened into the bundle.
+
+Cost: nothing on any other minute (the slot is decided from the clock before
+any KV call). On a look, the one KV read every busy tick makes, and one
+Sleeper fetch per opted-in league; a newly booked week costs three more
+(matchups, rosters, users) once. A device is marked sent only after its
+message was built, so a Sleeper outage sends nothing and the next look tries
+again. A week booked after Wednesday is not announced.
+
+The tap: `sw.js` now keeps the `url` the Worker's message carries (only a
+`./?...` link; anything else opens the app as before). With the app already
+open it moves that window there (`navigate()`, or a message `js/push.js`
+acts on).
+
 ## Routes
 
 | | |
 |---|---|
 | `POST /subscribe` | `{subscription, bets}` — store a new subscription |
+| `POST /recap` | `{endpoint, on}` - opt this device in or out of the weekly recap push (`on` must be a boolean). Off by default; turning it off keeps the last week sent |
 | `POST /bets` | `{endpoint, bets}` — the site calls this whenever bets change |
 | `POST /matchup` | `{endpoint, matchup}` - which Sleeper matchup (`{leagueId, rosterId}`, or `null` to unlink) this device follows for swing alerts |
 | `POST /test` | `{endpoint}` - send one alert now, to a subscription already stored. With a matchup linked it also runs the swing chain (Sleeper, projections, model) and puts the live number in the notification and in the reply's `matchup` field, without moving the swing baseline; and runs the lineup-lock check against every starter whose game has not started, putting the result in the notification (`Lineup: ...`) and the reply's `lineup` field - with the same best fix the cron would send, or `(No fix: <why>)` - without marking any window as reminded |
 | `POST /pending` | `{endpoint}` — the service worker fetches, and clears, the message |
 | `POST /unsubscribe` | `{endpoint}` |
-| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not |
+| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not; the weekly recap's days, time zone and look interval |
 | `GET /calendar.ics` | `?league=<id>&roster=<n>` - this week's kickoffs for that roster's starters, as iCalendar. No KV |
 
 A `404`/`410` from the push service means the subscription is dead, and it is
@@ -469,6 +493,22 @@ something only an iPhone can tell you.
    someone in the slot `/health`'s `lock.last` has no `ir` key after a
    window; `"ir":"not checked: ..."` means the rosters or league did not
    load. An old Worker has no `irTraps` in the reply at all.
+
+### And the weekly recap
+
+The Worker now also imports `js/recapweek.js` (listed in
+`tools/bundle-worker.mjs`). `node tools/recapweek-test.mjs` and
+`GZ_WORKER=bundle node tools/recapweek-test.mjs` test the route and the tick
+offline.
+
+1. After deploying: `/health` shows `"recap":{"days":["Tue","Wed"],"tz":"America/New_York","everyMin":30}`.
+2. Let Pages publish the new `sw.js` and `js/push.js`; open the Home Screen
+   app once so the new service worker takes over. Settings -> **Weekly
+   recap** -> on. An old Worker answers that it needs redeploying.
+3. The first push arrives at the first Tuesday or Wednesday half-hour after
+   Sleeper books the week. Tapping it should open the Recap view on that
+   week, from a closed app and from an open one. Only the phone can show
+   either.
 
 ### And the best fix, and the calendar
 
