@@ -7,7 +7,7 @@ feed, the user's Sleeper starters flagged on matching plays, the fantasy matchup
 and a stats panel (My Team, league-wide leaders, fantasy-scored box score per game). Plain static
 site: ES modules, no build step, no dependencies, no server, no API key. The browser calls ESPN
 and Sleeper directly; GitHub Pages serves `main` / root. **Current state: working.** There is no
-HANDOFF.md or glossary; `README.md` is the design record (measured numbers, why each choice was made).
+HANDOFF.md; `GLOSSARY.md` holds the domain words (matchup vs game, hole, swing, streamer...) and `README.md` is the design record (measured numbers, why each choice was made).
 Read the relevant README section before changing the behaviour it describes.
 
 ## Commands (all verified from repo root)
@@ -568,6 +568,9 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 | Fixing a scoring or bridge bug once a test harness exists | `tdd` |
 | Sketching a new panel tab, rail marker or feed treatment before building it | `prototype` |
 | Adding a chart, stat tile or leaders view to the stats panel | `dataviz` |
+| Designing a new tool, mode or module (its interface, what it exports, where the seam goes) | `codebase-design`, then `tdd` for the pure half |
+| A new domain word appears, or one word is used for two things ("swing" is already two: a starter's swing and the swing alert) | `domain-modeling`: add or sharpen the term in `GLOSSARY.md` in the same PR |
+| Starting a session or subagent that builds a feature | `grill-with-docs` with the owner first, here, then `to-spec`; the spec is the brief. Never inside the background session: nobody is there to answer |
 | Any commit | `safe-commit` |
 | Opening or merging a PR / independent review before merge | `sop-ship-pr` / `code-review` |
 | Touching `playoffs.js` (format reading, record check, simulation) | `sop-fail-loud`, then `playoffs-test.mjs`; a modelling change is the owner's call (`sop-owner-decision`, issue #9) |
