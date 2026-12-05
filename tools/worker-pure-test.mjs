@@ -1,5 +1,6 @@
-// The Worker's lineup fix (worker/src/fix.js) and calendar feed
-// (worker/src/calendar.js): offline and deterministic.
+// The Worker's lineup fix (worker/src/fix.js), IR-slot check
+// (worker/src/lineup.js) and calendar feed (worker/src/calendar.js): offline
+// and deterministic.
 //
 // Rows are shaped like Sleeper's /projections/nfl/<season>/<week> and
 // /league/<id>/rosters replies; games like index.js normalizeGames(). Every
@@ -14,7 +15,9 @@ import {
 import {
   calendarParams, startersByGame, buildICS, foldLine, escapeText, icsTime,
 } from '../worker/src/calendar.js';
-import { checkLineup, lineupRows, lockMessage } from '../worker/src/lineup.js';
+import {
+  checkLineup, lineupRows, lockMessage, reserveAllowed, irTraps, irText,
+} from '../worker/src/lineup.js';
 
 let passed = 0;
 const failures = [];
@@ -188,6 +191,68 @@ eq('fixText: nothing is the empty string', fixText([]), '');
 eq('lockMessage: the fix rides between the names and the kickoff time',
   lockMessage([issues[0]], 50, 'Fix: start Kay Moore (+4.2).').body,
   'Ruth Out (Out). Fix: start Kay Moore (+4.2). Kickoff in 50 min.');
+
+/* ------------------------------------------------------- the IR slot */
+
+// The league settings block as gridiron read it off its own league (the
+// reserve_* keys of a live /league/<id> reply, 2026-09): six switches on,
+// plus reserve_slots, which is a count.
+const LEAGUE_SETTINGS = {
+  reserve_allow_na: 1, reserve_allow_doubtful: 1, reserve_allow_dnr: 1, reserve_allow_out: 1,
+  reserve_allow_sus: 1, reserve_slots: 1, reserve_allow_cov: 1, waiver_budget: 100,
+};
+const ALLOWED = reserveAllowed(LEAGUE_SETTINGS);
+eq('reserveAllowed: IR plus every switch that is on, never reserve_slots',
+  [...ALLOWED].sort(), ['COV', 'DNR', 'DOUBTFUL', 'IR', 'NA', 'OUT', 'SUS']);
+eq('reserveAllowed: a switch that is off is not allowed',
+  reserveAllowed({ reserve_allow_out: 0, reserve_allow_doubtful: 1 }).sort(), ['DOUBTFUL', 'IR']);
+eq('reserveAllowed: a league that allows nothing else still allows IR', reserveAllowed({}), ['IR']);
+eq('reserveAllowed: no settings is null (unknown), never "IR only"', reserveAllowed(undefined), null);
+eq('reserveAllowed: a list is not settings', reserveAllowed([]), null);
+
+const irRows = (injury, team = 'SEA') => ({ ir1: { name: 'Ira Reserve', pos: 'RB', team, injury } });
+const trapOf = (injury, extra = {}) => irTraps({
+  reserve: ['ir1'], rows: irRows(injury, extra.team), allowed: 'allowed' in extra ? extra.allowed : ALLOWED, games: GAMES,
+});
+eq('irTraps: tagged IR is allowed there', trapOf('IR'), []);
+eq('irTraps: tagged Out is allowed where the league allows Out', trapOf('Out'), []);
+eq('irTraps: tags are compared case-blind and trimmed', trapOf(' doubtful '), []);
+eq('irTraps: activated (no tag) is the week-10 trap',
+  trapOf(null), [{ pid: 'ir1', name: 'Ira Reserve', tag: '', kind: 'ir trap', locked: false }]);
+eq('irTraps: Questionable is a trap', trapOf('Questionable').map((t) => [t.kind, t.tag]), [['ir trap', 'Questionable']]);
+eq('irTraps: Out is a trap in a league that does not allow Out',
+  trapOf('Out', { allowed: ['IR'] }).map((t) => t.kind), ['ir trap']);
+eq('irTraps: his game under way marks him locked', trapOf(null, { team: 'WSH' }).map((t) => t.locked), [true]);
+eq('irTraps: a team with no game (bye) is not locked', trapOf(null, { team: 'BAL' }).map((t) => t.locked), [false]);
+eq('irTraps: no projection row is named as unknown, never passed',
+  irTraps({ reserve: ['ghost'], rows: {}, allowed: ALLOWED, games: GAMES }),
+  [{ pid: 'ghost', name: 'ghost', tag: null, kind: 'ir unknown', locked: false }]);
+eq('irTraps: unread league settings make every IR player unknown',
+  trapOf('IR', { allowed: null }).map((t) => t.kind), ['ir unknown']);
+eq('irTraps: an empty or missing slot is nothing to check',
+  [irTraps({ reserve: null, rows: {}, allowed: ALLOWED, games: GAMES }),
+    irTraps({ reserve: ['0'], rows: {}, allowed: ALLOWED, games: GAMES })], [[], []]);
+
+eq('irText: the trap says what to do and by when',
+  irText(trapOf(null)),
+  'IR slot: move Ira Reserve (no injury tag) out before your first kickoff, or Sleeper blocks every lineup move, add and drop.');
+eq('irText: a locked trap says it cannot be moved',
+  irText(trapOf('Questionable', { team: 'WSH' })),
+  'IR slot: Ira Reserve (tagged Questionable) is not allowed there and his game has started - Sleeper blocks every lineup move until it ends.');
+eq('irText: unknown asks for a check, never says fine',
+  irText(irTraps({ reserve: ['ghost'], rows: {}, allowed: ALLOWED, games: GAMES })),
+  "IR slot: could not check ghost's tag - check he is still allowed there.");
+
+const trap = trapOf(null);
+eq('lockMessage: an IR trap alone is a reminder', lockMessage([], 50, '', trap),
+  { title: 'Lineup: fix your IR slot', body: `${irText(trap)} Kickoff in 50 min.`, tag: 'gz-lock' });
+eq('lockMessage: the IR slot goes first, then the starters',
+  lockMessage([issues[0]], 50, 'Fix: start Kay Moore (+4.2).', trap),
+  { title: 'Lineup: IR slot + 1 starter to fix',
+    body: `${irText(trap)} Ruth Out (Out). Fix: start Kay Moore (+4.2). Kickoff in 50 min.`, tag: 'gz-lock' });
+eq('lockMessage: no trap leaves the old message unchanged',
+  lockMessage([issues[0]], 50, '', []), lockMessage([issues[0]], 50));
+eq('lockMessage: nothing at all is still no message', lockMessage([], 50, '', []), null);
 
 /* -------------------------------------------------------- calendar.js */
 

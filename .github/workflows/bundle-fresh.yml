@@ -7,7 +7,7 @@
 # repo: no network, no secrets, nothing deployed.
 #
 # Fix a red run with:  node tools/bundle-worker.mjs  then commit the bundle
-# (as its own PR when the source change is a fix; see CLAUDE.md).
+# in the same PR, as its own commit (see CLAUDE.md). Never hand-edit it.
 
 name: Worker bundle fresh
 

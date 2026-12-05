@@ -38,7 +38,7 @@ and Sunday Night Football draw on two different days' budgets.
 | KV read | 100,000/day | one per live minute, about 650 |
 | Worker requests | 100,000/day | 1,440 cron runs plus a few route calls, plus calendar polls (a few an hour per subscribed calendar) |
 | Subrequests per run | 50 | about 16 on a full slate; 43 at the theoretical worst (5 leagues, 20 live games, a lineup-lock window due with holes to fix) |
-| Lineup fix | - | in a due window, only for a lineup with a fixable hole: 1 rosters fetch per league, plus 1 league fetch if the swing alert has not already cached this week's (`rec.matchup.slots`). No extra KV: the record is written that minute anyway |
+| Lineup fix and IR slot | - | in a due window, 1 rosters fetch per league (the IR slot is checked every window), plus 1 league fetch only for a lineup with a fixable hole or someone in the IR slot, and only if the swing alert has not already cached this week's (`rec.matchup.slots`, `irAllow`). The worst case above already counted both. No extra KV: the record is written that minute anyway |
 | Calendar feed | - | **no KV at all**; 3 fetches (scoreboard, matchups, projections) per cache miss, at most one miss per 30 minutes per calendar URL per Cloudflare location |
 
 Two things keep it there, and both are load-bearing:
@@ -71,8 +71,9 @@ to do it through the Cloudflare dashboard with no CLI and no API token - which
 is also the brief to hand a browser-driving agent. That route pastes
 `dist/gamezone-push.bundle.js`, the three modules flattened into one file,
 since the dashboard editor takes only one. Regenerate it with
-`node tools/bundle-worker.mjs` after any change to the Worker or to
-`js/bets-core.js`.
+`node tools/bundle-worker.mjs` after any change to the Worker or to a `js/`
+module it imports (the bundler's `MODULES` list), and commit it in the same
+PR as the change, as its own commit; CI fails a PR whose bundle is stale.
 
 **1. Generate the keys.** From the project root:
 
@@ -219,6 +220,19 @@ things stand:
 - **Could not check** - no projection row and not a defence. Named, never
   skipped, so a starter the check cannot see never lets the lineup read as
   clean.
+- **The IR slot**, first, and on its own if nothing else is wrong: a player
+  in the IR slot whose tag the league does not allow there (activated, or
+  upgraded to Questionable). While he is there **Sleeper blocks every lineup
+  move, add and drop** for the team, and he cannot be moved once his own game
+  kicks off. Ported from Kejjeh/gridiron (`gridiron.irslot`, its ADR-0002),
+  after an activated back left in the slot froze that league's lineup for a
+  whole Sunday in week 10 of 2026. The allowed tags are read off the league
+  (`IR` plus every `reserve_allow_<tag>` switch that is 1 - never
+  `reserve_slots`, a count), not listed here. A player in the slot with no
+  projection row, or a league whose settings would not load, is named
+  "could not check", never passed. The slot comes from
+  `/league/<id>/rosters`; if that will not load, the starters' reminder still
+  goes unchanged and `/health`'s `lock.last.ir` reads `not checked: <why>`.
 
 A clean lineup sends nothing. The lead time is `LOCK_LEAD_MIN` in
 `wrangler.toml` - **the owner's call**, default 60, `"off"` to stop them.
@@ -249,7 +263,8 @@ A clean lineup sends nothing. The lead time is `LOCK_LEAD_MIN` in
   `worker-live.mjs` checks the live rows still carry names and bye players.
 - **Cost.** Deciding whether a window is due needs only the scoreboard the
   cron already fetches, so a quiet minute still costs no KV. In a due window:
-  one matchups fetch per linked league plus one projections fetch, once; then
+  one matchups and one rosters fetch per linked league plus one projections
+  fetch, once (and the league, only if someone is in the IR slot); then
   one KV read a minute until kickoff, and the outcome for `/health` written
   only when it changes.
 
@@ -449,6 +464,11 @@ something only an iPhone can tell you.
    `"last":{"outcome":"sent",...}` or `"clean"` for that window. To see one
    without waiting for a real injury, leave a slot empty before a window
    and watch the phone an hour before kickoff.
+4. The IR slot: Send a test alert's reply carries `irTraps` (empty when the
+   slot is legal), and its text starts `IR slot: ...` when it is not. With
+   someone in the slot `/health`'s `lock.last` has no `ir` key after a
+   window; `"ir":"not checked: ..."` means the rosters or league did not
+   load. An old Worker has no `irTraps` in the reply at all.
 
 ### And the best fix, and the calendar
 
