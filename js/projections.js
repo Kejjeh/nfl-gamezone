@@ -56,9 +56,19 @@ export async function ensure(week, seasonType = 2) {
       const rows = new Map();
       for (const r of list) {
         if (!r?.player_id || !r.stats) continue;
+        const pl = r.player || {};
         rows.set(String(r.player_id), {
           stats: r.stats,
-          injury: r.player?.injury_status ?? null,
+          injury: pl.injury_status ?? null,
+          // For the Streamers view (streamers.js): who and against whom, off
+          // the same row, so a free agent outside the slim player cache still
+          // has a name. A row with no game_id (bye filler) or no opponent
+          // (zero-projection filler) is never ranked there.
+          pos: pl.position || null,
+          name: `${pl.first_name || ''} ${pl.last_name || ''}`.trim() || null,
+          team: r.team || pl.team || null,
+          opp: r.opponent || null,
+          gameId: r.game_id || null,
         });
       }
       // An empty list is a week Sleeper has not projected, not a week where

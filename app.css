@@ -2346,6 +2346,10 @@ table.po-table {
 .dvp-wk { font-family: var(--mono); font-size: var(--t-sm); }
 .dvp-team { color: var(--fg); font-weight: 600; }
 .dvp-note { display: block; font-size: var(--t-xs); font-weight: 400; color: var(--fg-3); }
+/* Streamers (js/streamers-ui.js): a pickup that beats the slot he would
+   fill, and a Questionable-style tag beside the name. */
+.pl-table td.st-up { color: var(--mine); }
+.st-tag { margin-left: 4px; font-size: var(--t-xs); font-weight: 500; color: var(--warn); }
 .pl-table td.dvp-easy { color: var(--mine); }
 .pl-table td.dvp-hard { color: var(--rz); }
 .dvp-bye { font-family: var(--mono); font-size: var(--t-xs); color: var(--fg-3); letter-spacing: 0.06em; }

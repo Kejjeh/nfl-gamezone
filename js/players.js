@@ -13,6 +13,7 @@ import * as store from './store.js';
 import * as alerts from './alerts.js';
 import * as projView from './projacc-view.js';
 import * as dvpUi from './defvpos-ui.js';
+import * as streamUi from './streamers-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -414,7 +415,7 @@ async function ensureTrending() {
 
 // 'dvp' (Defences: points allowed by position and the playoff schedule) is
 // a tool too, but reads no season file: it is drawn before the season gate.
-const TOOLS = new Set(['bench', 'luck', 'trade', 'proj', 'dvp']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'proj', 'dvp', 'stream']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -864,6 +865,9 @@ export function render() {
   // Defences has its own data path (defvpos-ui.js) and needs none of the
   // season files, so it must not wait behind their loading screen.
   if (mode === 'dvp') { if (toolEl) dvpUi.render(toolEl); return; }
+  // Streamers reads this week's projections and the rosters, not the season
+  // files, so it does not wait behind them either.
+  if (mode === 'stream') { if (toolEl) streamUi.render(toolEl); return; }
 
   const s = state.season;
   if (s.error && !s.loaded) {
@@ -914,7 +918,10 @@ function syncControls() {
   // Projection accuracy is a tool that still filters by position and search,
   // and judges a player only on the minimum sample, like Compare and Trade.
   const proj = p.mode === 'proj';
-  show('#pl-pos', !compare && (!tool || proj));
+  // Streamers filters by position and search like the table; it is always
+  // free agents and always this week, so ownership and scope would do nothing.
+  const stream = p.mode === 'stream';
+  show('#pl-pos', !compare && (!tool || proj || stream));
   show('#pl-own', !compare && !tool);
   show('#pl-scope', !tool);
   show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck');
