@@ -2,7 +2,7 @@
 //
 //   node tools/bundle-worker.mjs
 //
-// js/bets-core.js + js/config.js + js/winprob-consts.js + js/season.js (scoreWith) + js/winprob.js + js/streamers.js + js/recapweek.js + worker/src/vapid.js + worker/src/swing.js + worker/src/lineup.js + worker/src/fix.js + worker/src/calendar.js + worker/src/index.js,
+// js/bets-core.js + js/config.js + js/winprob-consts.js + js/season.js (scoreWith) + js/winprob.js + js/streamers.js + js/recapweek.js + worker/src/vapid.js + worker/src/swing.js + worker/src/lineup.js + worker/src/fix.js + worker/src/calendar.js + worker/src/gridiron.js + worker/src/index.js,
 // flattened into one module so it can be pasted into the Cloudflare dashboard
 // editor, which takes a single file. Deploying with wrangler does NOT need
 // this - wrangler bundles the modules itself. Edit the sources, never this.
@@ -2731,6 +2731,124 @@ function buildICS({ events, now, leadMin, leagueId, rosterId, week, noGame = [],
   return `${lines.map(foldLine).join('\r\n')}\r\n`;
 }
 
+/* -------------------------------------------- worker/src/gridiron.js */
+
+// gridiron's build trigger: the pure half.
+//
+// Kejjeh/gridiron rebuilds its decision pages from a GitHub Actions cron that
+// is meant to run every 15 minutes. GitHub queues, delays and drops scheduled
+// runs under load, and it ran 15 of them in the week to 2026-12-04, about two
+// a day (gridiron issue #45, item 3). A build takes ~45 s, so the trigger is
+// the bottleneck, not the build. This Worker already wakes every minute, so it
+// calls the workflow's `workflow_dispatch` at the moments the advice changes.
+//
+// When (America/New_York, decided from the clock and the scoreboard alone, so
+// a quiet minute costs no KV and no subrequest):
+//   - Wednesday 03:20   waivers have processed
+//   - Friday 16:30      the week's injury designations are out
+//   - Sunday 11:30      inactives for the early window
+//   - every 15 minutes on game days: from GAMEDAY_LEAD_MIN before a kickoff
+//     until GAMEDAY_TAIL_MIN after it, so the last build sees the final
+//
+// The token is a fine-grained GitHub token limited to the one repository with
+// Actions read/write, stored as the Worker secret GRIDIRON_TOKEN. Nothing here
+// ever logs it, returns it, or puts it in a status: the request object built
+// below is handed straight to fetch().
+
+const GRIDIRON_TZ = 'America/New_York';
+const GRIDIRON_SLOTS = [
+  { day: 'Wed', at: '03:20', why: 'waivers' },
+  { day: 'Fri', at: '16:30', why: 'injury designations' },
+  { day: 'Sun', at: '11:30', why: 'inactives' },
+];
+const GAMEDAY_EVERY_MIN = 15;
+// On the quarter-hour, which is off gridiron's own cron (7,22,37,52), so a
+// dispatch does not land on top of a scheduled run that did start.
+const GAMEDAY_OFFSET_MIN = 0;
+const GAMEDAY_LEAD_MIN = 90;          // inactives come out ~90 min before kickoff
+const GAMEDAY_TAIL_MIN = 4 * 60 + 30; // a long game plus Sleeper booking the stat line
+
+const SPEC = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+\.ya?ml)@([A-Za-z0-9_./-]+)$/;
+
+// { cfg } when the trigger is on; { off: true } when GRIDIRON_DISPATCH says
+// "off"; { invalid } naming what is wrong otherwise. A missing token or an
+// unreadable workflow switches the trigger off and /health says why - it never
+// guesses a repository.
+function gridironConfig(env) {
+  const spec = String(env?.GRIDIRON_DISPATCH ?? '').trim();
+  if (spec === 'off') return { off: true };
+  const m = spec.match(SPEC);
+  if (!m) return { invalid: `GRIDIRON_DISPATCH must be "owner/repo/workflow.yml@ref" or "off", got ${JSON.stringify(spec)}` };
+  if (!env.GRIDIRON_TOKEN) return { invalid: 'GRIDIRON_TOKEN not set (npx wrangler secret put GRIDIRON_TOKEN)' };
+  return {
+    cfg: { owner: m[1], repo: m[2], workflow: m[3], ref: m[4], spec, token: String(env.GRIDIRON_TOKEN) },
+  };
+}
+
+// Weekday and wall-clock time in Eastern time.
+function etParts(now) {
+  const d = new Date(now);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: GRIDIRON_TZ, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d).map((p) => [p.type, p.value]));
+  return { day: parts.weekday, hh: parts.hour, mm: parts.minute };
+}
+
+// Why this minute dispatches a build, or null. `games` is index.js
+// normalizeGames() output, or null when the scoreboard would not load - the
+// fixed slots still fire then, game-day builds do not.
+function gridironDue(now, games) {
+  const t = etParts(now);
+  if (!t) return null;
+  for (const s of GRIDIRON_SLOTS) {
+    if (t.day === s.day && `${t.hh}:${t.mm}` === s.at) return s.why;
+  }
+  const minute = Number(t.mm);
+  if (!Array.isArray(games) || minute % GAMEDAY_EVERY_MIN !== GAMEDAY_OFFSET_MIN) return null;
+  for (const g of games) {
+    if (g.state === 'in') return 'game day';
+    const kick = Date.parse(g.date);
+    if (!Number.isFinite(kick)) continue;
+    if (now >= kick - GAMEDAY_LEAD_MIN * 60000 && now <= kick + GAMEDAY_TAIL_MIN * 60000) return 'game day';
+  }
+  return null;
+}
+
+// The dispatch call. GitHub asks for a User-Agent; this one names the Worker,
+// not a person.
+function dispatchRequest(cfg) {
+  return {
+    url: `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/actions/workflows/${cfg.workflow}/dispatches`,
+    init: {
+      method: 'POST',
+      headers: {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${cfg.token}`,
+        'content-type': 'application/json',
+        'user-agent': 'gamezone-push',
+        'x-github-api-version': '2022-11-28',
+      },
+      body: JSON.stringify({ ref: cfg.ref }),
+    },
+  };
+}
+
+// What a reply means, for /health. 204 (or 200 with run details) is sent;
+// anything else is a failure with GitHub's own words, cut short. The likely
+// cause of the usual codes is named, because only the owner can fix them.
+function dispatchOutcome(status, text = '') {
+  if (status === 204 || status === 200) return { outcome: 'sent' };
+  const hint = {
+    401: 'token rejected or expired',
+    403: 'token lacks Actions write on this repository',
+    404: 'repository or workflow not visible to the token',
+    422: 'workflow has no workflow_dispatch trigger, or the ref does not exist',
+  }[status];
+  const said = String(text || '').replace(/\s+/g, ' ').slice(0, 200);
+  return { outcome: 'failed', detail: `HTTP ${status}${hint ? ` (${hint})` : ''}${said ? `: ${said}` : ''}` };
+}
+
 /* ----------------------------------------------- worker/src/index.js */
 
 // gamezone-push: the part GitHub Pages cannot be.
@@ -2744,6 +2862,7 @@ function buildICS({ events, now, leadMin, leagueId, rosterId, week, noGame = [],
 // It evaluates bets with the SAME js/bets-core.js the page uses, imported
 // directly rather than reimplemented, so the phone and the browser can never
 // disagree about whether a leg has hit.
+
 
 
 
@@ -2874,6 +2993,9 @@ export default {
         // The weekly recap push: opt-in per device, checked only on these
         // days, every this many minutes (js/recapweek.js).
         recap: { days: RECAP_DAYS, tz: RECAP_TZ, everyMin: RECAP_EVERY_MIN },
+        // gridiron's build trigger (src/gridiron.js): which workflow, when,
+        // and what the last dispatch did. The token itself is never shown.
+        gridiron: await gridironHealth(env),
       }, env);
     }
 
@@ -3087,6 +3209,7 @@ async function tick(env, at = null) {
   // The scoreboard comes FIRST, before any KV call. A tick on a Tuesday, or at
   // 3am on a Monday, has to cost nothing at all: the free plan allows 1,000
   // writes and 1,000 list requests a day, and this cron fires 1,440 times.
+  const now = at ?? Date.now();
   let scoreboard;
   try {
     scoreboard = await fetchJSON(`${ESPN}/scoreboard`);
@@ -3095,12 +3218,18 @@ async function tick(env, at = null) {
     // trace /health can show - written only when the error changes, so an
     // outage costs one write, not one a minute.
     await noteScoreboardFailure(env, err, Date.now());
+    // gridiron's fixed slots (Wednesday waivers, Friday designations, Sunday
+    // inactives) need no scoreboard, so an ESPN outage does not cost them.
+    await gridironTick(env, null, now);
     throw err;
   }
   const games = normalizeGames(scoreboard);
   const week = weekOf(scoreboard);
   const live = games.filter((g) => g.state === 'in');
-  const now = at ?? Date.now();
+
+  // gridiron's build trigger. Clock and scoreboard decide; it needs no
+  // subscription, so it runs before the early returns below.
+  const gridiron = await gridironTick(env, games, now);
 
   // Is a lineup-lock reminder due? Decided from the scoreboard alone, so a
   // quiet minute still costs no KV.
@@ -3111,11 +3240,11 @@ async function tick(env, at = null) {
 
   // Nothing is moving, nothing is about to lock and no recap is to be looked
   // for, so nothing can have changed.
-  if (!live.length && !lockWin && !recapNow) return { skipped: 'no live games' };
+  if (!live.length && !lockWin && !recapNow) return { skipped: 'no live games', ...(gridiron ? { gridiron } : {}) };
 
   const all = await loadSubs(env);
   const ids = Object.keys(all);
-  if (!ids.length) return { skipped: 'no subscriptions' };
+  if (!ids.length) return { skipped: 'no subscriptions', ...(gridiron ? { gridiron } : {}) };
 
   const before = JSON.stringify(all);
   const sending = [];
@@ -3171,7 +3300,49 @@ async function tick(env, at = null) {
   }
   if (dropped) await saveSubs(env, all);
 
-  return { live: live.length, subs: ids.length, wrote, results, swings, lock, recap };
+  return { live: live.length, subs: ids.length, wrote, results, swings, lock, recap, gridiron };
+}
+
+/* ------------------------------------------------- gridiron trigger */
+
+const GRIDIRON_STATUS_KEY = 'gridiron:status';
+
+// Dispatch gridiron's build when this minute is one of its moments. Returns
+// null on every other minute, having touched neither KV nor the network. A
+// dispatch writes one status for /health (at most ~50 a game day, against
+// the free plan's 1,000 writes). Never throws: a GitHub failure must not cost
+// anyone a bet alert, and the next moment simply tries again.
+async function gridironTick(env, games, now) {
+  const g = gridironConfig(env);
+  if (!g.cfg) return null;
+  const why = gridironDue(now, games);
+  if (!why) return null;
+  let status;
+  try {
+    const { url, init } = dispatchRequest(g.cfg);
+    const res = await fetch(url, init);
+    status = dispatchOutcome(res.status, res.ok ? '' : await res.text());
+  } catch (err) {
+    status = { outcome: 'failed', detail: String(err.message || err).slice(0, 300) };
+  }
+  status = { ...status, why, at: new Date(now).toISOString() };
+  if (status.outcome !== 'sent') console.log('gridiron dispatch failed', status.detail);
+  if (env.GZ) {
+    try { await env.GZ.put(GRIDIRON_STATUS_KEY, JSON.stringify(status)); }
+    catch (err) { console.log('could not record gridiron status', String(err)); }
+  }
+  return status;
+}
+
+async function gridironHealth(env) {
+  const g = gridironConfig(env);
+  const last = env.GZ ? await read(env, GRIDIRON_STATUS_KEY) : null;
+  if (g.off) return { on: false, off: true, last };
+  if (!g.cfg) return { on: false, invalid: g.invalid, last };
+  return {
+    on: true, workflow: g.cfg.spec, tz: GRIDIRON_TZ,
+    slots: GRIDIRON_SLOTS.map((s) => `${s.day} ${s.at}`), gamedayEveryMin: GAMEDAY_EVERY_MIN, last,
+  };
 }
 
 // Bet legs and matchup swings: everything that needs a game in progress.
@@ -3813,4 +3984,4 @@ function normalizeGames(sb) {
   return out;
 }
 
-export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, reserveAllowed, irTraps, irText, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, tick, weekOf, normalizeGames };
+export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, reserveAllowed, irTraps, irText, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, GRIDIRON_TZ, GRIDIRON_SLOTS, GAMEDAY_EVERY_MIN, GAMEDAY_OFFSET_MIN, GAMEDAY_LEAD_MIN, GAMEDAY_TAIL_MIN, gridironConfig, etParts, gridironDue, dispatchRequest, dispatchOutcome, tick, weekOf, normalizeGames };

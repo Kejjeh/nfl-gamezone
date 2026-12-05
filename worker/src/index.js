@@ -27,6 +27,10 @@ import {
 import {
   RECAP_DAYS, RECAP_TZ, RECAP_EVERY_MIN, bookedWeek, recapSlot, recapDue, recapMessage,
 } from '../../js/recapweek.js';
+import {
+  gridironConfig, gridironDue, dispatchRequest, dispatchOutcome,
+  GRIDIRON_TZ, GRIDIRON_SLOTS, GAMEDAY_EVERY_MIN,
+} from './gridiron.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
 const SLEEPER_API = 'https://api.sleeper.app/v1';
@@ -150,6 +154,9 @@ export default {
         // The weekly recap push: opt-in per device, checked only on these
         // days, every this many minutes (js/recapweek.js).
         recap: { days: RECAP_DAYS, tz: RECAP_TZ, everyMin: RECAP_EVERY_MIN },
+        // gridiron's build trigger (src/gridiron.js): which workflow, when,
+        // and what the last dispatch did. The token itself is never shown.
+        gridiron: await gridironHealth(env),
       }, env);
     }
 
@@ -363,6 +370,7 @@ export async function tick(env, at = null) {
   // The scoreboard comes FIRST, before any KV call. A tick on a Tuesday, or at
   // 3am on a Monday, has to cost nothing at all: the free plan allows 1,000
   // writes and 1,000 list requests a day, and this cron fires 1,440 times.
+  const now = at ?? Date.now();
   let scoreboard;
   try {
     scoreboard = await fetchJSON(`${ESPN}/scoreboard`);
@@ -371,12 +379,18 @@ export async function tick(env, at = null) {
     // trace /health can show - written only when the error changes, so an
     // outage costs one write, not one a minute.
     await noteScoreboardFailure(env, err, Date.now());
+    // gridiron's fixed slots (Wednesday waivers, Friday designations, Sunday
+    // inactives) need no scoreboard, so an ESPN outage does not cost them.
+    await gridironTick(env, null, now);
     throw err;
   }
   const games = normalizeGames(scoreboard);
   const week = weekOf(scoreboard);
   const live = games.filter((g) => g.state === 'in');
-  const now = at ?? Date.now();
+
+  // gridiron's build trigger. Clock and scoreboard decide; it needs no
+  // subscription, so it runs before the early returns below.
+  const gridiron = await gridironTick(env, games, now);
 
   // Is a lineup-lock reminder due? Decided from the scoreboard alone, so a
   // quiet minute still costs no KV.
@@ -387,11 +401,11 @@ export async function tick(env, at = null) {
 
   // Nothing is moving, nothing is about to lock and no recap is to be looked
   // for, so nothing can have changed.
-  if (!live.length && !lockWin && !recapNow) return { skipped: 'no live games' };
+  if (!live.length && !lockWin && !recapNow) return { skipped: 'no live games', ...(gridiron ? { gridiron } : {}) };
 
   const all = await loadSubs(env);
   const ids = Object.keys(all);
-  if (!ids.length) return { skipped: 'no subscriptions' };
+  if (!ids.length) return { skipped: 'no subscriptions', ...(gridiron ? { gridiron } : {}) };
 
   const before = JSON.stringify(all);
   const sending = [];
@@ -447,7 +461,49 @@ export async function tick(env, at = null) {
   }
   if (dropped) await saveSubs(env, all);
 
-  return { live: live.length, subs: ids.length, wrote, results, swings, lock, recap };
+  return { live: live.length, subs: ids.length, wrote, results, swings, lock, recap, gridiron };
+}
+
+/* ------------------------------------------------- gridiron trigger */
+
+const GRIDIRON_STATUS_KEY = 'gridiron:status';
+
+// Dispatch gridiron's build when this minute is one of its moments. Returns
+// null on every other minute, having touched neither KV nor the network. A
+// dispatch writes one status for /health (at most ~50 a game day, against
+// the free plan's 1,000 writes). Never throws: a GitHub failure must not cost
+// anyone a bet alert, and the next moment simply tries again.
+async function gridironTick(env, games, now) {
+  const g = gridironConfig(env);
+  if (!g.cfg) return null;
+  const why = gridironDue(now, games);
+  if (!why) return null;
+  let status;
+  try {
+    const { url, init } = dispatchRequest(g.cfg);
+    const res = await fetch(url, init);
+    status = dispatchOutcome(res.status, res.ok ? '' : await res.text());
+  } catch (err) {
+    status = { outcome: 'failed', detail: String(err.message || err).slice(0, 300) };
+  }
+  status = { ...status, why, at: new Date(now).toISOString() };
+  if (status.outcome !== 'sent') console.log('gridiron dispatch failed', status.detail);
+  if (env.GZ) {
+    try { await env.GZ.put(GRIDIRON_STATUS_KEY, JSON.stringify(status)); }
+    catch (err) { console.log('could not record gridiron status', String(err)); }
+  }
+  return status;
+}
+
+async function gridironHealth(env) {
+  const g = gridironConfig(env);
+  const last = env.GZ ? await read(env, GRIDIRON_STATUS_KEY) : null;
+  if (g.off) return { on: false, off: true, last };
+  if (!g.cfg) return { on: false, invalid: g.invalid, last };
+  return {
+    on: true, workflow: g.cfg.spec, tz: GRIDIRON_TZ,
+    slots: GRIDIRON_SLOTS.map((s) => `${s.day} ${s.at}`), gamedayEveryMin: GAMEDAY_EVERY_MIN, last,
+  };
 }
 
 // Bet legs and matchup swings: everything that needs a game in progress.

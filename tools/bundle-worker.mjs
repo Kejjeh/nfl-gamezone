@@ -66,6 +66,7 @@ const MODULES = [
   { file: 'worker/src/lineup.js' },
   { file: 'worker/src/fix.js' },
   { file: 'worker/src/calendar.js' },
+  { file: 'worker/src/gridiron.js' },
   { file: 'worker/src/index.js' },
 ];
 

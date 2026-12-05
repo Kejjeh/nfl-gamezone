@@ -40,6 +40,7 @@ node tools/recapweek-test.mjs                   # weekly recap push: week logic 
 node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors; offline. expect: 29 passed, 0 failed
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
 node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed
+node tools/gridiron-test.mjs                    # Worker's gridiron build trigger (schedule, request, replies); offline. expect: 55 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-live.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
@@ -97,7 +98,7 @@ npm test                                        # the same, then tools/worker-li
 | `js/alerts.js` | WebAudio chimes, flash, desktop notifications |
 | `js/bets-core.js`, `js/bets.js`, `js/bets-ui.js` | bet tracking: pure settlement logic incl. the frozen-settlement record (tested by `tools/bets-test.mjs`), state, UI |
 | `js/push.js` | web-push subscription for the Home Screen app (iOS 16.4+) |
-| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only. `src/lineup.js` is the lineup-lock reminder's pure half (kickoff windows, the lead time, who counts as a problem, the words); it imports `isOut` from `js/winprob.js`. `src/fix.js` is the reminder's best fix (bench swap via `eligible()`, free agent via `js/streamers.js`), `src/calendar.js` the `GET /calendar.ics` feed (starters by game, RFC 5545 text); both pure, tested offline by `tools/worker-pure-test.mjs` |
+| `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only. `src/lineup.js` is the lineup-lock reminder's pure half (kickoff windows, the lead time, who counts as a problem, the words); it imports `isOut` from `js/winprob.js`. `src/fix.js` is the reminder's best fix (bench swap via `eligible()`, free agent via `js/streamers.js`), `src/calendar.js` the `GET /calendar.ics` feed (starters by game, RFC 5545 text); both pure, tested offline by `tools/worker-pure-test.mjs`. `src/gridiron.js` is gridiron's build trigger (when to call its `workflow_dispatch`, the request, what a reply means), tested by `tools/gridiron-test.mjs` |
 | `ios/gamezone-widget.js` | Scriptable lock/home-screen widget (matchup, not a play feed) |
 | `tools/` | `bets-test.mjs`, `worker-live.mjs`, `vapid-keygen.mjs`, widget preview/scenario harnesses |
 | `tools/upstream-check.mjs`, `tools/drift-*.mjs`, `.github/workflows/upstream-drift.yml` | the daily upstream-drift check: field shapes on the live endpoints (`upstream-check`), the runner and its judgement of each live harness (`drift-run`, `drift-lib`, tested offline by `drift-test`), and the one GitHub issue (`drift-issue`, `--dry-run` prints instead of sending) |
@@ -749,6 +750,16 @@ npm test                                        # the same, then tools/worker-li
   listed here, and never `isOut()` - a different question. No row or no
   league settings is "could not check", never allowed. A rosters failure
   costs the IR line only (`lock.last.ir`), never the starters' reminder.
+- **gridiron's build trigger is the Worker's, and its token is the owner's.**
+  `worker/src/gridiron.js` decides from the clock and the scoreboard alone
+  (Wed 03:20, Fri 16:30, Sun 11:30 ET, and every quarter-hour from 90 min
+  before a kickoff to 4.5 h after it), so a quiet minute still costs no KV;
+  `gridironTick()` in `index.js` dispatches and writes one status for
+  `/health`. The token is the secret `GRIDIRON_TOKEN`, a fine-grained token
+  limited to `Kejjeh/gridiron` with Actions read/write. Never print, log or
+  return it, and never add a public route that dispatches: the Worker's URL
+  is public. The moments come from gridiron issue #45 and are the owner's,
+  not constants to tune.
 - **`GET /calendar.ics` takes `league` and `roster` in the query string and
   touches no KV.** Both ids are public on Sleeper, so the URL holds no
   secret. It answers 502, `no-store`, on any upstream failure - never an
