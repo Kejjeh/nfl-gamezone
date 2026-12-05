@@ -348,8 +348,24 @@ P(first-round bye) and P(finishes first). It is a Monte Carlo of the rest of
 the regular season, built in `js/playoffs.js` and drawn by `js/playoffs-ui.js`.
 
 **Method (the owner's choice).** Each team's score in each remaining week is
-drawn from its own season so far. Projections are not used. The weeks
-already played use Sleeper's `matchups` `points`, never a recomputed number.
+drawn from a normal curve built from the season so far. Projections are not
+used. The weeks already played use Sleeper's `matchups` `points`, never a
+recomputed number.
+
+**Averages are shrunk, the spread is shared (2026-12-05).** A team's own
+average over a few weeks is part luck: after six weeks at a weekly SD of ~23
+it is off by ~9 points, about the real gap between typical teams. Used as
+exact, it reads a hot start as a strong team and the odds come out too sure.
+`pool()` therefore draws each team's level from its average pulled toward
+the league average by B = tau² / (tau² + sigma²/n) (empirical Bayes, tau²
+by method of moments, floored at 0), with the leftover doubt about the level
+drawn once per simulation, and every week from one pooled league SD. On
+simulated 12-team leagues (300 per setting, true-strength SD 6, 9 and 12,
+weekly SD 23) this lowered the log loss on who made the playoffs at every
+cut week and setting: by 0.11-0.18 at week 4, 0.04-0.07 at week 6, ~0.01 at
+week 10. The caption states how far the averages were pulled. A seeded
+60-league replay in `playoffs-test.mjs` keeps the comparison (0.513 vs
+0.669 at week 4).
 
 **What it reads.** It reads `league.settings`, `/rosters` and `/matchups/<w>`
 for every regular-season week, about 16 requests of about 2 KB each. It
@@ -407,7 +423,7 @@ in [issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
 
 | Choice | Decision | Measured effect of the alternative |
 |---|---|---|
-| Score distribution | normal(mean, SD) of the team's booked weeks | resampling its own scores moves P(playoffs) by up to 5.7 pts |
+| Score distribution | normal: each team's level its booked average shrunk to the league's, one pooled SD (shrinkage added 2026-12-05, owner's yes) | resampling its own scores moves P(playoffs) by up to 5.7 pts |
 | Tiebreak | points for | decides the last spot in 48-65% of simulations |
 | Simulations | 10,000, seeded, 32-72 ms | 100,000 moves any P(playoffs) by at most 0.9 pts |
 | Week in progress | simulated whole until booked | conditioning on points so far would reuse `winprob.js` |

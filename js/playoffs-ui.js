@@ -99,8 +99,10 @@ export function render(onChange) {
   const booked = fmt.lastScored >= fmt.firstWeek ? weeksLabel(fmt.firstWeek, fmt.lastScored) : 'no weeks';
   const what = left.length
     ? `${po.DEFAULTS.sims.toLocaleString()} simulations of ${weeksLabel(left[0].week, left.at(-1).week)}.
-       Each team&rsquo;s weekly score is drawn from a normal curve with its own
-       mean and spread over ${booked} (Sleeper&rsquo;s booked points; no projections).
+       Each team&rsquo;s weekly score is drawn from a normal curve built from ${booked}
+       (Sleeper&rsquo;s booked points; no projections): its average pulled
+       ${Math.round((1 - season.pooled.weight) * 100)}% of the way toward the league&rsquo;s,
+       because a few weeks are part luck, and the league&rsquo;s shared spread.
        ${fmt.current === left[0].week ? `Week ${left[0].week} is simulated whole until Sleeper books it; its points so far are not used.` : ''}`
     : `The regular season is over: this is the final table, not a forecast.`;
   const notes = [
