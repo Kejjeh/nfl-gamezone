@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers and drift-check tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, Worker pure-logic and drift-check tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -99,6 +99,13 @@ jobs:
       # are counted and left out.
       - name: Streamers tests (offline)
         run: node tools/streamers-test.mjs
+
+      # Offline: the Worker's pure halves - the lineup-lock reminder's best fix
+      # (bench swap or free agent, never an illegal or unchecked one) and the
+      # calendar feed, checked against RFC 5545 by a validator of its own.
+      # The rest of the Worker suite needs live ESPN, so it stays out of CI.
+      - name: Worker lineup-fix and calendar tests (offline)
+        run: node tools/worker-pure-test.mjs
 
       # Offline: the daily upstream-drift workflow's judgement - which weeks
       # are settled, which live failures are the documented ones, and when the

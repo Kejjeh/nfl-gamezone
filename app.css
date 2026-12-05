@@ -1561,6 +1561,10 @@ body.panel-closed #panel { display: none; }
   cursor: pointer;
 }
 
+/* The calendar link wears the button's look. */
+a.t-action { display: inline-block; text-decoration: none; }
+a.t-action[hidden] { display: none; }
+
 .t-action:hover:not(:disabled) { border-color: var(--accent); }
 .t-action:disabled { opacity: 0.5; cursor: default; }
 

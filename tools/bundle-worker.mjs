@@ -59,9 +59,12 @@ const MODULES = [
   { file: 'js/winprob-consts.js' },
   { file: 'js/season.js', only: 'scoreWith' },
   { file: 'js/winprob.js' },
+  { file: 'js/streamers.js' },
   { file: 'worker/src/vapid.js' },
   { file: 'worker/src/swing.js' },
   { file: 'worker/src/lineup.js' },
+  { file: 'worker/src/fix.js' },
+  { file: 'worker/src/calendar.js' },
   { file: 'worker/src/index.js' },
 ];
 
