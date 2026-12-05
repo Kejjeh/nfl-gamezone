@@ -507,14 +507,41 @@ and your own risk appetite, not a number this code gets to pick for you. It
 sits in the bar in compare mode and the meta line states whichever value is in
 force.
 
-Both sides are ranked by **season** points per game however the Pts column is
-scoped, because a waiver claim is about the rest of the season rather than the
-week just gone. When a week is selected the meta line says so.
+Both sides are ranked by **projected points per game for the rest of the
+season** however the Pts column is scoped, because a waiver claim is about
+the rest of the season rather than the week just gone. The number is the ROS
+view's: Sleeper's weekly projections from the first week not kicked off
+through the championship week, under the league's rules, divided by the
+weeks with a projected game, so a bye is not held against anyone
+(`ros-ui.values()`). The column header reads **Proj** and the meta line names
+the weeks.
+
+*Why projections and not season points per game (2026-12-05, owner's yes).*
+In Kejjeh/gridiron's ROS backtest (seven held-out seasons, `ROS_BACKTEST.md`)
+season points per game was the weakest or near-weakest predictor of the rest
+of the season at every position: Spearman 0.48 / 0.59 / 0.51 / 0.39 for QB /
+RB / WR / TE against 0.55 / 0.64 / 0.57 / 0.49 for the best methods, 2-4
+points of pairwise order. A few-game average is also mostly touchdown luck.
+That backtest compared Gridiron's models with points per game; Sleeper's own
+future-week projections have not been backtested against points per game,
+because Sleeper does not keep past ones. In Gridiron's live 2026 grade
+(weeks 4-11) Sleeper's weekly projection ordered start/sit pairs slightly
+better than every other system it tracks (59.2% against 58.4% for the next).
+
+**When there are no projections** (no league, the fantasy season is over, a
+fetch failed for every week) the views fall back to season points per game
+and every caption says so, with the reason. While the projections load
+(one file per week left, ~236 KB gzipped each, the ROS view's cache), Compare
+ranks on season points per game and says so, and the waiver alerts wait: no
+badge, rather than flag players on one basis and then another. A free agent
+Sleeper does not project is not a candidate; a starter it does not project
+counts as zero, as an empty slot does.
 
 ### Waiver alerts
 
-A free agent is flagged when his **season points per game** beat the weakest
-starter in any slot that could take him - Compare mode's basis exactly, with
+A free agent is flagged when his **projected points per game** (season points
+per game when there are no projections) beat the weakest starter in any slot
+that could take him - Compare mode's basis exactly, with
 Compare's **Min games** applied to the free agent and nothing new to set. An
 empty slot, or a starter with no stats row, counts as zero, as it does in
 Compare; a tie is not an upgrade. Each free agent is flagged once, against his
@@ -605,9 +632,11 @@ cannot see, so the check doesn't run and the meta line says the record is
 head-to-head only.
 
 **Trade.** Search any player, rostered or free, and add him to *You give* or
-*You get*. Each side is valued like Compare mode: season points per game,
+*You get*. Each side is valued like Compare mode: projected points per game
+for the rest of the season (season points per game when there are none),
 because a trade is about the rest of the season. Each side shows games, season
-points and per-game totals. **Minimum games** applies. A player under it is
+points and per-game totals. A player Sleeper does not project is listed and
+named but not counted, like one under the minimum. **Minimum games** applies. A player under it is
 listed and greyed and named in the side's total line, but not counted in the
 per-game sum, because a two-game sample doesn't measure the rest of a season.
 In an uneven trade (2-for-1), the line says the per-game sum assumes every
@@ -621,15 +650,16 @@ The view doesn't tell you whether to accept.
 that raise *both* teams' best weekly lineup (`js/trades.js`, tested by
 `tools/trades-test.mjs`). The shapes are 1-for-1, 2-for-1 and 1-for-2.
 
-- **Basis.** Season points per game, players with at least **Minimum games**
-  (the same control as Trade). A lineup is `season.optimalLineup()` over those
+- **Basis.** Compare's: projected points per game for the rest of the season
+  (season points per game when there are none), players with at least
+  **Minimum games** (the same control as Trade). A lineup is `season.optimalLineup()` over those
   players, before and after, so overlapping flex slots are valued exactly.
 - **Listed** only when both gains are above zero. **Ranked** by the smaller
   gain (the one the other manager would also take), then the sum, then your
   gain. Both gains are shown in lineup points per week. The top 30 are listed,
   with a count of the rest.
-- **Not searched, and named:** players under the minimum, players with no
-  stats row, players with no position, and players on IR or taxi. A
+- **Not searched, and named:** players under the minimum or not projected,
+  players with no stats row, players with no position, and players on IR or taxi. A
   season-ending IR stash with a high per-game average would otherwise top the
   list. All of them still count toward roster size.
 - **Roster spots.** Giving two for one frees a spot. Taking two for one with a

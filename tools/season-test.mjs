@@ -532,6 +532,9 @@ check('and the league rules reproduce a real week',
   check('an id with no stats row is named too', side.missing, ['nobody']);
   check('the side keeps its players in the order picked', side.rows.map((r) => r.id), ['3', '1', '4']);
   check('a lower minimum counts him', season.tradeSide(['3', '4'], byId, 1).ppg, 22.5);
+  const projected = new Map([...byId].map(([id, r]) => [id, { ...r, proj: id === '1' ? 11 : id === '3' ? null : 4 }]));
+  const ps = season.tradeSide(['3', '1', '4'], projected, 1, 'proj');
+  check('on projections: per-game sums the projected players, the unprojected one named short', [ps.ppg, ps.counted, ps.short], [15, 2, ['3']]);
   check('an empty side is zero, with nothing to flag',
     season.tradeSide([], byId, 3), { rows: [], pts: 0, ppg: 0, counted: 0, short: [], missing: [] });
 }
@@ -580,7 +583,7 @@ check('and the league rules reproduce a real week',
   // his whole score.
   const holey = season.lineupFor({ roster: { ...rosterW, starters: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', '0'] }, slots: slotsW, byId: byIdW }).starters;
   const k = season.waiverAlerts({ rows: pool, starters: holey, minGames: 3 }).find((a) => a.fa.id === 'faK');
-  check('an empty slot is beaten by anyone eligible', [k?.beats.id, k?.beats.ppg, k?.gap], [null, 0, 8]);
+  check('an empty slot is beaten by anyone eligible', [k?.beats.id, k?.beats.value, k?.gap], [null, 0, 8]);
 
   // A starter with no stats row (out all season) is also worth zero.
   const ghost = season.lineupFor({ roster: { ...rosterW, starters: ['qb1', 'rb1', 'wr1', 'te1', 'wr2', 'gone'] }, slots: slotsW, byId: byIdW }).starters;
@@ -588,6 +591,20 @@ check('and the league rules reproduce a real week',
   check('a starter with no stats reads as zero, and is named', [g?.beats.id, g?.gap], ['gone', 8]);
 
   check('no starters means no alerts', season.waiverAlerts({ rows: pool, starters: [], minGames: 1 }), []);
+
+  // The projected basis: the same rule on another field. Projections reverse
+  // the season order here - faWR is projected above wr2, faTE below everyone -
+  // and a free agent Sleeper does not project (null) is skipped, never 0.
+  const proj = { qb1: 19, rb1: 13, wr1: 11, wr2: 8, te1: 9, k1: 8, faWR: 10, faTE: 7, faRB: null, faQB: 18, faK: 8, taken: 30, faNull: 12 };
+  const pooled = pool.map((r) => ({ ...r, proj: proj[r.id] }));
+  const { starters: stP } = season.lineupFor({ roster: rosterW, slots: slotsW, byId: new Map(pooled.map((r) => [r.id, r])) });
+  const pa = season.waiverAlerts({ rows: pooled, starters: stP, minGames: 0, by: 'proj' });
+  check('on projections: ranked by projected gap, the unprojected free agent skipped',
+    brief(pa), [['faNull', 'wr2', 4], ['faWR', 'wr2', 2]]);
+  check('the alert carries the value it was ranked on', [pa[1].value, pa[1].beats.value], [10, 8]);
+  check('minGames still applies on projections', brief(season.waiverAlerts({ rows: pooled, starters: stP, minGames: 3, by: 'proj' })), [['faWR', 'wr2', 2]]);
+  check('Compare\'s pool on projections drops the unprojected and orders by projection',
+    season.freeAgentsFor(pooled, new Set(['RB', 'WR', 'TE']), { minGames: 0, by: 'proj' }).map((r) => r.id), ['faNull', 'faWR', 'faTE']);
   check('a free agent no starting slot takes is never flagged',
     season.waiverAlerts({ rows: [R('d', 'DEF', 40, 9)], starters: st, minGames: 1 }), []);
 }
