@@ -58,6 +58,12 @@ A slot that will score nothing while it can still be fixed: empty, a starter tag
 **ROS value**:
 A player's rest-of-season value: Sleeper's weekly projections summed from the first week not yet kicked off through the championship week, under the league rules.
 
+**Best lineup**:
+The legal lineup that scores the most: by Sleeper's projection for the week in play (the start/sit popover), by points scored for a finished week (Bench).
+
+**IR-slot trap**:
+A player in the IR slot whose tag the league no longer allows there; Sleeper blocks every lineup move until he is moved out. The page warns in start/sit (`js/lineup.js`); the lineup-lock reminder calls the same thing an **IR trap** (`worker/src/lineup.js`).
+
 **Free agent**:
 A player on no roster in the league.
 _Avoid_: waiver player, FA (in prose)
@@ -115,7 +121,7 @@ A free agent ranked by this week's projection against the weakest open slot that
 How many games a player needs before his points per game count; the manager sets it.
 
 **Lineup-lock reminder**:
-A phone push before a kickoff window naming every hole.
+A phone push before a kickoff window naming every hole, and first any player in the IR slot whose tag no longer allows him there (an **IR trap**: Sleeper then blocks every lineup move).
 
 ## Bets
 

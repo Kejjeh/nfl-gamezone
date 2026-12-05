@@ -5,8 +5,8 @@ import { state } from './state.js';
 import * as sleeper from './sleeper.js';
 import * as po from './playoffs.js';
 
-// The owner's open choices (dist, tiebreak, sims) are stated under the table
-// and tracked here, so the caption and the issue cannot drift apart.
+// The owner's four modelling choices (dist, tiebreak, sims, week in progress)
+// were decided on issue #9 and are stated under the table.
 const DECISIONS_URL = 'https://github.com/Kejjeh/nfl-gamezone/issues/9';
 
 // One result per league. Odds only move when Sleeper books a week (once,
@@ -110,8 +110,8 @@ export function render(onChange) {
     showBye ? `Seeds 1–${fmt.byes} get a bye.`
       : fmt.byes == null ? `No bye column: a ${fmt.playoffTeams}-team Sleeper bracket&rsquo;s byes have not been measured.` : '',
     `100% and 0% mean every simulation, not a mathematical clinch.`,
-    `The score model, tiebreak, simulation count and in-progress week are defaults awaiting the owner&rsquo;s call
-     (<a href="${DECISIONS_URL}" target="_blank" rel="noopener">open decisions</a>).`,
+    `The score model, tiebreak, simulation count and in-progress week were chosen by the owner
+     (<a href="${DECISIONS_URL}" target="_blank" rel="noopener">decisions</a>).`,
   ].filter(Boolean);
 
   return `<section class="po">

@@ -349,6 +349,7 @@ a.icon-btn, a.icon-btn:hover { text-decoration: none; }
 .ss-holes { list-style: none; margin: 0 0 var(--s2); padding: 0; color: var(--warn); }
 .ss-holes li { padding: 2px 0; }
 .ss-note { margin: var(--s2) 0; font-size: var(--t-xs); color: var(--fg-3); }
+.ss-sub { margin: var(--s3) 0 var(--s1); font-size: var(--t-xs); font-weight: 600; color: var(--fg-2); text-transform: uppercase; letter-spacing: .04em; }
 /* A flex <li> is not display: list-item, so the built-in counter never
    increments; count explicitly. */
 .ss-list { margin: 0; padding: 0; list-style: none; counter-reset: ss; }
