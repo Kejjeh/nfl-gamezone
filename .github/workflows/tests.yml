@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring and player-name tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name and streamers tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -93,3 +93,9 @@ jobs:
       # read by name, not by his Sleeper id.
       - name: Player-name tests (offline)
         run: node tools/names-test.mjs
+
+      # Offline: free agents ranked by this week's projection against the
+      # weakest open slot; out, bye filler, kicked-off and rostered players
+      # are counted and left out.
+      - name: Streamers tests (offline)
+        run: node tools/streamers-test.mjs
