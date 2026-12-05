@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers and trade-finder tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, trade-finder, Worker pure-logic and drift-check tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -105,3 +105,17 @@ jobs:
       # must give the same trades with the search's pruning on and off.
       - name: Trade finder tests (offline)
         run: node tools/trades-test.mjs
+
+      # Offline: the Worker's pure halves - the lineup-lock reminder's best fix
+      # (bench swap or free agent, never an illegal or unchecked one) and the
+      # calendar feed, checked against RFC 5545 by a validator of its own.
+      # The rest of the Worker suite needs live ESPN, so it stays out of CI.
+      - name: Worker lineup-fix and calendar tests (offline)
+        run: node tools/worker-pure-test.mjs
+
+      # Offline: the daily upstream-drift workflow's judgement - which weeks
+      # are settled, which live failures are the documented ones, and when the
+      # one drift issue is opened, commented on or closed. The live run itself
+      # is .github/workflows/upstream-drift.yml and never runs here.
+      - name: Upstream-drift logic tests (offline)
+        run: node tools/drift-test.mjs

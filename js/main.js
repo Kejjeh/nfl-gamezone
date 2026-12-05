@@ -670,6 +670,18 @@ async function paintPush() {
   // Only offer the test once there is somewhere to send it.
   const test = document.getElementById('push-test');
   if (test) test.hidden = !st.subscribed;
+  paintCalendar();
+}
+
+// The calendar link needs only the sender's address and a connected league,
+// not phone alerts. Repainted whenever Settings opens, because the league
+// connects some seconds after boot.
+function paintCalendar() {
+  const cal = document.getElementById('cal-link');
+  if (!cal) return;
+  const url = push.calendarURL();
+  cal.hidden = !url;
+  if (url) cal.href = url;
 }
 
 function wireSettings() {
@@ -708,6 +720,7 @@ function wireSettings() {
     renderToggles();
     renderSleeperInfo();
     renderDiag();
+    paintCalendar();
     $('#settings').hidden = false;
   });
   $('#set-close').addEventListener('click', () => { $('#settings').hidden = true; });
