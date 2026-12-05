@@ -120,6 +120,10 @@ export async function refreshMatchups(week) {
 
   const m = await getMatchups(s.leagueId, week);
   s.matchups = m;
+  // When these numbers arrived. A play-swing window runs from one poll's
+  // arrival to the next (playswing.js), so it is stamped here, once per
+  // fetch, and not on every re-render of the header.
+  s.matchupsAt = Date.now();
 
   const mine = m.find((x) => x.roster_id === s.myRosterId);
   if (!mine) { s.myPoints = null; s.oppPoints = null; return; }

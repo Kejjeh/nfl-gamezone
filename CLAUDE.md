@@ -27,6 +27,7 @@ node tools/defvpos-test.mjs                     # points allowed by position + p
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
 node tools/streamers-test.mjs                   # this week's free-agent pickups; offline. expect: 28 passed, 0 failed
+node tools/playswing-test.mjs                   # what each play did to the fantasy win chance; offline. expect: 54 passed, 0 failed
 node tools/usage-test.mjs                       # usage spikes; offline. expect: 61 passed, 0 failed
 node tools/faab-test.mjs                        # FAAB bid guide; offline. expect: 36 passed, 0 failed
 node tools/usage-fixtures-gen.mjs               # rebuild the usage fixtures; calls LIVE Sleeper (free). expect: wrote tools/usage-fixtures.mjs, 12 weeks
@@ -40,10 +41,10 @@ node tools/upstream-check.mjs                   # every field the code reads, on
 node tools/drift-test.mjs                       # the drift workflow's logic (settled weeks, judging live output, the one issue); offline. expect: 71 passed, 0 failed
 node tools/drift-run.mjs --out <path>           # what the daily workflow runs: syntax, upstream-check, worker-test, defence-audit over settled weeks; LIVE, ~15 s. expect: GREEN, exit 0
 node tools/drift-issue.mjs --report <path>.json --repo Kejjeh/nfl-gamezone --dry-run   # what it would do to the drift issue; GETs only, prints the POST/PATCH bodies
-npm test                                        # runs all seventeen
+npm test                                        # runs all eighteen
 ```
 
-- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs`, `boxscore-test.mjs`, `names-test.mjs`, `streamers-test.mjs`, `worker-pure-test.mjs`, `drift-test.mjs`, `trades-test.mjs`, `usage-test.mjs` and `faab-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network. The live harnesses run daily instead, in `.github/workflows/upstream-drift.yml` (cron + manual, never on PRs; see the README's "Upstream drift check"): it keeps ONE issue labelled `upstream-drift` open while anything fails and closes it on the next green run. Its tolerances live in `tools/drift-lib.mjs` - the worker-test slate assertion (`WORKER_TOLERATED`) and the two named defence disagreements (`DEFENCE_EXPECTED`), plus a lone `yds_allow` off by exactly one yard with no TOTAL, which is the cosmetic difference recorded below and is reported as a note. **If you change either expectation in this guide, change it there too**, or the workflow opens an issue the next morning. A new endpoint or field the code starts reading belongs in `tools/upstream-check.mjs`.
+- CI (`.github/workflows/tests.yml`) runs the syntax check, `bets-test.mjs`, `season-test.mjs`, `defence-test.mjs`, `winprob-test.mjs`, `playoffs-test.mjs`, `history-test.mjs`, `projacc-test.mjs`, `defvpos-test.mjs`, `boxscore-test.mjs`, `names-test.mjs`, `streamers-test.mjs`, `worker-pure-test.mjs`, `drift-test.mjs`, `trades-test.mjs`, `usage-test.mjs`, `faab-test.mjs` and `playswing-test.mjs` on every push to `main` and every PR - every offline, deterministic check there is. It leaves out `worker-test.mjs` alone, because that one calls live ESPN. A new test harness belongs in CI unless it needs the network. The live harnesses run daily instead, in `.github/workflows/upstream-drift.yml` (cron + manual, never on PRs; see the README's "Upstream drift check"): it keeps ONE issue labelled `upstream-drift` open while anything fails and closes it on the next green run. Its tolerances live in `tools/drift-lib.mjs` - the worker-test slate assertion (`WORKER_TOLERATED`) and the two named defence disagreements (`DEFENCE_EXPECTED`), plus a lone `yds_allow` off by exactly one yard with no TOTAL, which is the cosmetic difference recorded below and is reported as a note. **If you change either expectation in this guide, change it there too**, or the workflow opens an issue the next morning. A new endpoint or field the code starts reading belongs in `tools/upstream-check.mjs`.
 - `.claude/launch.json` defines the same server as `gamezone` (port 8765) for the preview pane.
 - `?week=8` pins a finished week so the feed assembles with nothing live; `?seasontype=1|2|3` = pre/regular/post.
 - Tests are plain Node scripts in `tools/` (no dependencies; `package.json` exists only so Node loads `js/*.js` as ES modules). `worker-test.mjs` needs the network; it intercepts the final push to Apple, so it never buzzes a phone. `season-test.mjs` is offline: `tools/season-fixtures.mjs` holds ten real Sleeper week-9 stat records paired with the points Sleeper's own matchups endpoint awarded. Regenerate it only against a completed week, and keep the pairing - a fixture without its upstream truth tests nothing. `season-test.mjs`, `bets-test.mjs`, `winprob-test.mjs` and `defvpos-test.mjs` are all deterministic, so their counts are fixed. **`worker-test.mjs`'s is not** - it branches on whether any game is live, so its count moves with the slate and only `0 failed` is the expectation. 42, 30, 33 and 50 have all been seen; another number is not a regression. The one exception: it can fail one assertion, `found a player with receiving yards to test against`, when no game in the slate has a receiver over 25 yards - that is the live slate, not your change. Confirm by running it in a detached worktree at `main` before believing you broke it. Anything else is proved by the syntax check plus loading the page.
@@ -74,6 +75,7 @@ npm test                                        # runs all seventeen
 | `js/projacc.js`, `js/projacc-view.js` | projection accuracy: Sleeper's pre-game projection against the points scored, per finished week, under the league's rules (bias, MAE, beat share by position and player; league starters or everyone projected >= 1). Pure logic tested by `tools/projacc-test.mjs` on real week-9 rows (`tools/projacc-fixtures.mjs`); the view is the **Proj** mode of the player table |
 | `js/defvpos.js`, `js/defvpos-ui.js` | the Defences mode of the player view: points allowed by position for every NFL team, and the user's roster against its fantasy playoff weeks. Pure logic (`defvpos.js`, tested by `tools/defvpos-test.mjs` on a hand-checkable five-team league), and fetch/cache/draw (`defvpos-ui.js`). Reads the **non-v1** stats rows, which carry the opponent, plus Sleeper's schedule; scores them with `season.scoreWith()` |
 | `js/streamers.js`, `js/streamers-ui.js` | the Streamers mode of the player view: free agents ranked by this week's Sleeper projection under the league's rules, each against the weakest open lineup slot that takes him (empty, out or no-game slots count 0; a kicked-off slot is locked). Pure logic tested by `tools/streamers-test.mjs`; the view reuses the header's projections and `buildSide()`, and fetches nothing of its own |
+| `js/playswing.js` | the fantasy play swing: one reading per Sleeper matchups poll (`matchup.js` `recordSwing()`), each pair of readings a window whose points-only change in P(win) goes to the plays of the starters whose Sleeper points moved (`feed.js`: the `+11% to win` tag and the Turning points chip, key `6`). Pure, tested by `tools/playswing-test.mjs`; windows kept under `wpSwing:<season>:<type>:<week>:<league>:<roster>` |
 | `js/usage.js`, `js/usage-ui.js` | the Usage mode of the player view, and the usage line under a waiver alert: free agents (RB/WR/TE) whose targets+carries or red-zone touches jumped in the latest completed week against their own earlier games. Counts are read out of the same weekly stat files `season.js` already fetches (`loadWeek` -> `state.season.usage`, cached `wkuse:<season>:<week>`). Pure logic tested by `tools/usage-test.mjs` on real rows (`tools/usage-fixtures.mjs`) |
 | `js/faab.js`, `js/faab-ui.js` | the FAAB mode of the player view: winning bids by position, the most recent winning claims with how many teams they outbid, and every team's budget left. Data only, no suggested bid. Reads `/league/<id>/transactions/<week>`, cached slimmed per finished week (`faab:<season>:<league>:<week>`). Pure logic tested by `tools/faab-test.mjs` on one real anonymised league (`tools/faab-fixtures.mjs`) |
 | `js/trades.js` | the **Find trades** mode of the player view: 1-for-1, 2-for-1 and 1-for-2 trades with every other roster that raise both teams' `season.optimalLineup()` on season points per game, ranked by the smaller gain. Pure, tested by `tools/trades-test.mjs`; drawn by `renderFinder()` in `players.js`, and a row loads into Trade mode |
@@ -503,6 +505,33 @@ npm test                                        # runs all seventeen
   number at all while more than 90% of both lineups' projected points are
   still to come (the study's "pre" bucket), and `winprob-test.mjs` asserts
   that pre-game text carries no digit.
+- **A play's fantasy swing belongs to a window between two Sleeper polls,
+  never to a play by construction** (`js/playswing.js`). Three rules keep it
+  honest; do not loosen any of them. (1) Only `p - pHeld` goes on a play:
+  `pHeld` is P(win) with the *previous* totals under the *current* clock and
+  projections, because P drifts with the clock when nothing scores. (2) Only
+  starters whose own `players_points` moved are credited, and the movers
+  must add up to the change in Sleeper's totals within a cent or the window is
+  `unexplained` and labels nothing. (3) A window with several such plays is
+  never split - each card carries the whole change and says *(shared)*;
+  splitting by yards would be parsing play text for points. It is also
+  shared when a mover has no play at all (a defence's sack or points-allowed
+  band), and a mover's unclaimed play one window back shares with his newer
+  one, because a late Sleeper count and a play worth nothing look the same.
+  Both came from review: before them, the newer play or the other starter's
+  play took the whole change, unmarked. Measured on week
+  12 of 2026 (2,955 plays, ten public-league matchups, polls replayed at every
+  phase): 96.7% of windows holding a starter's play hold exactly one at the
+  25-second poll, 81.2% at 60 seconds; with the lookback, ~95.9% and ~75.4%
+  of windows with a mover have exactly one candidate. That assumes Sleeper moves a number
+  once per play; whether it batches is **unmeasured** (no game was live), so
+  re-measure the shared rate on a live Sunday before trusting it. Readings are
+  stamped with `state.sleeper.matchupsAt` (set once per fetch in
+  `refreshMatchups()`), never `Date.now()` at render, or a re-render shrinks
+  the next window. Plays match on ESPN `wallclock` against the device clock,
+  so a badly skewed device clock mislabels. `TURNING_MIN` (5 points) is the
+  owner's call. `bridge.classifyPlay()` now also returns `all` - both sides'
+  starters - which the swing needs and the badge does not.
 - **Start/sit is order only before kickoff**, by the same rule: `describeSwap()`
   returns "helps"/"hurts" while the matchup is pre-game and whole points of win
   chance only once it is live, and `winprob-test.mjs` asserts no pre-game swap

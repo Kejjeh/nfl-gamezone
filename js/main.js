@@ -802,7 +802,7 @@ function parseUrl() {
 
 // The filter chips, left to right. Numbering them is the whole shortcut: the
 // order on screen is the order on the keyboard, so there is nothing to learn.
-const KEY_MODES = ['all', 'big', 'scoring', 'redzone', 'mine'];
+const KEY_MODES = ['all', 'big', 'scoring', 'redzone', 'mine', 'turning'];
 
 // A dashboard you glance at should not need the mouse. j/k walk the rail, g
 // goes back to the whole slate, p swings the panel, and the number keys pick

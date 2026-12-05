@@ -1411,6 +1411,70 @@ gain, every flag) and belongs in the feed's colour rather than behind a chip.
 Score plus key is 496, or 19% of the slate; on a single game it is **18 plays
 out of 172**, against 8 for Scoring alone.
 
+### What a play did to your matchup
+
+A card a starter of either side is on can carry a second tag, **+11% to win**
+or **−9% to win**: how far your *fantasy* matchup's win chance moved because
+of it. The `14% SWING` tag beside it is ESPN's number for the NFL game; this
+one is yours. The **Turning points** chip (`6`) keeps the cards that moved it
+5 points or more, either way. Five is the same bar as an ESPN game swing, and
+it is the owner's call rather than a fitted number (`TURNING_MIN` in
+`js/playswing.js`).
+
+Nothing here computes a fantasy point or parses play text. The header already
+recomputes P(win) on every Sleeper matchups poll (every 25 seconds while
+games are live), so each pair of consecutive polls is a **window**:
+
+- **Only the points count.** P also moves with nothing scored, because a lead
+  is worth more with less time left, and when projections are refetched. Each
+  poll also recomputes P with the *previous* totals under the *current* clock
+  and projections; the difference between the two is what the points did, and
+  only that goes on a play.
+- **It goes to the plays of the starters whose own Sleeper points moved**, with
+  an ESPN wallclock inside the window. A starter whose number did not move (an
+  incompletion, a no-gain run) gets nothing. If a mover has no play inside the
+  window, Sleeper counted it a poll late, and his unclaimed plays in the two
+  minutes before are used. Each play is claimed once.
+- **A play one poll back shares.** A mover's play from the previous window
+  that no window claimed is either one that scored nothing or one Sleeper
+  counted late; the numbers cannot tell which, so it shares the window with
+  his newer play rather than losing to it.
+- **A mover with no play makes the window shared too.** A defence's points
+  move on a sack or a points-allowed band with no play of its own, so the
+  play beside it is not the whole story and reads *(shared)*.
+- **A window is never split.** When two plays share one, each card carries
+  the whole change, tagged *(shared)*, and the tooltip says how many. Sleeper's
+  totals cannot tell them apart, and splitting by yards would be parsing play
+  text for points.
+- **Fail loud.** If the movers' points do not add up to the change in
+  Sleeper's totals, the window labels nothing and the console says so.
+  Pre-game readings, a lineup change between polls and a gap over three
+  minutes (a sleeping tab) make no window at all.
+
+How often a window holds exactly one play, measured on the whole of week 12
+of 2026 (16 games, 2,955 plays) against the starters of two public 10-team
+leagues, ten matchups, polls replayed at every phase:
+
+| Poll | Windows with a starter's play | Exactly one play | One starter |
+|---|---|---|---|
+| 25 s (live) | 2,680 | **96.7%** | 93.9% |
+| 60 s (idle, or a throttled tab) | 2,296 | **81.2%** | 88.6% |
+
+With the one-window lookback, counting a mover as a starter with any play
+other than an incompletion or a penalty (an approximation, for the
+measurement only), the windows with a mover that have exactly one candidate
+play are **95.9%** at 25 seconds (97.6% without the lookback) and **75.4%**
+at 60 seconds (81.0%). How often a defence moves with no play beside another
+starter's play was not measured.
+
+That assumes Sleeper moves a player's number once per play. If it batches its
+updates, windows are coarser and more of them read *(shared)*; that has not
+been measured, because no game was live when this was built. Windows exist only
+for polls the page saw, so a play from before the page was opened, or from a
+finished week, carries no tag. They are kept per league, roster and week under
+`wpSwing:...` for ten days, so a reload keeps the labels already earned; the
+first poll after a load is a baseline.
+
 ### What you missed
 
 Leaving the tab is the signal that you stopped watching. Coming back draws a
@@ -1438,7 +1502,7 @@ order on the keyboard and there is nothing to learn.
 
 | Key | |
 |---|---|
-| `1`–`5` | All · Big plays · Scoring · Red zone · Mine |
+| `1`–`6` | All · Big plays · Scoring · Red zone · Mine · Turning points |
 | `j` / `k` | next / previous game in the rail |
 | `g` | back to the whole slate |
 | `p` | show or hide the stats panel |
