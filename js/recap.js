@@ -73,18 +73,22 @@ export function buildRecap({
   // with (playoffs.medianOf: the midpoint of the two middle scores), over
   // the teams that played. Strictly below or above: a score ON the median is
   // neither lucky nor unlucky. A tied game is neither a win nor a loss.
-  const mc = Math.round(medianOf(scored.map((s) => s.c)));
-  out.median = { value: mc / 100, league: !!median, twoOh: null, ohTwo: null };
+  // Compared doubled, never rounded: with an even count the midpoint can sit
+  // on a half cent (100.00 and 100.01 -> 100.005), and rounding it would
+  // put the 100.01 team ON the median when Sleeper books it above.
+  const m2 = Math.round(medianOf(scored.map((s) => s.c)) * 2);
+  const below = (c) => c * 2 < m2, above = (c) => c * 2 > m2;
+  out.median = { value: m2 / 200, league: !!median, twoOh: null, ohTwo: null };
   if (median) {
-    out.median.twoOh = games.filter((g) => !g.tie && g.ca > mc).map((g) => g.winner).sort((a, b) => a - b);
-    out.median.ohTwo = games.filter((g) => !g.tie && g.cb < mc).map((g) => g.loser).sort((a, b) => a - b);
+    out.median.twoOh = games.filter((g) => !g.tie && above(g.ca)).map((g) => g.winner).sort((a, b) => a - b);
+    out.median.ohTwo = games.filter((g) => !g.tie && below(g.cb)).map((g) => g.loser).sort((a, b) => a - b);
   }
-  const lucky = games.map((g, i) => ({ g, i })).filter(({ g }) => !g.tie && g.ca < mc);
+  const lucky = games.map((g, i) => ({ g, i })).filter(({ g }) => !g.tie && below(g.ca));
   if (lucky.length) {
     const low = Math.min(...lucky.map(({ g }) => g.ca));
     out.luckiest = { games: lucky.filter(({ g }) => g.ca === low).map(({ i }) => i), pts: low / 100 };
   }
-  const unlucky = games.map((g, i) => ({ g, i })).filter(({ g }) => !g.tie && g.cb > mc);
+  const unlucky = games.map((g, i) => ({ g, i })).filter(({ g }) => !g.tie && above(g.cb));
   if (unlucky.length) {
     const high = Math.max(...unlucky.map(({ g }) => g.cb));
     out.unluckiest = { games: unlucky.filter(({ g }) => g.cb === high).map(({ i }) => i), pts: high / 100 };
@@ -270,6 +274,9 @@ function historyNote(g, week, season, { games, keyOf }) {
 /* ------------------------------------------------------------- plain text */
 
 const f2 = (v) => v.toFixed(2);
+// A median can sit on a half cent; print it as such rather than round it
+// onto a score it is not.
+export const medianText = (v) => (Math.round(v * 1000) % 10 ? v.toFixed(3) : v.toFixed(2));
 const signed = (v) => `${v > 0 ? '+' : v < 0 ? '-' : ''}${f2(Math.abs(v))}`;
 const ordinal = (n) => {
   const t = n % 100;
@@ -315,13 +322,13 @@ export function recapText(r, { nameOf = (rid) => `Roster ${rid}`, playerName = (
     ? `Closest game: ${r.closest.games.map((i) => beat(game(i))).join('; ')}`
     : `Closest game: ${r.closest.games.map((i) => beat(game(i))).join('; ')}, by ${f2(r.closest.margin)}`);
   if (r.luckiest) {
-    lines.push(`Luckiest win: ${names(r.luckiest.games.map((i) => game(i).winner))} won on ${f2(r.luckiest.pts)}, below the ${f2(med.value)} median${med.league ? ' (1-1 with the median game)' : ''}`);
+    lines.push(`Luckiest win: ${names(r.luckiest.games.map((i) => game(i).winner))} won on ${f2(r.luckiest.pts)}, below the ${medianText(med.value)} median${med.league ? ' (1-1 with the median game)' : ''}`);
   }
   if (r.unluckiest) {
-    lines.push(`Unluckiest loss: ${names(r.unluckiest.games.map((i) => game(i).loser))} lost on ${f2(r.unluckiest.pts)}, above the ${f2(med.value)} median${med.league ? ' (1-1 with the median game)' : ''}`);
+    lines.push(`Unluckiest loss: ${names(r.unluckiest.games.map((i) => game(i).loser))} lost on ${f2(r.unluckiest.pts)}, above the ${medianText(med.value)} median${med.league ? ' (1-1 with the median game)' : ''}`);
   }
   if (med.league) {
-    lines.push(`Median game (${f2(med.value)}): 2-0 ${names(med.twoOh) || 'nobody'}; 0-2 ${names(med.ohTwo) || 'nobody'}`);
+    lines.push(`Median game (${medianText(med.value)}): 2-0 ${names(med.twoOh) || 'nobody'}; 0-2 ${names(med.ohTwo) || 'nobody'}`);
   }
   if (r.bench?.worst.length) {
     for (const b of r.bench.worst) {
@@ -351,7 +358,9 @@ export function recapText(r, { nameOf = (rid) => `Roster ${rid}`, playerName = (
   if (po) {
     lines.push('');
     if (po.final) {
-      lines.push(`Playoff field: ${names(po.in)}`);
+      // Seeded by playoffs.rank(): record, then points for - the Playoffs
+      // tab's stated tiebreak, which Sleeper may apply differently.
+      lines.push(`Playoff field (by record, ties on points for): ${names(po.in)}`);
     } else {
       const bits = [];
       if (po.locks.length && po.out.length) bits.push(`${names(po.locks)} ${po.locks.length > 1 ? 'are' : 'is'} in every one and ${names(po.out)} in none.`);

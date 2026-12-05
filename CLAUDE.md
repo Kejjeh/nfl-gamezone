@@ -27,7 +27,7 @@ node tools/defvpos-test.mjs                     # points allowed by position + p
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
 node tools/streamers-test.mjs                   # this week's free-agent pickups; offline. expect: 28 passed, 0 failed
-node tools/recap-test.mjs                       # weekly league recap; offline. expect: 97 passed, 0 failed
+node tools/recap-test.mjs                       # weekly league recap; offline. expect: 101 passed, 0 failed
 node tools/recap-fixtures-gen.mjs <league_id> <week>   # rebuild the recap fixture from a public league; calls LIVE Sleeper (free). anonymises every id and name. expect: wrote tools/recap-fixtures.mjs ... N/N players agree with Sleeper
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-test.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
@@ -409,8 +409,11 @@ npm test                                        # runs all thirteen
   blowout, closest and luck read **teams in a game only**: a row with no
   `matchup_id` is a bye (playoff weeks, odd leagues) and is listed, never
   ranked. Luck is strictly below / above the week median, by the same
-  midpoint rule as `league_average_match` (`playoffs.medianOf`); a score on
-  the median and a tied game are neither. In a median league the recap names
+  midpoint rule as `league_average_match` (`playoffs.medianOf`), compared
+  doubled and never rounded - with an even count the midpoint can be a half
+  cent (100.00 and 100.01 -> 100.005), and rounding it put the 100.01 team
+  ON the median; a score on the median and a tied game are neither. No
+  median game is claimed in a playoff week. In a median league the recap names
   who went 2-0 and 0-2 - checked on a public median league's week 12 against
   the wins Sleeper booked (5 and 5 teams, exact). Every tie is named, never
   broken. The bench item is `benchWeek()` per roster, a flagged roster is left
@@ -418,7 +421,9 @@ npm test                                        # runs all thirteen
   winner. History notes need at least 3 meetings for "first win", a loss in
   between for "first win since <season>", and 3 straight for a streak; a tie
   breaks a streak and an orphan roster is nobody's rival. This season's
-  games are paired from regular-season weeks only, under today's owners. The
+  games are paired from regular-season weeks only, under today's owners -
+  unless the History walk already holds this season (the league is
+  `complete`), when adding them would count every meeting twice. The
   playoff line is drawn only for `last_scored_leg`'s week and says "every
   simulation", not "clinched".
 - **`tools/recap-fixtures.mjs` is generated; never hand-edit it.** The

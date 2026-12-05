@@ -124,6 +124,17 @@ const base = (entries, extra = {}) => rc.buildRecap({ week: 5, season: '2026', e
   check('unluckiest loss', r2_.unluckiest, { games: [0], pts: 130 });
 }
 {
+  // Two middle scores a cent apart (100.00, 100.01): the median is 100.005,
+  // and 100.01 is ABOVE it, as Sleeper books the median game. Rounding the
+  // midpoint to a whole cent would put that team ON the median.
+  const r = base(week([[1, 130, 3, 100.01], [2, 120, 4, 100], [5, 90, 6, 80]]), { median: true });
+  check('half-cent median: the 100.01 loser is unlucky', r.unluckiest, { games: [0], pts: 100.01 });
+  check('half-cent median: 100.01 is not 0-2 or on the line', r.median.ohTwo, [4, 6]);
+  check('half-cent median value', r.median.value, 100.005);
+  const ht = rc.recapText(r, { nameOf });
+  ok('half-cent median printed as such, not rounded onto 100.01', ht.includes('T3 lost on 100.01, above the 100.005 median'), ht);
+}
+{
   // A tied game is neither a win nor a loss.
   // 50 50 190 200, median 120: the tie is below it, and is not a lucky win.
   const r = base(week([[1, 50, 2, 50], [3, 200, 4, 190]]));

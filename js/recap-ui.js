@@ -77,6 +77,11 @@ function historyGames(seasons, week) {
   const rosters = new Map((state.sleeper.rosters || []).map((r) => [r.roster_id, r]));
   const keyOf = (rid) => (rosters.has(rid) ? managerKey(rosters.get(rid), lid) : null);
   const games = seasons.flatMap((s) => s.games.map((g) => ({ ...g, season: s.season })));
+  // Once the connected league is itself `complete` (January until renewal)
+  // the History walk starts at it, so this season's games are already in
+  // `seasons`; adding them again from the matchups would count every
+  // meeting twice and inflate streaks.
+  if (seasons.some((s) => String(s.season) === String(SEASON))) return { games, keyOf };
   const pws = Number(state.sleeper.league?.settings?.playoff_week_start) || 0;
   for (const [w, rows] of state.season.matchups.weeks) {
     // Regular-season weeks only: a playoff week's matchup ids include the
@@ -129,7 +134,9 @@ function build(week) {
 
   const r = rc.buildRecap({
     week, season: String(SEASON), entries,
-    median: Number(lg?.settings?.league_average_match) === 1,
+    // Sleeper plays the median game in the regular season only.
+    median: Number(lg?.settings?.league_average_match) === 1
+      && !(Number(lg?.settings?.playoff_week_start) > 0 && week >= Number(lg.settings.playoff_week_start)),
     nameOf: sleeper.rosterLabel, bench, projections, history, playoffs,
   });
   return { r, pending, loading: pending.some((p) => /…$/.test(p)) };
@@ -164,13 +171,13 @@ function itemsHtml(r) {
   const med = r.median;
   const oneOne = med.league ? ' <span class="rc-sub">1-1 with the median game</span>' : '';
   out.push(item('Luckiest win', r.luckiest
-    ? `${names(r.luckiest.games.map((i) => game(i).winner))} won on <b>${f2(r.luckiest.pts)}</b>, under the ${f2(med.value)} median${oneOne}`
-    : `<span class="rc-sub">Nobody won while scoring under the ${f2(med.value)} median.</span>`));
+    ? `${names(r.luckiest.games.map((i) => game(i).winner))} won on <b>${f2(r.luckiest.pts)}</b>, under the ${rc.medianText(med.value)} median${oneOne}`
+    : `<span class="rc-sub">Nobody won while scoring under the ${rc.medianText(med.value)} median.</span>`));
   out.push(item('Unluckiest loss', r.unluckiest
-    ? `${names(r.unluckiest.games.map((i) => game(i).loser))} lost on <b>${f2(r.unluckiest.pts)}</b>, over the ${f2(med.value)} median${oneOne}`
-    : `<span class="rc-sub">Nobody lost while scoring over the ${f2(med.value)} median.</span>`));
+    ? `${names(r.unluckiest.games.map((i) => game(i).loser))} lost on <b>${f2(r.unluckiest.pts)}</b>, over the ${rc.medianText(med.value)} median${oneOne}`
+    : `<span class="rc-sub">Nobody lost while scoring over the ${rc.medianText(med.value)} median.</span>`));
   if (med.league) {
-    out.push(item('Median game', `${f2(med.value)}: 2-0 ${names(med.twoOh) || 'nobody'}; 0-2 ${names(med.ohTwo) || 'nobody'}`));
+    out.push(item('Median game', `${rc.medianText(med.value)}: 2-0 ${names(med.twoOh) || 'nobody'}; 0-2 ${names(med.ohTwo) || 'nobody'}`));
   }
   if (r.bench) {
     out.push(item('Worst bench call', r.bench.worst.length

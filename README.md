@@ -1328,7 +1328,7 @@ which item is still waiting.
 | A tied game | No winner; it can be the closest game (margin 0), never a lucky win or unlucky loss, and it breaks a series streak |
 | A bye (no `matchup_id`: playoff weeks, odd leagues) | Listed; not ranked for top or low score |
 | A score exactly on the median | Neither lucky nor unlucky - strictly below or above only |
-| A median league (`league_average_match`) | Names who went 2-0 and 0-2, and marks a lucky win or unlucky loss as 1-1 |
+| A median league (`league_average_match`) | Names who went 2-0 and 0-2, and marks a lucky win or unlucky loss as 1-1 (regular season only; the median can be a half cent and is never rounded) |
 | A roster `benchWeek()` flags (stats vs Sleeper's points) | Left out of the bench call and named |
 | Everyone started their best lineup | Says so, rather than crowning a 0.00 |
 | A starter with no projection row | Counted and not judged |
