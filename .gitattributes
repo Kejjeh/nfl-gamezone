@@ -1,0 +1,3 @@
+# The bundler writes LF; keep the working copy LF too, so a rebuild on
+# Windows (core.autocrlf) does not show a byte-identical bundle as modified.
+worker/dist/*.js text eol=lf
