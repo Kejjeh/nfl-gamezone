@@ -260,6 +260,52 @@ Compare mode. Checked in the browser against a synthetic league built from
 real week-12 player ids and projections, at desktop, 375×812 and 812×375; it
 has not been run against a connected league.
 
+### Best lineup and the IR-slot trap
+
+**Status: in the start/sit popover, built and tested offline; not yet seen
+against a real league.** `js/lineup.js`, pure, tested by
+`tools/lineup-test.mjs`. It is a page-only module, so the Worker bundle does
+not change; `winprob.js` is untouched.
+
+**Best lineup.** Above the single swaps, the popover lists the moves that turn
+the lineup into the best one by Sleeper's projection under the league's rules
+(the number the forecast and Streamers already use), and the projected points
+gained. The search is `season.optimalLineup()` - exact, so overlapping flex
+slots cannot fool it - over the slots that can still change. The rules that
+make the answer a lineup Sleeper would take, and a change the projections can
+support, are the ones `Kejjeh/gridiron`'s `lineup.py` settled on, so the two
+never disagree:
+
+- a player whose game has kicked off stays where he is (locked starters keep
+  their slots; locked bench players never come in);
+- a starter with a game and **no projection row** stays where he is and is
+  named: not knowing what he will score is not evidence that the bench is
+  better. A bench player with no projection is never proposed;
+- out (`isOut()`), no game and empty slots are worth 0;
+- ties keep the current lineup: a change is listed only when the best lineup
+  projects more in whole cents. Among equal answers it moves as few players
+  as it can - a starter keeps his own slot unless a newcomer needs it, and a
+  starter who only changes slot reads "Move", not "Start".
+
+`lineup-test.mjs` checks 150 seeded random lineups (three slot sets, locks,
+outs, byes, unprojected players, empty slots) against a brute force over every
+legal lineup: same best total, frozen players unmoved, no one in two slots,
+every player in a slot that takes him.
+
+**IR-slot trap.** Sleeper lets a player sit in the IR slot only while he
+carries a tag the league allows there: IR always, and Out, Doubtful, Sus, NA,
+COV and DNR when the league's `reserve_allow_*` flag is 1. When the tag
+clears and he is still in the slot, Sleeper blocks every lineup move, add and
+drop for the team until he is moved, and he cannot be moved once his own game
+kicks off. In week 10 of 2026 that froze the owner's lineup for a Sunday
+(gridiron ADR-0002). The popover's first line, and the header button, name any
+such player with the deadline: the first kickoff still to come among the
+roster's players. The tag is the live one on the projection row; a player with
+no row is flagged as "a tag that could not be read", never assumed allowed.
+
+Known limit: a tag outside that list (PUP, say) is flagged even if the league
+allows it, because no flag for it has been seen.
+
 ### Matchup preview
 
 **Status: in the header, built and tested offline; not yet seen against a real
