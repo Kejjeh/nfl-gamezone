@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, usage-spike and FAAB tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, usage-spike, FAAB, trade-finder, Worker pure-logic and drift-check tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -111,3 +111,23 @@ jobs:
       # off the raw rows independently of js/faab.js.
       - name: FAAB bid guide tests (offline)
         run: node tools/faab-test.mjs
+
+      # Offline: small leagues worked by hand (overlapping flex slots, a
+      # 2-for-1 that frees a roster spot), plus 40 seeded random leagues that
+      # must give the same trades with the search's pruning on and off.
+      - name: Trade finder tests (offline)
+        run: node tools/trades-test.mjs
+
+      # Offline: the Worker's pure halves - the lineup-lock reminder's best fix
+      # (bench swap or free agent, never an illegal or unchecked one) and the
+      # calendar feed, checked against RFC 5545 by a validator of its own.
+      # The rest of the Worker suite needs live ESPN, so it stays out of CI.
+      - name: Worker lineup-fix and calendar tests (offline)
+        run: node tools/worker-pure-test.mjs
+
+      # Offline: the daily upstream-drift workflow's judgement - which weeks
+      # are settled, which live failures are the documented ones, and when the
+      # one drift issue is opened, commented on or closed. The live run itself
+      # is .github/workflows/upstream-drift.yml and never runs here.
+      - name: Upstream-drift logic tests (offline)
+        run: node tools/drift-test.mjs

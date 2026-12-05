@@ -86,6 +86,18 @@
       </svg>
     </button>
 
+    <!-- gridiron (Kejjeh/gridiron): the pregame decision board - start/sit,
+         pickups, byes ahead. This site watches the games; that one decides
+         the moves. A plain external link, same tab. -->
+    <a class="icon-btn" id="lnk-gridiron" href="https://kejjeh.github.io/gridiron/dashboard_latest.html"
+       rel="noopener" aria-label="gridiron: this week's moves" title="This week's moves (gridiron)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 11l3 3 8-8"></path>
+        <path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"></path>
+      </svg>
+    </a>
+
     <button type="button" class="icon-btn" id="btn-settings" aria-label="Settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -134,6 +146,9 @@
       <button type="button" data-mode="bench" aria-pressed="false">Bench</button>
       <button type="button" data-mode="luck" aria-pressed="false">Luck</button>
       <button type="button" data-mode="trade" aria-pressed="false">Trade</button>
+      <!-- Trades with every other roster that raise both teams' best weekly
+           lineup (js/trades.js); a suggestion opens in Trade. -->
+      <button type="button" data-mode="finder" aria-pressed="false">Find trades</button>
       <!-- How far Sleeper's pre-game projections were from the points scored
            (js/projacc.js, js/projacc-view.js). -->
       <button type="button" data-mode="proj" aria-pressed="false">Proj</button>
@@ -317,6 +332,10 @@
     <button type="button" id="push-test" class="t-action" hidden>
       Send a test alert
     </button>
+    <a id="cal-link" class="t-action" hidden
+       title="Your starters' kickoffs this week, with a reminder before the lineup locks">
+      Subscribe in Calendar
+    </a>
 
     <label>Sleeper</label>
     <div id="set-sleeper" class="diag"></div>
