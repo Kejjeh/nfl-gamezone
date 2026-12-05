@@ -10,6 +10,7 @@ import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
 import * as wp from './winprob.js';
 import * as pv from './preview.js';
+import { bestLineup, reserveTraps } from './lineup.js';
 import { swingBetween, cleanSwings } from './playswing.js';
 import { row as projectionRow } from './projections.js';
 import { settings as leagueRules } from './season.js';
@@ -314,8 +315,38 @@ export function forecast() {
   const slots = s.slotLabels?.length === mine.starters.length ? s.slotLabels : [];
   const holes = canChange ? wp.lineupHoles(mine, slots) : [];
   const ss = canChange ? startSit(mine, theirs, scoring, posFor, gameFor) : null;
+  const best = canChange ? bestFor(mine, scoring, posFor, gameFor) : null;
+  const traps = canChange ? trapsFor(gameFor) : [];
 
-  return { result, phase, top, missing, odd, holes, ss, mine, theirs, canChange };
+  return { result, phase, top, missing, odd, holes, ss, best, traps, mine, theirs, canChange };
+}
+
+// The best lineup by projection (js/lineup.js): locks, unprojected starters
+// and ties handled there. Uses the same bench as start/sit.
+function bestFor(mine, scoring, posFor, gameFor) {
+  const ids = benchIds();
+  if (!ids) return null;
+  const bench = wp.buildSide({ ids, now: 0, scoring, rowFor: projectionRow, posFor, gameFor });
+  return bestLineup({ slots: state.sleeper.slotLabels, mine, bench: bench.starters });
+}
+
+// Players in the IR slot without a tag the league allows there: Sleeper
+// blocks every lineup move until they are moved out (js/lineup.js). The tag is
+// the live one on the projection row; no row reads as "could not read".
+function trapsFor(gameFor) {
+  const s = state.sleeper;
+  const roster = (s.rosters || []).find((r) => r.roster_id === s.myRosterId);
+  if (!roster?.reserve?.length) return [];
+  const entry = (s.matchups || []).find((x) => x.roster_id === s.myRosterId);
+  const everyone = [...(entry?.players || roster.players || []), ...roster.reserve].map(String);
+  const kickoffs = everyone.map((pid) => gameFor(pid)).filter((g) => g && g.state === 'pre').map((g) => g.date);
+  return reserveTraps({
+    reserve: roster.reserve,
+    settings: s.league?.settings,
+    tagFor: (pid) => { const r = projectionRow(pid); return r ? (r.injury ?? null) : undefined; },
+    startedFor: (pid) => { const g = gameFor(pid); return !!g && g.state !== 'pre'; },
+    kickoffs,
+  });
 }
 
 // The bench is this week's roster (the matchup entry's `players`) minus the
@@ -342,6 +373,50 @@ function startSit(mine, theirs, scoring, posFor, gameFor) {
   if (res.error && res.error !== lastSsWarn) console.warn('[start/sit] refused:', res.error);
   lastSsWarn = res.error || '';
   return { ...res, unprojected: bench.unprojected };
+}
+
+/* ---------- best lineup and the IR-slot trap, in the popover ---------- */
+
+function trapText(t) {
+  return `${sleeper.playerName(t.pid)} in IR slot`;
+}
+
+function trapBody(t) {
+  const tag = t.tag === '?' ? 'He has a tag that could not be read'
+    : t.tag ? `He is tagged ${t.tag}` : 'He has no injury tag';
+  if (t.locked) {
+    return `${tag}, which this league does not allow there, and his game has kicked off: `
+      + 'Sleeper blocks every lineup move, add and drop until it ends.';
+  }
+  const when = t.deadline
+    ? new Date(t.deadline).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+    : 'your first kickoff';
+  return `${tag}, which this league does not allow there. Move him to the bench before ${when}, `
+    + 'or Sleeper blocks every lineup move, add and drop.';
+}
+
+function bestHtml(best, name) {
+  if (!best) return '';
+  const out = ['<p class="ss-sub">Best lineup by projection</p>'];
+  if (best.error) {
+    out.push(`<p class="ss-note">Cannot build it: ${escapeHtml(best.error)}.</p>`);
+    return out.join('');
+  }
+  if (!best.changes.length) {
+    out.push('<p class="ss-note">Your lineup is already the best by projection.</p>');
+  } else {
+    out.push(`<ol class="ss-list ss-best">${best.changes.map((c) => `<li>`
+      + `<span class="ss-swap">${c.moved ? 'Move' : 'Start'} <b>${escapeHtml(name(c.pid))}</b>`
+      + `${c.replaces && !c.moved ? ` over ${escapeHtml(name(c.replaces))}` : ''}</span>`
+      + `<span class="ss-slot">${escapeHtml(c.slot)}</span></li>`).join('')}</ol>`);
+    out.push(`<p class="ss-note">+${best.gain.toFixed(1)} projected points `
+      + `(${best.current.toFixed(1)} &rarr; ${best.best.toFixed(1)} in the slots that can still change).</p>`);
+  }
+  const fz = best.frozen.filter((f) => f.why === 'unprojected');
+  if (fz.length) {
+    out.push(`<p class="ss-note">Left in place, no projection: ${fz.map((f) => escapeHtml(name(f.pid))).join(', ')}.</p>`);
+  }
+  return out.join('');
 }
 
 /* ---------- lineup holes: header warning + one notification each ---------- */
@@ -386,13 +461,14 @@ function notifyHoles(holes) {
 let popOpen = false;
 
 function startSitButton(fc) {
-  const n = fc.holes.length;
-  if (!n && !fc.ss) return '';
+  const n = fc.holes.length + (fc.traps?.length || 0);
+  if (!n && !fc.ss && !fc.best) return '';
   // Long label on desktop; on a phone the short one, so the button does not
   // squeeze the team names beside it.
-  const long = n ? `⚠ ${n === 1 ? holeText(fc.holes[0]) : `${n} holes`}` : 'Start/sit';
+  const warnings = [...(fc.traps || []).map(trapText), ...fc.holes.map(holeText)];
+  const long = n ? `⚠ ${n === 1 ? warnings[0] : `${n} holes`}` : 'Start/sit';
   const short = n ? `⚠ ${n}` : '⇄';
-  const title = n ? `${fc.holes.map(holeText).join('; ')}. Open start/sit.`
+  const title = n ? `${warnings.join('; ')}. Open start/sit.`
     : 'Bench swaps, ranked by what each does to your chance to win';
   return `<button type="button" id="mu-ss" class="mu-ss${n ? ' warn' : ''}" aria-expanded="${popOpen}"
     aria-controls="mu-pop" aria-label="${escapeHtml(n ? title : 'Start/sit')}" title="${escapeHtml(title)}">`
@@ -400,7 +476,7 @@ function startSitButton(fc) {
 }
 
 function renderPopover(fc) {
-  const available = !!fc?.result && (!!fc.ss || fc.holes.length > 0);
+  const available = !!fc?.result && (!!fc.ss || !!fc.best || fc.holes.length > 0 || fc.traps?.length > 0);
   if (!available) popOpen = false;
   let pop = document.getElementById('mu-pop');
   if (!popOpen) {
@@ -429,12 +505,19 @@ function popoverHtml(fc) {
   const parts = ['<div class="ss-head"><b>Start / sit</b>'
     + '<button type="button" id="mu-pop-close" aria-label="Close">&times;</button></div>'];
 
+  if (fc.traps?.length) {
+    parts.push(`<ul class="ss-holes">${fc.traps.map((t) => `<li>⚠ <b>${escapeHtml(trapText(t))}</b>. `
+      + `${escapeHtml(trapBody(t))}</li>`).join('')}</ul>`);
+  }
   if (fc.holes.length) {
     parts.push(`<ul class="ss-holes">${fc.holes.map((h) => `<li>⚠ ${escapeHtml(holeText(h))}`
       + `${h.why !== 'empty' && h.slot ? ` <span class="ss-slot">${escapeHtml(h.slot)}</span>` : ''}</li>`).join('')}</ul>`);
   }
 
+  parts.push(bestHtml(fc.best, name));
+
   const ss = fc.ss;
+  parts.push('<p class="ss-sub">One swap at a time</p>');
   if (!ss) {
     parts.push('<p class="ss-note">No bench swaps to weigh.</p>');
   } else if (ss.error) {

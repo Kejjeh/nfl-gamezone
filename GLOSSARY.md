@@ -55,6 +55,12 @@ _Avoid_: active player
 **Hole**:
 A slot that will score nothing while it can still be fixed: empty, a starter tagged out, or a starter with no game.
 
+**Best lineup**:
+The legal lineup that scores the most: by Sleeper's projection for the week in play (the start/sit popover), by points scored for a finished week (Bench).
+
+**IR-slot trap**:
+A player in the IR slot whose tag the league no longer allows there; Sleeper blocks every lineup move until he is moved out. The page warns in start/sit (`js/lineup.js`); the lineup-lock reminder calls the same thing an **IR trap** (`worker/src/lineup.js`).
+
 **Free agent**:
 A player on no roster in the league.
 _Avoid_: waiver player, FA (in prose)
