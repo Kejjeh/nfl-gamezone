@@ -705,6 +705,9 @@ npm test                                        # the same, then tools/worker-li
   `webcal://` link (`push.calendarURL()`) once a league is connected.
 - `worker/dist/gamezone-push.bundle.js` is generated (`node tools/bundle-worker.mjs`);
   never hand-edit it, and check a rebuild with `GZ_WORKER=bundle node tools/worker-live.mjs`.
+  CI (`.github/workflows/bundle-fresh.yml`) rebuilds it on every push and PR and fails if the
+  committed copy differs, so a change to `worker/src/` or any `js/` module it imports (comments
+  included) needs `node tools/bundle-worker.mjs` before it goes green.
 - Secrets: the push Worker's VAPID private key. `tools/vapid-keygen.mjs` writes it to `worker/.vapid-private.json` (gitignored); it belongs only in the Worker as `wrangler secret` `VAPID_PRIVATE_JWK`, and the local file is deleted afterwards (`worker/README.md`). Never commit, print or paste it. The user's Sleeper username lives in browser localStorage (`gamezone:` prefix); never commit one.
 - `.claude/launch.json` is tracked even though `.gitignore` lists it. Leave it.
 - Don't read `docs/screenshot.jpg` (binary).
