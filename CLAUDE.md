@@ -326,7 +326,8 @@ npm test                                        # the same, then tools/worker-li
   when the schedule says `complete` and both teams have rows. Otherwise an
   unplayed game reads as zero allowed and ranks that defence the stingiest.
   Rank 1 = fewest allowed (hardest). The easy/hard thirds in `RATING_CUTS`
-  are a threshold and the owner's call. A team on no week of the schedule is
+  are the owner's decision (issue #34, 2026-12-05); do not change them
+  without asking. A team on no week of the schedule is
   `unknown`, never a bye.
 - **`hidden` does not hide an element a class gives a `display` to.** The
   browser's own `[hidden] { display: none }` loses to any author rule, so
