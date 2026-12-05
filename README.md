@@ -553,6 +553,63 @@ player starts, so the side with more players reads high. The verdict needs a
 counted player on both sides, and it isn't coloured while anyone is left out.
 The view doesn't tell you whether to accept.
 
+### Find trades
+
+**Find trades** searches your roster against every other roster for trades
+that raise *both* teams' best weekly lineup (`js/trades.js`, tested by
+`tools/trades-test.mjs`). The shapes are 1-for-1, 2-for-1 and 1-for-2.
+
+- **Basis.** Season points per game, players with at least **Minimum games**
+  (the same control as Trade). A lineup is `season.optimalLineup()` over those
+  players, before and after, so overlapping flex slots are valued exactly.
+- **Listed** only when both gains are above zero. **Ranked** by the smaller
+  gain (the one the other manager would also take), then the sum, then your
+  gain. Both gains are shown in lineup points per week. The top 30 are listed,
+  with a count of the rest.
+- **Not searched, and named:** players under the minimum, players with no
+  stats row, players with no position, and players on IR or taxi. A
+  season-ending IR stash with a high per-game average would otherwise top the
+  list. All of them still count toward roster size.
+- **Roster spots.** Giving two for one frees a spot. Taking two for one with a
+  full roster means a cut. Roster size is at least the number of starting
+  slots, so the cut is always a bench player. It is named, not priced.
+- **Tapping a row** loads the trade into Trade. Trade's verdict sums per-game
+  points without lineups, so a 2-for-1 can read negative there and positive
+  here. The finder's text says so.
+
+**What it costs.** It was measured on a public 12-team league (rosters of 13 to 15, week 13,
+minimum 3 games). Node 24 timings are the median of 15 runs:
+
+| Slots | Mutual trades | Trades fully valued | Time (pruned) | Time (exhaustive) |
+|---|---|---|---|---|
+| The league's own (QB, FLEX, 2 W/R, 3 W/T, SUPER_FLEX) | 220 | 2,582 of 7,903 | 177 ms | 543 ms |
+| Standard 1QB (QB, 2 RB, 2 WR, TE, FLEX, K, DEF) | 412 | 2,715 of 7,939 | 216 ms | 471 ms |
+
+In both cases the pruned and exhaustive searches return the identical list.
+Two prunes do the work, and both are sound:
+
+1. **Player-level prune.** A player is searched only if he starts for his own
+   team now, or could start for the other team after a trade. He can't start
+   for them if at least `room + 2` of their players at his position score more,
+   where `room` is the number of slots that take his position. After the
+   search, the same rule is applied exactly to each trade, and a trade carrying
+   a throw-in is dropped.
+2. **Monotone bound.** When no player's per-game value is negative, adding a
+   player never lowers a lineup. So a 2-for-1 can help you only if both of its
+   1-for-1 halves do, and a 1-for-2 can help them only if both of theirs do.
+   One negative value anywhere switches this bound off, along with the
+   player-level prune and the throw-in drop. Every slot is filled before
+   points are counted, so taking a player away can push a negative one into
+   an empty slot. A player who starts for nobody can then be what makes a
+   trade work. Such a league is searched exhaustively instead.
+
+The test runs 40 seeded random leagues, a quarter of them with negative
+values, through both searches and requires identical lists. Making either
+prune unsound turns the test red.
+
+The result is cached by season, rosters and minimum games, so the search runs
+once per change and not on every render.
+
 ### Defences: points allowed by position, and the playoff schedule
 
 **Defences** is the last mode in the bar, drawn into the same tool host as Bench, Luck, Trade and Proj. It has two tables:

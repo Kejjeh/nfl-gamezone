@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, Worker pure-logic and drift-check tests
+    name: Syntax check, bets, season, team-defence, win-probability, playoff-odds, league-history, projection-accuracy, points-allowed, box-score scoring, player-name, streamers, trade-finder, Worker pure-logic and drift-check tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -99,6 +99,12 @@ jobs:
       # are counted and left out.
       - name: Streamers tests (offline)
         run: node tools/streamers-test.mjs
+
+      # Offline: small leagues worked by hand (overlapping flex slots, a
+      # 2-for-1 that frees a roster spot), plus 40 seeded random leagues that
+      # must give the same trades with the search's pruning on and off.
+      - name: Trade finder tests (offline)
+        run: node tools/trades-test.mjs
 
       # Offline: the Worker's pure halves - the lineup-lock reminder's best fix
       # (bench swap or free agent, never an illegal or unchecked one) and the

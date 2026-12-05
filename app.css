@@ -2208,6 +2208,52 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
 .tr-verdict.is-up { color: var(--mine); }
 .tr-verdict.is-down { color: var(--rz); }
 
+/* Trade finder: one suggestion per row - team and both gains on top, then
+   what you give and what you get, each wrapping on a narrow screen. */
+.fd-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s1) var(--s3);
+  padding: var(--s3) var(--s4);
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  transition: background 0.15s var(--ease);
+}
+.fd-row:hover { background: var(--surface); }
+.fd-team {
+  font-size: var(--t-base);
+  font-weight: 600;
+  color: var(--fg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fd-gain { font-size: var(--t-sm); color: var(--fg-2); text-align: right; white-space: nowrap; }
+.fd-side {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--s3);
+  font-size: var(--t-base);
+  color: var(--fg);
+}
+.fd-lbl {
+  width: 34px;
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.fd-pos { font-family: var(--mono); font-size: var(--t-xs); color: var(--fg-3); }
+.fd-note { grid-column: 1 / -1; font-size: var(--t-xs); color: var(--fg-3); }
+.fd-left { padding: var(--s3) var(--s4); font-size: var(--t-sm); color: var(--fg-3); }
+.fd-left summary { cursor: pointer; color: var(--fg-2); }
+.fd-left p { margin-top: var(--s2); line-height: 1.5; }
+.fd-left strong { color: var(--fg-2); }
+
 /* --- week navigation, in the header --- */
 
 #weeknav {
@@ -2285,7 +2331,7 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
   .pl-table.pl-luck :is(th, td):nth-child(6) { display: table-cell; }
   .pl-table.pl-luck :is(th, td):nth-child(3) { display: none; }
   .cm-row.tr-pick { grid-template-columns: 34px minmax(0, 1fr) 40px auto; }
-  .pl-note, .tr-verdict { padding-inline: var(--s3); }
+  .pl-note, .tr-verdict, .fd-row, .fd-left { padding-inline: var(--s3); }
 
   #weeknav button { width: 30px; height: 30px; }
   #wk-label { min-width: 38px; }
