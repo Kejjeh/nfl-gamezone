@@ -760,10 +760,12 @@ once per change and not on every render.
   gets week 15, and the heading says so. Two-week rounds
   (`playoff_round_type` not 0) are not modelled, and the heading says that
   too.
-- **Points allowed by position.** For all 32 teams, the fantasy points that
-  opposing QBs, RBs, WRs, TEs and kickers scored per game, with a rank from
-  1 to 32 for each. Click a position to sort by it. The search box filters by
-  team.
+- **Points allowed by position.** For all 32 teams, what opposing QBs, RBs,
+  WRs, TEs and kickers scored per game *above what those same players usually
+  score*, shrunk toward the league average, with a rank from 1 to 32 for each
+  (see "Points allowed, adjusted" below). Hovering a cell shows the raw
+  per-game number and its old rank. Click a position to sort by it. The search
+  box filters by team.
 
 **1st allows the fewest points (the hardest matchup); 32nd allows the most
 (the easiest).** "Ranks 32nd against the run" means the same thing. Cells are
@@ -779,6 +781,40 @@ on an NFL team, or a team defence (this table has no rank for defences), is
 listed but has no rating. As measured on 2026-11-30, all 32 teams play in
 each of weeks 15, 16 and 17 of 2026, so no real bye shows there this season.
 The test checks how byes are handled.
+
+#### Points allowed, adjusted (2026-12-06)
+
+Raw points allowed rank a defence partly on the offences it happened to
+meet, and a dozen games is mostly noise. Graded on 2025 (weeks 4-17) and 2026
+(weeks 4-12): each week, the table as it stood was used to predict what the
+next week's opposing players would score against what they usually score.
+Mean squared error per defence-position-game, lower better; "nothing" is
+assuming every defence is average:
+
+| | n | nothing | raw (old) | adjusted (now) |
+|---|---|---|---|---|
+| QB | 671 | 76.6 | 79.0 | **75.6** |
+| RB | 678 | 106.9 | 116.1 | 107.3 |
+| WR | 678 | 136.6 | 150.0 | **135.7** |
+| TE | 678 | 53.0 | 58.8 | 53.5 |
+| K | 648 | 23.5 | 26.1 | 23.6 |
+
+The raw table was worse than knowing nothing at every position. Now each
+defence is judged on its points allowed minus what the same players scored in
+their *other* games (leave-one-out, so a game is never its own yardstick),
+and that excess is shrunk toward the league by empirical Bayes, the same
+method as playoff odds' `pool()`: the share kept is `tau² / (tau² + sigma² /
+games)`, where `tau` is the spread between defences once game-to-game noise
+`sigma` is taken off (`adjustAllowed()` in `js/defvpos.js`). Where `tau` is 0
+no defence measurably differs, and that position is **not ranked** rather
+than ranked on noise: in 2026 through week 12 that is RB (sigma 9.5) and K;
+QB `tau` 1.9, TE 2.1, WR 1.0.
+
+Be honest about the size: the thirds still separate by under two points a
+game. A player facing a defence in the easy third scored 0.9 above his usual
+the next week, one in the hard third 0.8 below (raw ranks: 1.2 and -0.6). The
+rating says which way a matchup leans, not that it decides a start. The
+thirds themselves are unchanged (`RATING_CUTS`, the owner's call).
 
 #### Where the opponent comes from (measured 2026-11-30, weeks 1–12)
 

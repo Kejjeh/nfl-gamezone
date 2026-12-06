@@ -41,13 +41,19 @@ const r2 = (v) => Math.round(v * 100) / 100;
 // and these averages. The `position[]` query filter matches on
 // fantasy_positions and so still returns a few FB and two-way DB rows; those
 // are counted in `otherPos` rather than vanishing.
+//
+// Each row also carries the player id and whether he played (an offensive
+// snap or any points: 36% of stats rows are a player who did not), which the
+// opponent adjustment below needs to know what he usually scores.
 export function reduceWeek(raw, set) {
   const out = { rows: [], otherPos: 0, noTeam: 0 };
   for (const r of Array.isArray(raw) ? raw : []) {
     const pos = r?.player?.position;
     if (!POS.has(pos)) { out.otherPos += 1; continue; }
     if (!r.team || !r.opponent) { out.noTeam += 1; continue; }
-    out.rows.push([pos, r.team, r.opponent, scoreWith(r.stats, set)]);
+    const pts = scoreWith(r.stats, set);
+    const played = Number(r.stats?.off_snp) > 0 || pts !== 0 ? 1 : 0;
+    out.rows.push([pos, r.team, r.opponent, pts, String(r.player_id ?? ''), played]);
   }
   return out;
 }
@@ -96,7 +102,7 @@ export function gameFor(idx, team, week) {
 // zero in a real game rather than a missing week.
 export function buildAllowed({ weeks, schedule, through }) {
   const counts = {
-    weeksLoaded: [], weeksMissing: [], pending: [], noRows: [],
+    weeksLoaded: [], weeksMissing: [], pending: [], noRows: [], counted: [],
     unmatched: 0, unmatchedSample: [], otherPos: 0, noTeam: 0, rows: 0,
   };
   const teams = new Map();
@@ -130,6 +136,7 @@ export function buildAllowed({ weeks, schedule, through }) {
       if (g.status !== 'complete') { counts.pending.push(label); continue; }
       if (!withRows.has(t) || !withRows.has(g.opp)) { counts.noRows.push(label); continue; }
       counted.add(t); counted.add(g.opp);
+      counts.counted.push(label);
       team(t).games += 1;
       team(g.opp).games += 1;
     }
@@ -155,21 +162,112 @@ export function buildAllowed({ weeks, schedule, through }) {
   return { teams, counts };
 }
 
+/* ------------------------------------- adjusted for who it has faced */
+
+// Raw points allowed say as much about the offences a defence happened to
+// meet as about the defence, and with a dozen games most of the spread is
+// noise. Graded on 2025 and 2026 (2026-12-06; README, "Points allowed,
+// adjusted"): ranking on raw per-game points allowed predicted the next
+// week WORSE than assuming every defence is average, at every position.
+//
+// So each defence is judged on what it allowed ABOVE what those same players
+// usually score - each player's average over his other counted games
+// (leave-one-out, so the game being judged is not its own yardstick) - and
+// that excess is shrunk toward the league's by empirical Bayes, the method
+// playoffs.js pool() uses: the share kept is tau^2 / (tau^2 + sigma^2 / n),
+// tau^2 the spread between defences once game-to-game noise sigma^2 / n is
+// taken off. Where the data shows no real spread (tau = 0, as RB and K in
+// 2026 through week 12), every defence is the same and none is ranked:
+// `signal: false`, and the view says so instead of colouring noise.
+//
+// Sets per position e.pos[p].excess (raw mean excess), .value (shrunk),
+// .kept (the share of the raw excess kept), .rawRank (the rank on `avg`,
+// from buildAllowed), and replaces .rank with the rank on `value`. Returns
+// { [pos]: { signal, tau, sigma, grand } }.
+export function adjustAllowed({ teams, weeks, counts }) {
+  const games = counts.counted || [];
+  const isCounted = new Set(games.flatMap((g) => [`${g.week}|${g.home}`, `${g.week}|${g.away}`]));
+  // Every counted game each player played: what he usually scores.
+  const seen = new Map();                 // pid -> [{ week, pts }]
+  for (const [w, wk] of weeks) {
+    for (const r of wk?.rows || []) {
+      const [, t, , pts, pid, played] = r;
+      if (!pid || !played || !isCounted.has(`${w}|${t}`)) continue;
+      let list = seen.get(pid);
+      if (!list) { list = []; seen.set(pid, list); }
+      list.push({ week: w, pts });
+    }
+  }
+  const excess = new Map();               // `${defence}|${pos}` -> [per-game excess]
+  const push = (d, p, v) => {
+    const k = `${d}|${p}`;
+    if (!excess.has(k)) excess.set(k, []);
+    excess.get(k).push(v);
+  };
+  for (const g of games) {
+    const rows = weeks.get(g.week)?.rows || [];
+    for (const [d, off] of [[g.home, g.away], [g.away, g.home]]) {
+      const sum = Object.fromEntries(POSITIONS.map((p) => [p, 0]));
+      for (const [pos, t, opp, pts, pid, played] of rows) {
+        if (t !== off || opp !== d || !played) continue;
+        const others = (seen.get(pid) || []).filter((x) => x.week !== g.week);
+        if (!others.length) continue;     // no other game to compare him with
+        sum[pos] += pts - others.reduce((a, x) => a + x.pts, 0) / others.length;
+      }
+      for (const p of POSITIONS) push(d, p, sum[p]);
+    }
+  }
+
+  const out = {};
+  for (const p of POSITIONS) {
+    const list = [...teams.values()].filter((e) => excess.has(`${e.team}|${p}`));
+    const stat = list.map((e) => {
+      const xs = excess.get(`${e.team}|${p}`);
+      return { e, n: xs.length, m: xs.reduce((a, b) => a + b, 0) / xs.length, xs };
+    });
+    let within = 0, df = 0;
+    for (const t of stat) { for (const x of t.xs) within += (x - t.m) ** 2; df += t.n - 1; }
+    const sigma2 = df > 0 ? within / df : 0;
+    const grand = stat.length ? stat.reduce((a, t) => a + t.m, 0) / stat.length : 0;
+    const between = stat.length > 1 ? stat.reduce((a, t) => a + (t.m - grand) ** 2, 0) / (stat.length - 1) : 0;
+    const noise = stat.length ? stat.reduce((a, t) => a + sigma2 / t.n, 0) / stat.length : 0;
+    const tau2 = Math.max(0, between - noise);
+    const signal = tau2 > 0 && sigma2 > 0;
+    for (const e of teams.values()) {
+      const t = stat.find((x) => x.e === e);
+      const kept = t && signal ? tau2 / (tau2 + sigma2 / t.n) : 0;
+      Object.assign(e.pos[p], {
+        excess: t ? r2(t.m) : null,
+        value: t ? r2(grand + kept * (t.m - grand)) : null,
+        kept: t ? r2(kept) : null,
+        rawRank: e.pos[p].rank,
+      });
+    }
+    out[p] = { signal, tau: r2(Math.sqrt(tau2)), sigma: r2(Math.sqrt(sigma2)), grand: r2(grand) };
+  }
+  rankAllowed(teams, 'value', (p) => out[p].signal);
+  return out;
+}
+
 // Rank 1..N per position, 1 = allows the FEWEST points (the hardest matchup),
 // N = allows the most (the easiest) - the way "ranks 32nd against the run"
 // means the worst run defence. Ties share a rank (1, 2, 2, 4). A team with no
 // counted game has no average and no rank, rather than a zero that would make
 // it the stingiest defence in the league.
-export function rankAllowed(teams) {
+//
+// `by` is the field ranked on ('avg' raw, 'value' adjusted); a position that
+// `ok(p)` refuses gets no ranks at all.
+export function rankAllowed(teams, by = 'avg', ok = () => true) {
   for (const p of POSITIONS) {
-    const list = [...teams.values()].filter((e) => e.pos[p].avg != null)
-      .sort((a, b) => a.pos[p].avg - b.pos[p].avg);
+    const use = ok(p);
+    const list = [...teams.values()].filter((e) => use && e.pos[p][by] != null)
+      .sort((a, b) => a.pos[p][by] - b.pos[p][by]);
     let prev = null, rank = 0;
     list.forEach((e, i) => {
-      if (e.pos[p].avg !== prev) { rank = i + 1; prev = e.pos[p].avg; }
+      if (e.pos[p][by] !== prev) { rank = i + 1; prev = e.pos[p][by]; }
       e.pos[p].rank = rank;
     });
-    for (const e of teams.values()) if (e.pos[p].avg == null) e.pos[p].rank = null;
+    for (const e of teams.values()) if (!use || e.pos[p][by] == null) e.pos[p].rank = null;
   }
   return teams;
 }
@@ -249,7 +347,8 @@ export function playoffSlate({ ids, players, schedule, allowed, weeks }) {
       const d = allowed.teams.get(g.opp);
       const rank = entry.unranked ? null : (d?.pos[pos]?.rank ?? null);
       const avg = entry.unranked ? null : (d?.pos[pos]?.avg ?? null);
-      entry.weeks.push({ week: w, opp: g.opp, home: g.home, rank, avg });
+      const value = entry.unranked ? null : (d?.pos[pos]?.value ?? null);
+      entry.weeks.push({ week: w, opp: g.opp, home: g.home, rank, avg, value });
       entry.played += 1;
       if (rank != null) ranks.push(rank);
     }
