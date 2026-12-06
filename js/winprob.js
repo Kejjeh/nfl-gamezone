@@ -9,7 +9,8 @@
 //
 //   for each starter i on each side
 //     f    = share of his game still to play
-//     mu   = proj * f                     points still to come
+//     mu   = proj * f                     points still to come (a live
+//                                         defence: liveDefenceMu)
 //     sd   = f^(g/2) * (a[pos] + b[pos] * proj)
 //
 //   P(A wins) = Phi( (nowA - nowB + sum muA - sum muB) / (k * sqrt(sum sd^2)) )
@@ -18,7 +19,8 @@
 // rule the matchup strip already follows. This module only ever adds what is
 // still to come.
 import { scoreWith } from './season.js';
-import { CONSTS, OT_FRACTION, OUT_TAGS } from './winprob-consts.js';
+import { TEAM_ALIASES } from './config.js';
+import { CONSTS, OT_FRACTION, OUT_TAGS, PA_LIVE } from './winprob-consts.js';
 
 const QUARTER_SECONDS = 900;
 const REGULATION_SECONDS = 3600;
@@ -159,7 +161,10 @@ export function starterTerms(starter, consts = CONSTS) {
   const a = consts.a[starter?.pos] ?? 0;
   const b = consts.b[starter?.pos] ?? 0;
   const sd = Math.pow(f, consts.g / 2) * (a + b * Math.max(proj, 0));
-  return { mu: proj * f, sd };
+  // A live defence carries its own `mu` (buildSide, liveDefenceMu): proj * f
+  // would count its points-allowed band twice.
+  const mu = f > 0 && Number.isFinite(starter?.mu) ? starter.mu : proj * f;
+  return { mu, sd };
 }
 
 // A side's totals. `now` is passed in, never summed from the starters:
@@ -241,6 +246,62 @@ export function leaderboard(side, other, consts = CONSTS) {
     .sort((x, y) => y.swing - x.swing);
 }
 
+/* ------------------------------------------ a defence in a live game */
+
+const PA_BANDS = [
+  [0, 'pts_allow_0'], [6, 'pts_allow_1_6'], [13, 'pts_allow_7_13'], [20, 'pts_allow_14_20'],
+  [27, 'pts_allow_21_27'], [34, 'pts_allow_28_34'], [Infinity, 'pts_allow_35p'],
+];
+
+// What the league pays a defence that has allowed `pa` points.
+export function allowedBand(pa, scoring) {
+  const n = Math.max(0, Math.round(Number(pa) || 0));
+  for (const [hi, key] of PA_BANDS) if (n <= hi) return Number(scoring?.[key]) || 0;
+  return 0;
+}
+
+const isTeam = (a, b) => {
+  const x = String(a || '').toUpperCase(), y = String(b || '').toUpperCase();
+  return !!x && (x === y || TEAM_ALIASES[x] === y || TEAM_ALIASES[y] === x);
+};
+
+// The score of the team a defence is playing, or null when the game does not
+// name the defence on either side (then nothing is assumed).
+export function opponentScore(game, team) {
+  if (!game?.home || !game?.away) return null;
+  if (isTeam(game.home.abbr, team)) return Number(game.away.score) || 0;
+  if (isTeam(game.away.abbr, team)) return Number(game.home.score) || 0;
+  return null;
+}
+
+// Points still to come for a defence in a live game. Sleeper's live total
+// already holds allowedBand(points allowed so far), so what is left is the
+// rest of the non-band projection plus the expected CHANGE of the band:
+//
+//   mu = projOther * f + E[band(paNow + X)] - band(paNow),  X ~ N(rate f, sd sqrt(f))
+//
+// The opponent's raw score stands in for points allowed (Sleeper takes off
+// the opponent's defensive and return touchdowns): the same approximation the
+// gridiron fit made. Graded on 2025-26: a live defence's points still to come
+// were 3.5 too high mid-game and 7.1 too high early with proj * f; this reads
+// 0.0 and 1.2 (README, "Live win probability").
+export function liveDefenceMu({ stats, scoring, f, paNow, pa = PA_LIVE }) {
+  const other = {};
+  for (const k in stats || {}) if (!k.startsWith('pts_allow')) other[k] = stats[k];
+  const projOther = projectedPoints(other, scoring);
+  const rate = Number(stats?.pts_allow) > 0 ? Number(stats.pts_allow) : pa.rate;
+  const m = rate * f, sdv = pa.sd * Math.sqrt(f);
+  const now = Math.max(0, Math.round(Number(paNow) || 0));
+  // Discretised normal over whole points more, the left tail folded onto 0.
+  let e = 0, total = 0;
+  for (let x = 0; x <= 100; x++) {
+    const w = x === 0 ? phi((0.5 - m) / sdv) : phi((x + 0.5 - m) / sdv) - phi((x - 0.5 - m) / sdv);
+    e += w * allowedBand(now + x, scoring);
+    total += w;
+  }
+  return projOther * f + e / total - allowedBand(now, scoring);
+}
+
 /* ------------------------------------------------- assembling a side */
 
 // One side of a matchup, from Sleeper's lineup ids, ready for pWin(). Every
@@ -257,8 +318,10 @@ export function leaderboard(side, other, consts = CONSTS) {
 //   unprojected  starters with game still to play and no projection row
 //   unknownPos   starters with game still to play whose position the model
 //                has no constants for (they add mean but no spread)
+//   noOpponent   live defences whose game names neither side as theirs, so
+//                their points allowed so far are unknown (they keep proj * f)
 export function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts = CONSTS }) {
-  const starters = [], unprojected = [], unknownPos = [];
+  const starters = [], unprojected = [], unknownPos = [], noOpponent = [];
   for (const raw of ids || []) {
     const pid = raw == null ? '' : String(raw);
     // Sleeper writes an empty lineup slot as "0". It scores nothing.
@@ -280,12 +343,19 @@ export function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts =
     const started = !!game && game.state !== 'pre';
     if (f > 0 && !row) unprojected.push(pid);
     if (f > 0 && !(pos in consts.a)) unknownPos.push(pid);
+    let mu;
+    if (pos === 'DEF' && row && f > 0 && game?.state === 'in') {
+      const paNow = opponentScore(game, pid);
+      if (paNow == null) noOpponent.push(pid);
+      else mu = liveDefenceMu({ stats: row.stats, scoring, f, paNow });
+    }
     // `projected` keeps "no projection row" apart from "projected at zero",
     // and gameState/kickoff are what the matchup preview says about his game.
     starters.push({ pid, pos, proj, f, out, started, tag, noGame: !game,
-      projected: !!row, gameState: game ? game.state : null, kickoff: game?.date ?? null });
+      projected: !!row, gameState: game ? game.state : null, kickoff: game?.date ?? null,
+      ...(mu === undefined ? {} : { mu }) });
   }
-  return { now: Number(now) || 0, starters, unprojected, unknownPos };
+  return { now: Number(now) || 0, starters, unprojected, unknownPos, noOpponent };
 }
 
 /* --------------------------------------------- holes and start/sit swaps */

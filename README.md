@@ -176,6 +176,49 @@ kickoff it is barely better than a coin flip**, because Sleeper's pre-game
 projections are weak in this league; a wider pre-game spread was tried and did
 not help. Label it as a soft estimate rather than adding decimals.
 
+### Graded again on the real games, and the live defence (2026-12-06)
+
+Re-graded the shipped model on this league's 2025 and 2026 regular seasons
+(2026 through week 13), rebuilding each starter's points play by play from
+nflverse at the same checkpoints the fit used: one minute before each kickoff
+slot and 95 minutes after it. 2,076 matchup × checkpoint states; weeks 10-13
+of 2026 came after the fit and had never been seen. Log loss (Brier):
+
+| share still to come | 2025 | 2026 | 2026 weeks 10-13 |
+|---|---|---|---|
+| all | 0.440 (0.148) | 0.409 (0.136) | |
+| late (<25%) | 0.211 | 0.205 | 0.165 |
+| mid (25-60%) | 0.425 | 0.458 | 0.266 |
+| early (60-90%) | 0.587 | 0.456 | 0.309 |
+| pre (>90%) | 0.694 | 0.608 | 0.550 |
+
+Calibrated: in every tenth of stated probability the win rate is within 0.05
+of what was said (e.g. said 0.75, won 0.83 on 145; said 0.97, won 0.99 on
+312). The spread scale `k` stays 1.0: 0.9 reads 0.4241 against 1.0's 0.4244,
+noise. Pre-game is still a coin flip in 2025 (0.694), as the fit said.
+
+**The live defence was counted twice.** Sleeper's live DEF total already
+holds the points-allowed band for the score so far, and the model added
+`proj × f` on top, whose projection includes a band too. Measured as the
+defence's final points minus its points at the checkpoint minus what the
+model said was still to come:
+
+| share of the game left | n | `proj × f` | now |
+|---|---|---|---|
+| more than 2/3 | 31 | -7.14 | +1.18 |
+| 1/3 to 2/3 | 355 | -3.49 | +0.05 |
+| under 1/3 | 149 | +0.07 | +0.49 |
+
+A live defence now expects the rest of its non-band projection plus the
+expected *change* of its band, `liveDefenceMu()` in `js/winprob.js`, with the
+opponent's further points `N(rate × f, 10 × sqrt(f))`: `rate` is Sleeper's own
+projected `pts_allow`, and 10 is the spread measured on all 452 games of the
+two seasons (9.9-10.1 at f = 0.5-0.9). The win probability barely moves
+(2025 log loss 0.440 → 0.437, 2026 0.409 → 0.409) because one slot in ten
+is a defence, but the number it adds is no longer biased. Before kickoff and
+after the final nothing changes. A game that names neither side as the
+defence's team keeps `proj × f` and is listed in `noOpponent`.
+
 ### Two projection keys that are not in the stats vocabulary
 
 The season table scores Sleeper's weekly *stats* files. Projections use a
