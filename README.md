@@ -1509,6 +1509,13 @@ tell whether the board is for the league connected here. It also fails loud:
 - a feed with an unknown schema or a missing list shows no badge, and the
   tooltip says it could not be read, never that there is nothing to do.
 
+**Its alerts reach the phone too.** With phone alerts on, Settings ->
+"gridiron alerts" sends each new alert gridiron logs on its public Alerts
+issue to this phone as a push, within about five minutes. The issue stays
+the record of what was sent: the Worker pushes a comment once, only one
+written by gridiron's own job, and never replays the history.
+`worker/README.md`, "gridiron's alerts on this push".
+
 `tools/gridiron-feed-test.mjs` pins all of that offline;
 `tools/upstream-check.mjs` reads the live feed so a schema change on
 gridiron's side turns the daily drift check red.

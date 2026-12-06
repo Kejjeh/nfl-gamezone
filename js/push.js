@@ -107,6 +107,7 @@ export async function enable() {
 
   await post('/subscribe', {
     subscription: sub.toJSON(), bets: state.bets, matchup: matchupRef(), recap: !!state.settings.recapPush,
+    gridironAlerts: !!state.settings.gridironPush,
   });
   sentMatchup = JSON.stringify(matchupRef());
   return sub;
@@ -158,6 +159,26 @@ export async function syncRecap(on) {
   } catch (err) {
     if (/returned 404/.test(String(err?.message))) {
       throw new Error('The deployed sender is older than the recap push: redeploy worker/ first.');
+    }
+    throw err;
+  }
+}
+
+/* --------------------------------------------------- gridiron alerts */
+
+// gridiron's alerts on this phone (Settings -> gridiron alerts): the Worker
+// reads gridiron's "Gridiron alerts" issue and pushes each new comment to the
+// devices that opted in. Same shape as syncRecap().
+export async function syncGridironAlerts(on) {
+  await loadConfig();
+  if (!configured()) throw new Error('Push is not set up yet - see worker/README.md.');
+  const sub = await current();
+  if (!sub) throw new Error('Turn phone alerts on first.');
+  try {
+    await post('/gridiron-alerts', { endpoint: sub.endpoint, on: !!on });
+  } catch (err) {
+    if (/returned 404/.test(String(err?.message))) {
+      throw new Error('The deployed sender is older than gridiron alerts: redeploy worker/ first.');
     }
     throw err;
   }

@@ -703,6 +703,14 @@ function paintRecap(st) {
   if (!row || !btn) return;
   row.hidden = !(st?.subscribed && state.sleeper.leagueId && state.sleeper.myRosterId);
   btn.setAttribute('aria-pressed', String(!!state.settings.recapPush));
+  // gridiron's alerts are not about the connected league, so they need only
+  // phone alerts.
+  const grow = document.getElementById('gridiron-push-row');
+  const gbtn = document.getElementById('gridiron-push-toggle');
+  if (grow && gbtn) {
+    grow.hidden = !st?.subscribed;
+    gbtn.setAttribute('aria-pressed', String(!!state.settings.gridironPush));
+  }
 }
 
 // The calendar link needs only the sender's address and a connected league,
@@ -751,6 +759,26 @@ function wireSettings() {
     }
     btn.disabled = false;
     btn.setAttribute('aria-pressed', String(!!state.settings.recapPush));
+  });
+
+  document.getElementById('gridiron-push-toggle')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const msg = document.getElementById('gridiron-push-msg');
+    const next = !state.settings.gridironPush;
+    btn.disabled = true;
+    try {
+      await push.syncGridironAlerts(next);
+      state.settings.gridironPush = next;
+      saveSettings();
+      if (msg) {
+        msg.textContent = next ? 'On. The next alert gridiron logs reaches this phone within about five minutes.' : '';
+        msg.hidden = !next;
+      }
+    } catch (err) {
+      if (msg) { msg.textContent = String(err.message || err); msg.hidden = false; }
+    }
+    btn.disabled = false;
+    btn.setAttribute('aria-pressed', String(!!state.settings.gridironPush));
   });
 
   document.getElementById('push-toggle')?.addEventListener('click', async (e) => {

@@ -58,6 +58,12 @@ LOCK_LEAD_MIN = "60"
 #   npx wrangler secret put GRIDIRON_TOKEN
 GRIDIRON_DISPATCH = "Kejjeh/gridiron/dashboard-artifact.yml@main"
 
+# gridiron's alerts on web push (src/gridiron-alerts.js): "owner/repo" whose
+# open "Gridiron alerts" issue is read every 5 minutes, or "off". Each new
+# comment by gridiron's job goes to the devices that switched "gridiron
+# alerts" on. Reads only; GRIDIRON_TOKEN is sent when set (the issue is public).
+GRIDIRON_ALERTS = "Kejjeh/gridiron"
+
 # VAPID_SUBJECT is NOT here on purpose. The spec wants a mailto: a push
 # service can reach you at, and this file is committed to a public repo, so
 # it goes in as a secret instead:

@@ -39,6 +39,7 @@ and Sunday Night Football draw on two different days' budgets.
 | Worker requests | 100,000/day | 1,440 cron runs plus a few route calls, plus calendar polls (a few an hour per subscribed calendar) |
 | Subrequests per run | 50 | about 16 on a full slate; 43 at the theoretical worst (5 leagues, 20 live games, a lineup-lock window due with holes to fix) |
 | Lineup fix and IR slot | - | in a due window, 1 rosters fetch per league (the IR slot is checked every window), plus 1 league fetch only for a lineup with a fixable hole or someone in the IR slot, and only if the swing alert has not already cached this week's (`rec.matchup.slots`, `irAllow`). The worst case above already counted both. No extra KV: the record is written that minute anyway |
+| gridiron alerts | - | a look every 5 minutes, every day: 1 KV read and 2 GitHub reads (issue, comments), so 288 reads a day. A write only when a new comment was pushed or the read's outcome changed (an outage costs one write, not one a look) |
 | Calendar feed | - | **no KV at all**; 3 fetches (scoreboard, matchups, projections) per cache miss, at most one miss per 30 minutes per calendar URL per Cloudflare location |
 
 Two things keep it there, and both are load-bearing:
@@ -447,18 +448,59 @@ and put it again.
 3. `node tools/gridiron-test.mjs` covers the schedule, the request and the
    replies offline.
 
+## gridiron's alerts on this push
+
+gridiron already decides its alerts (a lead back's role at risk, a role
+opening, a workload collapse, a free handcuff, a trending free agent, injury
+news) and posts each new batch as one comment on its public "Gridiron alerts"
+issue, which is its ledger: gridiron posts a key only if no earlier comment
+carries it. This Worker reads that ledger every 5 minutes (`GRIDIRON_ALERTS`
+in `wrangler.toml`, `src/gridiron-alerts.js`) and pushes each new comment to
+the devices that switched **gridiron alerts** on in Settings. So the phone
+gets one channel, and what it shows is exactly what the issue logged as sent.
+
+- Only comments by gridiron's own job (`github-actions[bot]`) that carry its
+  key marker count. The issue is public; nobody else's comment reaches a phone.
+- The newest comment id pushed is kept in KV (`gridiron-alerts:mark`). A
+  comment is pushed once, and an edited old comment is dropped on its id.
+- The first look after deploying is a baseline: the issue's history is not
+  replayed.
+- A failed read moves nothing, so the next look picks the batch up, and a push
+  for a comment found more than an hour late says how late. An ESPN scoreboard
+  outage skips the look too (the tick stops early); the comments wait in the
+  ledger.
+- `GRIDIRON_TOKEN` is sent when set, which lifts GitHub's anonymous limit of
+  60 reads an hour per address. If GitHub refuses it for reading, the read is
+  retried anonymously.
+
+To make this the only channel, delete gridiron's `GRIDIRON_NTFY_TOPIC`
+Actions secret (gridiron then stops pushing ntfy) and, if you watch the
+Alerts issue on GitHub mobile, unwatch it. The issue keeps being written
+either way; it is the record.
+
+### Checking it
+
+1. After deploying, `/health` shows `"gridironAlerts":{"on":true,"repo":"Kejjeh/gridiron","everyMin":5,...}`.
+2. Within 5 minutes its `mark` appears with `issue` and `since` (the
+   baseline). `lastError` names a failed read.
+3. In Settings on the phone, turn on **gridiron alerts**. The next comment
+   gridiron posts arrives within about 5 minutes; to force one, dispatch
+   gridiron's workflow with `alert_test`.
+4. `node tools/gridiron-alerts-test.mjs` covers all of the above offline.
+
 ## Routes
 
 | | |
 |---|---|
 | `POST /subscribe` | `{subscription, bets}` — store a new subscription |
 | `POST /recap` | `{endpoint, on}` - opt this device in or out of the weekly recap push (`on` must be a boolean). Off by default; turning it off keeps the last week sent |
+| `POST /gridiron-alerts` | `{endpoint, on}` - opt this device in or out of gridiron's alerts (`on` must be a boolean). Off by default |
 | `POST /bets` | `{endpoint, bets}` — the site calls this whenever bets change |
 | `POST /matchup` | `{endpoint, matchup}` - which Sleeper matchup (`{leagueId, rosterId}`, or `null` to unlink) this device follows for swing alerts |
 | `POST /test` | `{endpoint}` - send one alert now, to a subscription already stored. With a matchup linked it also runs the swing chain (Sleeper, projections, model) and puts the live number in the notification and in the reply's `matchup` field, without moving the swing baseline; and runs the lineup-lock check against every starter whose game has not started, putting the result in the notification (`Lineup: ...`) and the reply's `lineup` field - with the same best fix the cron would send, or `(No fix: <why>)` - without marking any window as reminded |
 | `POST /pending` | `{endpoint}` — the service worker fetches, and clears, the message |
 | `POST /unsubscribe` | `{endpoint}` |
-| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not; the weekly recap's days, time zone and look interval; gridiron's trigger, its moments and the last dispatch's outcome (never the token) |
+| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not; the weekly recap's days, time zone and look interval; gridiron's trigger, its moments and the last dispatch's outcome (never the token); gridiron's alerts: the ledger, the look interval and the mark (last comment pushed, last read failure) |
 | `GET /calendar.ics` | `?league=<id>&roster=<n>` - this week's kickoffs for that roster's starters, as iCalendar. No KV |
 
 A `404`/`410` from the push service means the subscription is dead, and it is
