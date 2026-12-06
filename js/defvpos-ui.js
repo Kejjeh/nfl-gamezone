@@ -151,7 +151,12 @@ const ord = (n) => {
   return `${n}${s}`;
 };
 
-const signed = (v) => (v == null ? '·' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`);
+// Signed to one decimal; anything that rounds to 0.0 reads 0.0, never -0.0.
+const signed = (v) => {
+  if (v == null) return '·';
+  const t = Math.abs(v).toFixed(1);
+  return t === '0.0' ? '0.0' : `${v > 0 ? '+' : '−'}${t}`;
+};
 
 function rankedCount(teams) {
   const out = {};
