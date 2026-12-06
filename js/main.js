@@ -17,6 +17,7 @@ import * as season from './season.js';
 import * as bets from './bets.js';
 import * as betsUI from './bets-ui.js';
 import * as push from './push.js';
+import * as gridironFeed from './gridiron-feed-ui.js';
 import { createPoller } from './poller.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -808,6 +809,7 @@ function wireSettings() {
     state.settings[key] = next;
     saveSettings();
     renderToggles();
+    if (key === 'gridiron') gridironFeed.apply();
     if (key === 'classic') {
       applyLook();
       // Moves the filter between header and chip row. Not part of
@@ -910,6 +912,7 @@ async function boot() {
   loadSettings();
   applyLook();
   parseUrl();
+  gridironFeed.apply();
   feed.wire();
   rail.wire();
   wireSetup();

@@ -25,6 +25,7 @@ import { parseTrending, TRENDING_PATH } from '../js/season.js';
 import { SEASON, ESPN_SITE, ESPN_CORE, SLEEPER } from '../js/config.js';
 import { readFileSync } from 'node:fs';
 import { compareToSource } from './pwin-source.mjs';
+import { readFeed as readGridironFeed, FEED_URL as GRIDIRON_FEED_URL, SCHEMA as GRIDIRON_SCHEMA } from '../js/gridiron-feed.js';
 
 const SL = 'https://api.sleeper.app';
 const args = new Set(process.argv.slice(2));
@@ -450,6 +451,26 @@ const GRIDIRON_PWIN = 'https://raw.githubusercontent.com/Kejjeh/gridiron/main/da
     const mine = JSON.parse(readFileSync(new URL('../docs/live_pwin_v1.json', import.meta.url), 'utf8'));
     const diff = compareToSource(live, mine);
     need(ep, 'version, a, b, g, k equal docs/live_pwin_v1.json', diff.length === 0, diff.join('; '));
+  }
+}
+
+// gridiron's public feed (js/gridiron-feed.js), read by the header button
+// when Settings -> "gridiron's board" is on. readFeed() refuses a shape it
+// cannot read; this is where a schema change on gridiron's side turns red
+// before a user sees the button go grey.
+{
+  const ep = 'gridiron gamezone.json';
+  const live = await get(ep, GRIDIRON_FEED_URL);
+  if (live) {
+    let feed = null, err = '';
+    try { feed = readGridironFeed(live, Date.now()); } catch (e) { err = e.message; }
+    need(ep, `schema ${GRIDIRON_SCHEMA}, generated, week, actions[], ir_traps[]`, !!feed, err);
+    const acts = Array.isArray(live.actions) ? live.actions : [];
+    need(ep, 'actions[].status, urgency, title are strings',
+      acts.every((a) => a && typeof a.status === 'string' && typeof a.urgency === 'string' && typeof a.title === 'string'));
+    const traps = Array.isArray(live.ir_traps) ? live.ir_traps : [];
+    need(ep, 'ir_traps[].name, text are strings',
+      traps.every((t) => t && typeof t.name === 'string' && typeof t.text === 'string'));
   }
 }
 

@@ -110,7 +110,9 @@ export const state = {
   // classic: the pre-2026-11-30 look. Off means the new look (app-v2.css);
   // index.html reads it before first paint so the page never flashes.
   // recapPush: the opt-in weekly recap push (push.syncRecap); off until chosen.
-  settings: { sound: true, visual: true, notify: false, classic: false, recapPush: false },
+  // gridiron: the opt-in count from gridiron's public feed on its header button
+  // (gridiron-feed-ui.js); off until chosen.
+  settings: { sound: true, visual: true, notify: false, classic: false, recapPush: false, gridiron: false },
 
   primed: false,           // suppress alerts until the backlog is ingested
   status: { scoreboard: null, plays: null, sleeper: null, lastUpdate: 0, errors: 0 },

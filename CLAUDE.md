@@ -41,6 +41,7 @@ node tools/ros-test.mjs                         # rest-of-season value: horizon,
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
 node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed
 node tools/gridiron-test.mjs                    # Worker's gridiron build trigger (schedule, request, replies); offline. expect: 55 passed, 0 failed
+node tools/gridiron-feed-test.mjs               # gridiron's gamezone.json on the header button (what counts, stale, other week, refusals); offline. expect: 31 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-live.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
@@ -99,6 +100,7 @@ npm test                                        # the same, then tools/worker-li
 | `js/bets-core.js`, `js/bets.js`, `js/bets-ui.js` | bet tracking: pure settlement logic incl. the frozen-settlement record (tested by `tools/bets-test.mjs`), state, UI |
 | `js/push.js` | web-push subscription for the Home Screen app (iOS 16.4+) |
 | `worker/` | `gamezone-push`: Cloudflare Worker (cron + poll + VAPID push), deployed with `wrangler`; see `worker/README.md`. Deploying is the user's call. `src/swing.js` is the matchup swing alert's pure half (thresholds, the push decision, assembling the sides from projection rows); it imports `js/winprob.js` read-only. `src/lineup.js` is the lineup-lock reminder's pure half (kickoff windows, the lead time, who counts as a problem, the words); it imports `isOut` from `js/winprob.js`. `src/fix.js` is the reminder's best fix (bench swap via `eligible()`, free agent via `js/streamers.js`), `src/calendar.js` the `GET /calendar.ics` feed (starters by game, RFC 5545 text); both pure, tested offline by `tools/worker-pure-test.mjs`. `src/gridiron.js` is gridiron's build trigger (when to call its `workflow_dispatch`, the request, what a reply means), tested by `tools/gridiron-test.mjs` |
+| `js/gridiron-feed.js`, `js/gridiron-feed-ui.js` | gridiron's public feed (`kejjeh.github.io/gridiron/gamezone.json`, schema `gridiron.gamezone/1`) on the header's gridiron button: a count of the moves it marks as needed, `IR` for an IR-slot trap, greyed when over `STALE_HOURS`, the titles in the tooltip. Pure part (`readFeed()`, `buttonState()`) tested by `tools/gridiron-feed-test.mjs`; the UI part fetches every 15 min while Settings -> "gridiron's board" is on. Page-only: not in the Worker's `MODULES` |
 | `ios/gamezone-widget.js` | Scriptable lock/home-screen widget (matchup, not a play feed) |
 | `tools/` | `bets-test.mjs`, `worker-live.mjs`, `vapid-keygen.mjs`, widget preview/scenario harnesses |
 | `tools/upstream-check.mjs`, `tools/drift-*.mjs`, `.github/workflows/upstream-drift.yml` | the daily upstream-drift check: field shapes on the live endpoints (`upstream-check`), the runner and its judgement of each live harness (`drift-run`, `drift-lib`, tested offline by `drift-test`), and the one GitHub issue (`drift-issue`, `--dry-run` prints instead of sending) |
@@ -774,6 +776,16 @@ npm test                                        # the same, then tools/worker-li
   return it, and never add a public route that dispatches: the Worker's URL
   is public. The moments come from gridiron issue #45 and are the owner's,
   not constants to tune.
+- **gridiron's feed is opt-in, and its count is gridiron's, never ours.**
+  The feed carries no league id, so the page cannot tell whose board it is:
+  Settings -> "gridiron's board" (`settings.gridiron`, off by default) turns
+  it on. The badge counts only `ACTIONABLE` moves whose urgency is not `INFO`
+  (optional swaps, `CONDITIONAL` claims and `WITHHELD` moves are named as
+  "N more" in the tooltip); an IR trap shows `IR` over any count. A board for
+  a week other than the one shown gets no badge, one older than
+  `STALE_HOURS` (12, the owner's call) is greyed, and a feed `readFeed()`
+  cannot read shows no badge and says so in the tooltip - never "no moves".
+  Nothing here recomputes a move: open the board for the reasons.
 - **`GET /calendar.ics` takes `league` and `roster` in the query string and
   touches no KV.** Both ids are public on Sleeper, so the URL holds no
   secret. It answers 502, `no-store`, on any upstream failure - never an
