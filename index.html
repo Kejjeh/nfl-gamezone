@@ -370,6 +370,21 @@
               aria-pressed="false" aria-label="Weekly recap push"></button>
     </div>
     <div class="t-msg" id="recap-msg" role="status" hidden></div>
+    <!-- gridiron's alerts as phone pushes (worker/src/gridiron-alerts.js):
+         shown once phone alerts are on. -->
+    <div class="toggle" id="gridiron-push-row" hidden>
+      <div>
+        <div class="t-name">gridiron alerts</div>
+        <div class="t-desc">
+          Each new alert gridiron logs on its Alerts issue (a role at risk, a
+          role opening, a free handcuff, injury news), pushed here within
+          about five minutes. Research, never a move.
+        </div>
+      </div>
+      <button type="button" class="switch" id="gridiron-push-toggle"
+              aria-pressed="false" aria-label="gridiron alerts push"></button>
+    </div>
+    <div class="t-msg" id="gridiron-push-msg" role="status" hidden></div>
     <a id="cal-link" class="t-action" hidden
        title="Your starters' kickoffs this week, with a reminder before the lineup locks">
       Subscribe in Calendar

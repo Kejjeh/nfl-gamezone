@@ -25,6 +25,7 @@ import { parseTrending, TRENDING_PATH } from '../js/season.js';
 import { SEASON, ESPN_SITE, ESPN_CORE, SLEEPER } from '../js/config.js';
 import { readFileSync } from 'node:fs';
 import { compareToSource } from './pwin-source.mjs';
+import { pickIssue, issuesRequest, commentsRequest, alertTitles, ALERT_BOT, ALERT_MARKER } from '../worker/src/gridiron-alerts.js';
 import { readFeed as readGridironFeed, FEED_URL as GRIDIRON_FEED_URL, SCHEMA as GRIDIRON_SCHEMA } from '../js/gridiron-feed.js';
 
 const SL = 'https://api.sleeper.app';
@@ -471,6 +472,32 @@ const GRIDIRON_PWIN = 'https://raw.githubusercontent.com/Kejjeh/gridiron/main/da
     const traps = Array.isArray(live.ir_traps) ? live.ir_traps : [];
     need(ep, 'ir_traps[].name, text are strings',
       traps.every((t) => t && typeof t.name === 'string' && typeof t.text === 'string'));
+  }
+}
+
+// gridiron's alert ledger, which the Worker pushes to phones
+// (worker/src/gridiron-alerts.js): the bot's open "Gridiron alerts" issue, and
+// its comments still in the shape alertTitles() reads. Anonymous, as the
+// Worker falls back to.
+{
+  const ep = 'gridiron alerts issue';
+  const cfg = { owner: 'Kejjeh', repo: 'gridiron', token: '' };
+  const rows = await get(ep, issuesRequest(cfg).url);
+  if (rows) {
+    let n = null, err = '';
+    try { n = pickIssue(rows); } catch (e) { err = e.message; }
+    need(ep, `an open "Gridiron alerts" issue by ${ALERT_BOT}`, n != null, err);
+    if (n != null) {
+      const since = new Date(Date.now() - 30 * 86400000).toISOString();
+      const cs = await get('gridiron alerts comments', commentsRequest(cfg, n, since).url);
+      if (Array.isArray(cs)) {
+        const marked = cs.filter((c) => c?.user?.login === ALERT_BOT && ALERT_MARKER.test(String(c.body || '')));
+        const counted = marked.filter((c) => /\*\*\d+ new\*\*/.test(c.body));
+        need('gridiron alerts comments', 'every "N new" comment has "- **title**" bullets',
+          counted.every((c) => alertTitles(c.body).length > 0),
+          `${counted.filter((c) => !alertTitles(c.body).length).length} of ${counted.length} read no title`);
+      }
+    }
   }
 }
 

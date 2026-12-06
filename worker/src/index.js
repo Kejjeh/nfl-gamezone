@@ -31,6 +31,10 @@ import {
   gridironConfig, gridironDue, dispatchRequest, dispatchOutcome,
   GRIDIRON_TZ, GRIDIRON_SLOTS, GAMEDAY_EVERY_MIN,
 } from './gridiron.js';
+import {
+  alertsConfig, alertsSlot, issuesRequest, commentsRequest, pickIssue, newComments,
+  alertMessage, nextMark, readOutcome, ALERTS_EVERY_MIN, ALERT_PAGES,
+} from './gridiron-alerts.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
 const SLEEPER_API = 'https://api.sleeper.app/v1';
@@ -157,6 +161,9 @@ export default {
         // gridiron's build trigger (src/gridiron.js): which workflow, when,
         // and what the last dispatch did. The token itself is never shown.
         gridiron: await gridironHealth(env),
+        // gridiron's alerts on web push (src/gridiron-alerts.js): which
+        // ledger, how often, and the last comment pushed or read failure.
+        gridironAlerts: await alertsHealth(env),
       }, env);
     }
 
@@ -180,6 +187,7 @@ export default {
         swing: null,
         lock: null,
         recap: { on: body.recap === true, sent: null },
+        gridironAlerts: { on: body.gridironAlerts === true },
         updated: Date.now(),
       };
       await saveSubs(env, all);
@@ -217,6 +225,21 @@ export default {
       if (!rec) return json({ error: 'unknown subscription' }, env, 404);
       if (rec.recap?.on !== body.on) {
         rec.recap = { on: body.on, sent: rec.recap?.sent ?? null };
+        rec.updated = Date.now();
+        await saveSubs(env, all);
+      }
+      return json({ ok: true, on: body.on }, env);
+    }
+
+    // gridiron's alerts are opt-in too. Not tied to a league: the ledger is
+    // gridiron's, and gridiron follows one league.
+    if (url.pathname === '/gridiron-alerts') {
+      if (typeof body.on !== 'boolean') return json({ error: 'on must be true or false' }, env, 400);
+      const all = await loadSubs(env);
+      const rec = all[await idFor(body.endpoint || '')];
+      if (!rec) return json({ error: 'unknown subscription' }, env, 404);
+      if (rec.gridironAlerts?.on !== body.on) {
+        rec.gridironAlerts = { on: body.on };
         rec.updated = Date.now();
         await saveSubs(env, all);
       }
@@ -398,14 +421,28 @@ export async function tick(env, at = null) {
   const lockWin = lk.cfg ? dueWindow(kickoffWindows(games), now, lk.cfg.leadMin) : null;
   // Is this a minute to look for a newly booked week? Clock alone, no KV.
   const recapNow = recapSlot(now);
+  // gridiron's alert ledger, every ALERTS_EVERY_MIN minutes (clock first, so
+  // every other minute costs nothing). A look costs one KV read and two
+  // GitHub reads; it writes only when the mark or the outcome changes.
+  const look = await alertsLook(env, now);
+  const alertsNew = look?.comments?.length ? look : null;
+  const extra = { ...(gridiron ? { gridiron } : {}), ...(look ? { alerts: alertsSummary(look) } : {}) };
 
-  // Nothing is moving, nothing is about to lock and no recap is to be looked
-  // for, so nothing can have changed.
-  if (!live.length && !lockWin && !recapNow) return { skipped: 'no live games', ...(gridiron ? { gridiron } : {}) };
+  // Nothing is moving, nothing is about to lock, no recap is to be looked
+  // for and gridiron logged no new alert, so nothing can have changed.
+  if (!live.length && !lockWin && !recapNow && !alertsNew) {
+    if (look) await alertsFinish(env, look, now);
+    return { skipped: 'no live games', ...extra };
+  }
 
   const all = await loadSubs(env);
   const ids = Object.keys(all);
-  if (!ids.length) return { skipped: 'no subscriptions', ...(gridiron ? { gridiron } : {}) };
+  if (!ids.length) {
+    // Nobody to tell: the mark still moves, so a device that subscribes later
+    // is not handed a backlog.
+    if (look) await alertsFinish(env, look, now);
+    return { skipped: 'no subscriptions', ...extra };
+  }
 
   const before = JSON.stringify(all);
   const sending = [];
@@ -443,11 +480,33 @@ export async function tick(env, at = null) {
     }
   }
 
+  // gridiron's alerts: one message per opted-in device for every comment
+  // logged since the last look, merged into anything already going.
+  let alerts = look ? alertsSummary(look) : null;
+  if (alertsNew) {
+    const msg = alertMessage(alertsNew.comments, now);
+    const to = [];
+    if (msg) {
+      for (const [id, rec] of Object.entries(all)) {
+        if (!rec.gridironAlerts?.on) continue;
+        rec.pending = sending.includes(id) && rec.pending
+          ? { ...rec.pending, body: `${rec.pending.body} - ${msg.title}` }
+          : msg;
+        if (!sending.includes(id)) sending.push(id);
+        to.push(id);
+      }
+    }
+    alerts = { ...alerts, push: to.length, title: msg?.title ?? null };
+  }
+
   // One write for every device, and only when a tracked number actually moved.
   // This used to be an unconditional put() per subscription per live minute,
   // which is what emptied the daily write quota.
   const wrote = JSON.stringify(all) !== before;
   if (wrote) await saveSubs(env, all);
+  // The mark moves only now, with the messages stored: a failure before this
+  // line leaves the comments to the next look.
+  if (look) await alertsFinish(env, look, now);
 
   // The message has to be stored before the push goes out: the service worker
   // wakes and immediately asks for it.
@@ -461,7 +520,7 @@ export async function tick(env, at = null) {
   }
   if (dropped) await saveSubs(env, all);
 
-  return { live: live.length, subs: ids.length, wrote, results, swings, lock, recap, gridiron };
+  return { live: live.length, subs: ids.length, wrote, results, swings, lock, recap, gridiron, alerts };
 }
 
 /* ------------------------------------------------- gridiron trigger */
@@ -504,6 +563,80 @@ async function gridironHealth(env) {
     on: true, workflow: g.cfg.spec, tz: GRIDIRON_TZ,
     slots: GRIDIRON_SLOTS.map((s) => `${s.day} ${s.at}`), gamedayEveryMin: GAMEDAY_EVERY_MIN, last,
   };
+}
+
+/* ------------------------------------------------- gridiron alerts */
+
+const ALERTS_MARK_KEY = 'gridiron-alerts:mark';
+
+// One GitHub read, with the token when there is one; a token GitHub refuses
+// for reading falls back to an anonymous read (the issue is public).
+async function ghRead(build, token) {
+  let res = await fetch(...Object.values(build(token)));
+  if (token && [401, 403, 404].includes(res.status)) res = await fetch(...Object.values(build('')));
+  if (!res.ok) {
+    const hint = readOutcome(res.status);
+    throw new Error(`GitHub HTTP ${res.status}${hint ? ` (${hint})` : ''}`);
+  }
+  return res.json();
+}
+
+// Read the ledger. null when the feature is off or this is not a look
+// minute. Never throws: a GitHub failure is recorded and moves nothing.
+async function alertsLook(env, now) {
+  const a = alertsConfig(env);
+  if (!a.cfg || !env.GZ || !alertsSlot(now)) return null;
+  const mark = await read(env, ALERTS_MARK_KEY);
+  try {
+    const issue = pickIssue(await ghRead((t) => issuesRequest(a.cfg, t), a.cfg.token));
+    if (issue == null) return { mark, issue: null, comments: [], error: 'no open "Gridiron alerts" issue by github-actions[bot]' };
+    // The very first look is a baseline: the history is not replayed.
+    if (!mark?.since) return { mark, issue, comments: [], baseline: true };
+    const from = mark.issue === issue ? mark : { lastId: 0, floorAt: mark.since };
+    const rows = [];
+    for (let page = 1; page <= ALERT_PAGES; page++) {
+      const got = await ghRead((t) => commentsRequest(a.cfg, issue, from.since || from.floorAt, page, t), a.cfg.token);
+      if (!Array.isArray(got)) throw new Error('comments: not a list');
+      rows.push(...got);
+      if (got.length < 100) break;
+    }
+    return { mark, issue, comments: newComments(rows, from) };
+  } catch (err) {
+    console.log('gridiron alerts read failed', String(err));
+    return { mark, issue: null, comments: [], error: String(err.message || err).slice(0, 300) };
+  }
+}
+
+function alertsSummary(look) {
+  if (look.error) return { outcome: 'failed', detail: look.error };
+  if (look.baseline) return { outcome: 'baseline', issue: look.issue };
+  return { outcome: 'read', issue: look.issue, new: look.comments.length };
+}
+
+// Write the mark when it moved, or when the outcome changed (so a long outage
+// costs one write, not one a look).
+async function alertsFinish(env, look, now) {
+  const prev = look.mark || null;
+  let mark;
+  if (look.error) {
+    if (prev?.lastError === look.error) return;
+    mark = { ...(prev || {}), lastError: look.error, lastErrorAt: new Date(now).toISOString() };
+  } else {
+    mark = { ...nextMark(prev, look.issue, look.comments, now), lastError: null };
+    if (look.comments.length) mark.lastPushAt = new Date(now).toISOString();
+    else if (prev?.lastPushAt) mark.lastPushAt = prev.lastPushAt;
+    if (prev && JSON.stringify(prev) === JSON.stringify(mark)) return;
+  }
+  try { await env.GZ.put(ALERTS_MARK_KEY, JSON.stringify(mark)); }
+  catch (err) { console.log('could not record gridiron alerts mark', String(err)); }
+}
+
+async function alertsHealth(env) {
+  const a = alertsConfig(env);
+  const mark = env.GZ ? await read(env, ALERTS_MARK_KEY) : null;
+  if (a.off) return { on: false, off: true, mark };
+  if (!a.cfg) return { on: false, invalid: a.invalid, mark };
+  return { on: true, repo: a.cfg.spec, everyMin: ALERTS_EVERY_MIN, token: !!a.cfg.token, mark };
 }
 
 // Bet legs and matchup swings: everything that needs a game in progress.
