@@ -38,7 +38,7 @@ and Sunday Night Football draw on two different days' budgets.
 | KV read | 100,000/day | one per live minute, about 650 |
 | Worker requests | 100,000/day | 1,440 cron runs plus a few route calls, plus calendar polls (a few an hour per subscribed calendar) |
 | Subrequests per run | 50 | about 16 on a full slate; 43 at the theoretical worst (5 leagues, 20 live games, a lineup-lock window due with holes to fix) |
-| Lineup fix | - | in a due window, only for a lineup with a fixable hole: 1 rosters fetch per league, plus 1 league fetch if the swing alert has not already cached this week's (`rec.matchup.slots`). No extra KV: the record is written that minute anyway |
+| Lineup fix and IR slot | - | in a due window, 1 rosters fetch per league (the IR slot is checked every window), plus 1 league fetch only for a lineup with a fixable hole or someone in the IR slot, and only if the swing alert has not already cached this week's (`rec.matchup.slots`, `irAllow`). The worst case above already counted both. No extra KV: the record is written that minute anyway |
 | Calendar feed | - | **no KV at all**; 3 fetches (scoreboard, matchups, projections) per cache miss, at most one miss per 30 minutes per calendar URL per Cloudflare location |
 
 Two things keep it there, and both are load-bearing:
@@ -71,8 +71,9 @@ to do it through the Cloudflare dashboard with no CLI and no API token - which
 is also the brief to hand a browser-driving agent. That route pastes
 `dist/gamezone-push.bundle.js`, the three modules flattened into one file,
 since the dashboard editor takes only one. Regenerate it with
-`node tools/bundle-worker.mjs` after any change to the Worker or to
-`js/bets-core.js`.
+`node tools/bundle-worker.mjs` after any change to the Worker or to a `js/`
+module it imports (the bundler's `MODULES` list), and commit it in the same
+PR as the change, as its own commit; CI fails a PR whose bundle is stale.
 
 **1. Generate the keys.** From the project root:
 
@@ -219,6 +220,19 @@ things stand:
 - **Could not check** - no projection row and not a defence. Named, never
   skipped, so a starter the check cannot see never lets the lineup read as
   clean.
+- **The IR slot**, first, and on its own if nothing else is wrong: a player
+  in the IR slot whose tag the league does not allow there (activated, or
+  upgraded to Questionable). While he is there **Sleeper blocks every lineup
+  move, add and drop** for the team, and he cannot be moved once his own game
+  kicks off. Ported from Kejjeh/gridiron (`gridiron.irslot`, its ADR-0002),
+  after an activated back left in the slot froze that league's lineup for a
+  whole Sunday in week 10 of 2026. The allowed tags are read off the league
+  (`IR` plus every `reserve_allow_<tag>` switch that is 1 - never
+  `reserve_slots`, a count), not listed here. A player in the slot with no
+  projection row, or a league whose settings would not load, is named
+  "could not check", never passed. The slot comes from
+  `/league/<id>/rosters`; if that will not load, the starters' reminder still
+  goes unchanged and `/health`'s `lock.last.ir` reads `not checked: <why>`.
 
 A clean lineup sends nothing. The lead time is `LOCK_LEAD_MIN` in
 `wrangler.toml` - **the owner's call**, default 60, `"off"` to stop them.
@@ -249,7 +263,8 @@ A clean lineup sends nothing. The lead time is `LOCK_LEAD_MIN` in
   `worker-live.mjs` checks the live rows still carry names and bye players.
 - **Cost.** Deciding whether a window is due needs only the scoreboard the
   cron already fetches, so a quiet minute still costs no KV. In a due window:
-  one matchups fetch per linked league plus one projections fetch, once; then
+  one matchups and one rosters fetch per linked league plus one projections
+  fetch, once (and the league, only if someone is in the IR slot); then
   one KV read a minute until kickoff, and the outcome for `/health` written
   only when it changes.
 
@@ -363,17 +378,87 @@ The first tick after subscribing only records where everything stands, so
 switching alerts on mid-afternoon does not immediately announce every leg that
 already hit.
 
+## Weekly recap push
+
+Opt-in, per device (Settings -> **Weekly recap**, shown once phone alerts are
+on and a league is connected). On Tuesday and Wednesday, Eastern time, every
+30 minutes, the Worker reads each opted-in league's `last_scored_leg`. When
+Sleeper has booked a week newer than the last one sent to that device it
+pushes one notification - "Week 13 recap: You beat X 120.40-98.20. Top
+score: Y, 151.30." - and a tap opens the page's Recap view on that week
+(`?recap=13`). Which week and when are `js/recapweek.js`, shared with the
+page and flattened into the bundle.
+
+Cost: nothing on any other minute (the slot is decided from the clock before
+any KV call). On a look, the one KV read every busy tick makes, and one
+Sleeper fetch per opted-in league; a newly booked week costs three more
+(matchups, rosters, users) once. A device is marked sent only after its
+message was built, so a Sleeper outage sends nothing and the next look tries
+again. A week booked after Wednesday is not announced.
+
+The tap: `sw.js` now keeps the `url` the Worker's message carries (only a
+`./?...` link; anything else opens the app as before). With the app already
+open it moves that window there (`navigate()`, or a message `js/push.js`
+acts on).
+
+## gridiron's build trigger
+
+Kejjeh/gridiron rebuilds its decision pages from a GitHub Actions cron meant
+to run every 15 minutes. GitHub ran 15 of those in the week to 2026-12-04,
+about two a day (gridiron issue #45, item 3), and a build takes ~45 s, so the
+trigger was the bottleneck. This Worker already wakes every minute, so it
+calls the workflow's `workflow_dispatch` itself (`src/gridiron.js`):
+
+- Wednesday 03:20 ET (waivers), Friday 16:30 ET (injury designations),
+  Sunday 11:30 ET (inactives);
+- every 15 minutes, on the quarter-hour, from 90 minutes before any kickoff on
+  the scoreboard to 4.5 hours after it - 54 builds on a full Sunday.
+
+Decided from the clock and the scoreboard alone, so a minute that is not one
+of these costs no KV and no subrequest. A dispatch writes one status for
+`/health`. The fixed slots still fire when ESPN is down; game-day builds do
+not. A GitHub failure never stops a bet alert, and the next moment tries
+again. `GRIDIRON_DISPATCH` in `wrangler.toml` names the workflow (or `off`).
+
+**The token.** A fine-grained GitHub token, created by the owner at
+<https://github.com/settings/personal-access-tokens/new>: resource owner
+Kejjeh, *Only select repositories* -> `Kejjeh/gridiron`, repository
+permissions -> **Actions: Read and write** (Metadata read-only is added by
+GitHub), nothing else. Then, from `worker/`:
+
+```
+npx wrangler secret put GRIDIRON_TOKEN
+```
+
+and paste it at wrangler's prompt. It lives only in the Worker: never in a
+file, the repo, a chat or a log. Nothing in the Worker prints it, and
+`/health` shows only whether the trigger is on. When it expires, `/health`'s
+`gridiron.last` reads `HTTP 401 (token rejected or expired)`; make a new one
+and put it again.
+
+### Checking it
+
+1. After deploying, `/health` shows `"gridiron":{"on":true,"workflow":"Kejjeh/gridiron/dashboard-artifact.yml@main",...}`.
+   `"invalid":"GRIDIRON_TOKEN not set ..."` means the secret is missing.
+2. After the next moment, `/health`'s `gridiron.last` reads
+   `{"outcome":"sent","why":"...","at":"..."}`, and gridiron's Actions tab
+   (or `gh run list -R Kejjeh/gridiron --event workflow_dispatch`) shows a run
+   started within a minute of `at`.
+3. `node tools/gridiron-test.mjs` covers the schedule, the request and the
+   replies offline.
+
 ## Routes
 
 | | |
 |---|---|
 | `POST /subscribe` | `{subscription, bets}` — store a new subscription |
+| `POST /recap` | `{endpoint, on}` - opt this device in or out of the weekly recap push (`on` must be a boolean). Off by default; turning it off keeps the last week sent |
 | `POST /bets` | `{endpoint, bets}` — the site calls this whenever bets change |
 | `POST /matchup` | `{endpoint, matchup}` - which Sleeper matchup (`{leagueId, rosterId}`, or `null` to unlink) this device follows for swing alerts |
 | `POST /test` | `{endpoint}` - send one alert now, to a subscription already stored. With a matchup linked it also runs the swing chain (Sleeper, projections, model) and puts the live number in the notification and in the reply's `matchup` field, without moving the swing baseline; and runs the lineup-lock check against every starter whose game has not started, putting the result in the notification (`Lineup: ...`) and the reply's `lineup` field - with the same best fix the cron would send, or `(No fix: <why>)` - without marking any window as reminded |
 | `POST /pending` | `{endpoint}` — the service worker fetches, and clears, the message |
 | `POST /unsubscribe` | `{endpoint}` |
-| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not |
+| `GET /health` | whether the secrets are set; the swing thresholds; the lineup-lock lead time and the last check's outcome, with `fix` saying whether a fix was suggested or why not; the weekly recap's days, time zone and look interval; gridiron's trigger, its moments and the last dispatch's outcome (never the token) |
 | `GET /calendar.ics` | `?league=<id>&roster=<n>` - this week's kickoffs for that roster's starters, as iCalendar. No KV |
 
 A `404`/`410` from the push service means the subscription is dead, and it is
@@ -449,6 +534,27 @@ something only an iPhone can tell you.
    `"last":{"outcome":"sent",...}` or `"clean"` for that window. To see one
    without waiting for a real injury, leave a slot empty before a window
    and watch the phone an hour before kickoff.
+4. The IR slot: Send a test alert's reply carries `irTraps` (empty when the
+   slot is legal), and its text starts `IR slot: ...` when it is not. With
+   someone in the slot `/health`'s `lock.last` has no `ir` key after a
+   window; `"ir":"not checked: ..."` means the rosters or league did not
+   load. An old Worker has no `irTraps` in the reply at all.
+
+### And the weekly recap
+
+The Worker now also imports `js/recapweek.js` (listed in
+`tools/bundle-worker.mjs`). `node tools/recapweek-test.mjs` and
+`GZ_WORKER=bundle node tools/recapweek-test.mjs` test the route and the tick
+offline.
+
+1. After deploying: `/health` shows `"recap":{"days":["Tue","Wed"],"tz":"America/New_York","everyMin":30}`.
+2. Let Pages publish the new `sw.js` and `js/push.js`; open the Home Screen
+   app once so the new service worker takes over. Settings -> **Weekly
+   recap** -> on. An old Worker answers that it needs redeploying.
+3. The first push arrives at the first Tuesday or Wednesday half-hour after
+   Sleeper books the week. Tapping it should open the Recap view on that
+   week, from a closed app and from an open one. Only the phone can show
+   either.
 
 ### And the best fix, and the calendar
 

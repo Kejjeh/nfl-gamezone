@@ -247,9 +247,25 @@ const shownWeek = () => state.weekOverride || state.week || null;
 let switching = false;
 
 function renderWeekNav() {
-  const label = $('#wk-label');
   const w = shownWeek();
-  if (label) label.textContent = w ? `Wk ${w}` : ' ';
+  const live = state.week || null;
+  const sel = $('#wk-select');
+  if (sel) {
+    // Rebuilt only when the selected or live week changes, so an open list is
+    // not swapped out from under the pointer by an unrelated re-render.
+    const key = `${w}|${live}`;
+    if (sel.dataset.key !== key) {
+      sel.dataset.key = key;
+      const opts = [];
+      if (!w) opts.push('<option value="" selected>\u00a0</option>');
+      for (let i = WEEK_MIN; i <= WEEK_MAX; i++) {
+        const now = i === live ? ' \u00b7 now' : '';
+        opts.push(`<option value="${i}"${i === w ? ' selected' : ''}>Wk ${i}${now}</option>`);
+      }
+      sel.innerHTML = opts.join('');
+    }
+    sel.disabled = !w || switching;
+  }
 
   const prev = $('#wk-prev');
   const next = $('#wk-next');
@@ -312,6 +328,10 @@ function wireViews() {
   });
   $('#wk-prev')?.addEventListener('click', () => goToWeek((shownWeek() || 1) - 1));
   $('#wk-next')?.addEventListener('click', () => goToWeek((shownWeek() || 1) + 1));
+  $('#wk-select')?.addEventListener('change', (e) => {
+    const w = Number(e.target.value);
+    if (w) goToWeek(w);
+  });
 }
 
 /* ---------- Sleeper ---------- */
@@ -670,7 +690,18 @@ async function paintPush() {
   // Only offer the test once there is somewhere to send it.
   const test = document.getElementById('push-test');
   if (test) test.hidden = !st.subscribed;
+  paintRecap(st);
   paintCalendar();
+}
+
+// The weekly recap switch: only once phone alerts are on and a league is
+// connected, because the push is about that league's booked week.
+function paintRecap(st) {
+  const row = document.getElementById('recap-row');
+  const btn = document.getElementById('recap-toggle');
+  if (!row || !btn) return;
+  row.hidden = !(st?.subscribed && state.sleeper.leagueId && state.sleeper.myRosterId);
+  btn.setAttribute('aria-pressed', String(!!state.settings.recapPush));
 }
 
 // The calendar link needs only the sender's address and a connected league,
@@ -701,6 +732,26 @@ function wireSettings() {
     btn.disabled = false;
   });
 
+  document.getElementById('recap-toggle')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const msg = document.getElementById('recap-msg');
+    const next = !state.settings.recapPush;
+    btn.disabled = true;
+    try {
+      await push.syncRecap(next);
+      state.settings.recapPush = next;
+      saveSettings();
+      if (msg) {
+        msg.textContent = next ? 'On. The next booked week arrives on Tuesday or Wednesday.' : '';
+        msg.hidden = !next;
+      }
+    } catch (err) {
+      if (msg) { msg.textContent = String(err.message || err); msg.hidden = false; }
+    }
+    btn.disabled = false;
+    btn.setAttribute('aria-pressed', String(!!state.settings.recapPush));
+  });
+
   document.getElementById('push-toggle')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const on = btn.getAttribute('aria-pressed') === 'true';
@@ -721,6 +772,7 @@ function wireSettings() {
     renderSleeperInfo();
     renderDiag();
     paintCalendar();
+    push.status().then(paintRecap).catch(() => {});
     $('#settings').hidden = false;
   });
   $('#set-close').addEventListener('click', () => { $('#settings').hidden = true; });

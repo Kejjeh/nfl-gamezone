@@ -8,14 +8,15 @@
 // recomputed number, and the record built from them is checked against the
 // record Sleeper itself carries on each roster before anything is simulated.
 //
-// Three choices in here are the owner's to make and are stated in the UI
-// caption rather than decided quietly (DEFAULTS below):
+// Four modelling choices, decided by the owner on 2026-12-05 (issue #9) and
+// stated in the UI caption (DEFAULTS below):
 //   - the score distribution: normal from the team's mean and SD
 //   - the tiebreak: points for, which is what Sleeper's brackets show
-//   - the number of simulations
-// A fourth follows from the data: a week counts as played only once Sleeper
-// has booked it (`settings.last_scored_leg`); the week in progress is
-// simulated whole, its partial points ignored.
+//   - the number of simulations: 10,000
+//   - the week in progress: a week counts as played only once Sleeper has
+//     booked it (`settings.last_scored_leg`); until then it is simulated
+//     whole, its partial points ignored.
+// Change none of them without asking the owner again.
 //
 // Measured 2026-11-30 on four public 2026 leagues (10, 12, 12 with a median
 // game, 14 teams; 48 teams, weeks 1-11): the W/L/T and points for rebuilt
@@ -174,7 +175,51 @@ export function buildSeason(format, matchupsByWeek, rosters) {
     const thin = [...teams.values()].filter((t) => !(t.scores.length >= 2 && Number.isFinite(t.sd)));
     if (thin.length) throw new Error(`fewer than two booked weeks for roster ${thin.map((t) => t.id).join(', ')}, so no spread to draw from`);
   }
-  return { teams, remaining };
+  return { teams, remaining, pooled: remaining.length ? pool(teams) : null };
+}
+
+// What the simulation draws from, as opposed to what each team has scored.
+//
+// A team's own average over a few weeks is its level plus luck: after six
+// weeks at a weekly SD of ~23 it is off by ~9 points from sampling alone,
+// about the size of the real gap between typical teams. Drawing from it as
+// if it were exact reads a hot start as a strong team and makes the odds too
+// sure. So, with every team on the same number of booked weeks n:
+//
+//   spread   one pooled weekly SD for the league (the mean of the teams'
+//            variances); a six-week SD of one team is itself ~30% off
+//   level    each average pulled toward the league average by
+//            B = tau^2 / (tau^2 + sigma^2 / n), tau^2 being the spread of
+//            the averages less what luck alone puts there (method of
+//            moments, floored at 0) - empirical Bayes
+//   doubt    what is left unknown about each level, sqrt(B * sigma^2 / n),
+//            drawn once per simulation, so it reaches the odds
+//
+// Measured on simulated 12-team leagues (300 per setting, true-strength SD
+// 6, 9 and 12, weekly SD 23; the audit's stats-audit/sim.mjs): log loss on
+// who made the playoffs fell at every cut week and every setting - by 0.11
+// to 0.18 at week 4, 0.04 to 0.07 at week 6, ~0.01 at week 10. B runs from
+// ~0.4 early in a season to ~0.8 by week 12, so it matters most early.
+export function pool(teams) {
+  const list = [...teams.values()];
+  const n = list[0]?.scores.length ?? 0;
+  if (list.some((t) => t.scores.length !== n)) {
+    throw new Error('teams have different numbers of booked weeks, so their averages cannot be pooled');
+  }
+  const k = list.length;
+  const sigma2 = list.reduce((a, t) => a + t.sd ** 2, 0) / k;
+  const grand = list.reduce((a, t) => a + t.mean, 0) / k;
+  const between = k > 1 ? list.reduce((a, t) => a + (t.mean - grand) ** 2, 0) / (k - 1) : 0;
+  const tau2 = Math.max(0, between - sigma2 / n);
+  const B = tau2 + sigma2 / n > 0 ? tau2 / (tau2 + sigma2 / n) : 0;
+  const sd = Math.sqrt(sigma2);
+  const levelSd = Math.sqrt(B * sigma2 / n);
+  for (const t of list) {
+    t.drawMean = grand + B * (t.mean - grand);
+    t.drawSd = sd;
+    t.levelSd = levelSd;
+  }
+  return { n, grand, sd, tau: Math.sqrt(tau2), weight: B, levelSd };
 }
 
 /* ---------- percentages ---------- */
@@ -229,12 +274,17 @@ export function simulate(format, season, { sims = DEFAULTS.sims, seed = DEFAULTS
   if (format.playoffTeams > n) throw new Error(`${format.playoffTeams} playoff teams in a ${n}-team league`);
   const index = new Map(base.map((t, i) => [t.id, i]));
   const make = new Array(n).fill(0), bye = new Array(n).fill(0), top = new Array(n).fill(0);
-  const score = new Float64Array(n);
+  const score = new Float64Array(n), level = new Float64Array(n);
+  if (season.remaining.length && !base.every((t) => Number.isFinite(t.drawMean) && Number.isFinite(t.drawSd))) {
+    throw new Error('the season has not been pooled (buildSeason does it), so there is nothing to draw from');
+  }
 
   for (let s = 0; s < sims; s++) {
     const cur = base.map((t) => ({ id: t.id, w: t.w, l: t.l, t: t.t, pf: t.pf }));
+    // Each team's level for this simulation (see pool()), then its weeks.
+    for (let i = 0; i < n; i++) level[i] = base[i].drawMean + base[i].levelSd * normal(rand);
     for (const { pairs } of season.remaining) {
-      for (let i = 0; i < n; i++) score[i] = base[i].mean + base[i].sd * normal(rand);
+      for (let i = 0; i < n; i++) score[i] = level[i] + base[i].drawSd * normal(rand);
       for (const [a, b] of pairs) {
         const ia = index.get(a), ib = index.get(b);
         const r = result(score[ia], score[ib]);
@@ -259,7 +309,7 @@ export function simulate(format, season, { sims = DEFAULTS.sims, seed = DEFAULTS
   // Listed in today's standings order, so the table reads as the standings
   // with odds beside them rather than re-sorted by a number that moves.
   const byId = new Map(base.map((t, i) => [t.id, {
-    id: t.id, w: t.w, l: t.l, t: t.t, pf: t.pf, mean: t.mean, sd: t.sd,
+    id: t.id, w: t.w, l: t.l, t: t.t, pf: t.pf, mean: t.mean, sd: t.sd, drawMean: t.drawMean ?? null,
     make: make[i] / sims,
     bye: format.byes != null && format.byes > 0 ? bye[i] / sims : null,
     top: top[i] / sims,

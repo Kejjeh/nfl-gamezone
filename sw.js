@@ -87,6 +87,10 @@ self.addEventListener('push', (e) => {
     let title = 'GameZone';
     let body = 'Something moved in your bets.';
     let tag = 'gz-bet';
+    // Where a tap goes. Only a same-origin relative link is taken (the weekly
+    // recap sends ./?recap=<week>); anything else opens the app as before.
+    let url = './';
+    const safeUrl = (u) => (typeof u === 'string' && /^\.\/(\?[\w=&%-]*)?$/.test(u) ? u : './');
 
     // If a payload ever does arrive, prefer it.
     try {
@@ -95,6 +99,7 @@ self.addEventListener('push', (e) => {
         title = data.title || title;
         body = data.body || body;
         tag = data.tag || tag;
+        url = safeUrl(data.url);
       } else throw new Error('no payload');
     } catch (err) {
       try {
@@ -108,7 +113,7 @@ self.addEventListener('push', (e) => {
           });
           if (res.ok) {
             const m = await res.json();
-            if (m && m.body) { title = m.title || title; body = m.body; tag = m.tag || tag; }
+            if (m && m.body) { title = m.title || title; body = m.body; tag = m.tag || tag; url = safeUrl(m.url); }
           }
         }
       } catch (err2) {
@@ -123,7 +128,7 @@ self.addEventListener('push', (e) => {
       renotify: true,
       icon: './icons/icon-192.png',
       badge: './icons/icon-192.png',
-      data: { url: './' },
+      data: { url },
     });
   })());
 });
@@ -131,10 +136,21 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   e.waitUntil((async () => {
-    const url = new URL((e.notification.data && e.notification.data.url) || './', self.location.href).href;
+    const target = (e.notification.data && e.notification.data.url) || './';
+    const url = new URL(target, self.registration.scope).href;
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const c of windows) {
-      if (c.url.startsWith(self.location.origin) && 'focus' in c) return c.focus();
+      if (!c.url.startsWith(self.location.origin) || !('focus' in c)) continue;
+      // A plain alert just brings the app forward. One with a link (the
+      // weekly recap) also takes the open window there: navigate() where the
+      // browser allows it, else the page is told and moves itself (push.js).
+      if (target !== './' && c.url !== url) {
+        try {
+          if ('navigate' in c) { const n = await c.navigate(url); if (n) return n.focus(); }
+        } catch (err) { /* not controlled by this worker: fall through */ }
+        c.postMessage({ type: 'gz-open', url });
+      }
+      return c.focus();
     }
     if (self.clients.openWindow) return self.clients.openWindow(url);
   })());

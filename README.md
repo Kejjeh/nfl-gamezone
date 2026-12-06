@@ -95,6 +95,9 @@ linked", the name matcher needs a new case — add it to the index in
 The arrows beside the matchup in the header move the whole dashboard — feed,
 rail, box scores and your matchup — to another week, and rewrite `?week=` so the
 URL can be shared or reloaded. `[` and `]` do the same from the keyboard.
+The week between the arrows is a dropdown: pick any week to jump straight to it
+instead of stepping one at a time. It lists weeks 1-18 and marks the week in
+progress `· now`; like the arrows, it is disabled while a switch is loading.
 
 A switch tears down everything keyed by a game id, because a different week is a
 different set of games and leaving the old plays behind would merge two weeks
@@ -104,7 +107,7 @@ touchdown in it.
 
 `?week=8` still works as a starting point, and `?seasontype=1|2|3` selects pre /
 regular / post season. The regular season is 18 weeks; the playoffs are a
-different `seasontype`, not a week past 18, so the arrows stop there.
+different `seasontype`, not a week past 18, so the arrows and the dropdown stop there.
 
 **The matchup follows the week on screen.** It used to be set from Sleeper's own
 `/state/nfl` `week`, which is the *transaction* week: from Tuesday it has already
@@ -175,6 +178,49 @@ Two things to carry into the UI. It gets genuinely sharp once games are played
 kickoff it is barely better than a coin flip**, because Sleeper's pre-game
 projections are weak in this league; a wider pre-game spread was tried and did
 not help. Label it as a soft estimate rather than adding decimals.
+
+### Graded again on the real games, and the live defence (2026-12-06)
+
+Re-graded the shipped model on this league's 2025 and 2026 regular seasons
+(2026 through week 13), rebuilding each starter's points play by play from
+nflverse at the same checkpoints the fit used: one minute before each kickoff
+slot and 95 minutes after it. 2,076 matchup × checkpoint states; weeks 10-13
+of 2026 came after the fit and had never been seen. Log loss (Brier):
+
+| share still to come | 2025 | 2026 | 2026 weeks 10-13 |
+|---|---|---|---|
+| all | 0.440 (0.148) | 0.409 (0.136) | |
+| late (<25%) | 0.211 | 0.205 | 0.165 |
+| mid (25-60%) | 0.425 | 0.458 | 0.266 |
+| early (60-90%) | 0.587 | 0.456 | 0.309 |
+| pre (>90%) | 0.694 | 0.608 | 0.550 |
+
+Calibrated: in every tenth of stated probability the win rate is within 0.05
+of what was said (e.g. said 0.75, won 0.83 on 145; said 0.97, won 0.99 on
+312). The spread scale `k` stays 1.0: 0.9 reads 0.4241 against 1.0's 0.4244,
+noise. Pre-game is still a coin flip in 2025 (0.694), as the fit said.
+
+**The live defence was counted twice.** Sleeper's live DEF total already
+holds the points-allowed band for the score so far, and the model added
+`proj × f` on top, whose projection includes a band too. Measured as the
+defence's final points minus its points at the checkpoint minus what the
+model said was still to come:
+
+| share of the game left | n | `proj × f` | now |
+|---|---|---|---|
+| more than 2/3 | 31 | -7.14 | +1.18 |
+| 1/3 to 2/3 | 355 | -3.49 | +0.05 |
+| under 1/3 | 149 | +0.07 | +0.49 |
+
+A live defence now expects the rest of its non-band projection plus the
+expected *change* of its band, `liveDefenceMu()` in `js/winprob.js`, with the
+opponent's further points `N(rate × f, 10 × sqrt(f))`: `rate` is Sleeper's own
+projected `pts_allow`, and 10 is the spread measured on all 452 games of the
+two seasons (9.9-10.1 at f = 0.5-0.9). The win probability barely moves
+(2025 log loss 0.440 → 0.437, 2026 0.409 → 0.409) because one slot in ten
+is a defence, but the number it adds is no longer biased. Before kickoff and
+after the final nothing changes. A game that names neither side as the
+defence's team keeps `proj × f` and is listed in `noOpponent`.
 
 ### Two projection keys that are not in the stats vocabulary
 
@@ -260,6 +306,52 @@ Compare mode. Checked in the browser against a synthetic league built from
 real week-12 player ids and projections, at desktop, 375×812 and 812×375; it
 has not been run against a connected league.
 
+### Best lineup and the IR-slot trap
+
+**Status: in the start/sit popover, built and tested offline; not yet seen
+against a real league.** `js/lineup.js`, pure, tested by
+`tools/lineup-test.mjs`. It is a page-only module, so the Worker bundle does
+not change; `winprob.js` is untouched.
+
+**Best lineup.** Above the single swaps, the popover lists the moves that turn
+the lineup into the best one by Sleeper's projection under the league's rules
+(the number the forecast and Streamers already use), and the projected points
+gained. The search is `season.optimalLineup()` - exact, so overlapping flex
+slots cannot fool it - over the slots that can still change. The rules that
+make the answer a lineup Sleeper would take, and a change the projections can
+support, are the ones `Kejjeh/gridiron`'s `lineup.py` settled on, so the two
+never disagree:
+
+- a player whose game has kicked off stays where he is (locked starters keep
+  their slots; locked bench players never come in);
+- a starter with a game and **no projection row** stays where he is and is
+  named: not knowing what he will score is not evidence that the bench is
+  better. A bench player with no projection is never proposed;
+- out (`isOut()`), no game and empty slots are worth 0;
+- ties keep the current lineup: a change is listed only when the best lineup
+  projects more in whole cents. Among equal answers it moves as few players
+  as it can - a starter keeps his own slot unless a newcomer needs it, and a
+  starter who only changes slot reads "Move", not "Start".
+
+`lineup-test.mjs` checks 150 seeded random lineups (three slot sets, locks,
+outs, byes, unprojected players, empty slots) against a brute force over every
+legal lineup: same best total, frozen players unmoved, no one in two slots,
+every player in a slot that takes him.
+
+**IR-slot trap.** Sleeper lets a player sit in the IR slot only while he
+carries a tag the league allows there: IR always, and Out, Doubtful, Sus, NA,
+COV and DNR when the league's `reserve_allow_*` flag is 1. When the tag
+clears and he is still in the slot, Sleeper blocks every lineup move, add and
+drop for the team until he is moved, and he cannot be moved once his own game
+kicks off. In week 10 of 2026 that froze the owner's lineup for a Sunday
+(gridiron ADR-0002). The popover's first line, and the header button, name any
+such player with the deadline: the first kickoff still to come among the
+roster's players. The tag is the live one on the projection row; a player with
+no row is flagged as "a tag that could not be read", never assumed allowed.
+
+Known limit: a tag outside that list (PUP, say) is flagged even if the league
+allows it, because no flag for it has been seen.
+
 ### Matchup preview
 
 **Status: in the header, built and tested offline; not yet seen against a real
@@ -302,8 +394,24 @@ P(first-round bye) and P(finishes first). It is a Monte Carlo of the rest of
 the regular season, built in `js/playoffs.js` and drawn by `js/playoffs-ui.js`.
 
 **Method (the owner's choice).** Each team's score in each remaining week is
-drawn from its own season so far. Projections are not used. The weeks
-already played use Sleeper's `matchups` `points`, never a recomputed number.
+drawn from a normal curve built from the season so far. Projections are not
+used. The weeks already played use Sleeper's `matchups` `points`, never a
+recomputed number.
+
+**Averages are shrunk, the spread is shared (2026-12-05).** A team's own
+average over a few weeks is part luck: after six weeks at a weekly SD of ~23
+it is off by ~9 points, about the real gap between typical teams. Used as
+exact, it reads a hot start as a strong team and the odds come out too sure.
+`pool()` therefore draws each team's level from its average pulled toward
+the league average by B = tau² / (tau² + sigma²/n) (empirical Bayes, tau²
+by method of moments, floored at 0), with the leftover doubt about the level
+drawn once per simulation, and every week from one pooled league SD. On
+simulated 12-team leagues (300 per setting, true-strength SD 6, 9 and 12,
+weekly SD 23) this lowered the log loss on who made the playoffs at every
+cut week and setting: by 0.11-0.18 at week 4, 0.04-0.07 at week 6, ~0.01 at
+week 10. The caption states how far the averages were pulled. A seeded
+60-league replay in `playoffs-test.mjs` keeps the comparison (0.513 vs
+0.669 at week 4).
 
 **What it reads.** It reads `league.settings`, `/rosters` and `/matchups/<w>`
 for every regular-season week, about 16 requests of about 2 KB each. It
@@ -353,15 +461,15 @@ loads when the tab opens and then at most hourly, or when you press Refresh.
   agreed. Otherwise it shows >99% or <1%, never rounded into a clinch. The
   caption also says that 100% is not a mathematical clinch.
 
-### Open choices (issue #9)
+### Modelling choices (issue #9)
 
-The defaults are stated in the tab's caption. Each one is awaiting the
-owner's call, with its measured effect in
-[issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
+The owner chose all four on 2026-12-05, keeping the original defaults. Each
+is stated in the tab's caption, with the measured effect of the alternative
+in [issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
 
-| Choice | Default | Measured effect of the alternative |
+| Choice | Decision | Measured effect of the alternative |
 |---|---|---|
-| Score distribution | normal(mean, SD) of the team's booked weeks | resampling its own scores moves P(playoffs) by up to 5.7 pts |
+| Score distribution | normal: each team's level its booked average shrunk to the league's, one pooled SD (shrinkage added 2026-12-05, owner's yes) | resampling its own scores moves P(playoffs) by up to 5.7 pts |
 | Tiebreak | points for | decides the last spot in 48-65% of simulations |
 | Simulations | 10,000, seeded, 32-72 ms | 100,000 moves any P(playoffs) by at most 0.9 pts |
 | Week in progress | simulated whole until booked | conditioning on points so far would reuse `winprob.js` |
@@ -445,14 +553,41 @@ and your own risk appetite, not a number this code gets to pick for you. It
 sits in the bar in compare mode and the meta line states whichever value is in
 force.
 
-Both sides are ranked by **season** points per game however the Pts column is
-scoped, because a waiver claim is about the rest of the season rather than the
-week just gone. When a week is selected the meta line says so.
+Both sides are ranked by **projected points per game for the rest of the
+season** however the Pts column is scoped, because a waiver claim is about
+the rest of the season rather than the week just gone. The number is the ROS
+view's: Sleeper's weekly projections from the first week not kicked off
+through the championship week, under the league's rules, divided by the
+weeks with a projected game, so a bye is not held against anyone
+(`ros-ui.values()`). The column header reads **Proj** and the meta line names
+the weeks.
+
+*Why projections and not season points per game (2026-12-05, owner's yes).*
+In Kejjeh/gridiron's ROS backtest (seven held-out seasons, `ROS_BACKTEST.md`)
+season points per game was the weakest or near-weakest predictor of the rest
+of the season at every position: Spearman 0.48 / 0.59 / 0.51 / 0.39 for QB /
+RB / WR / TE against 0.55 / 0.64 / 0.57 / 0.49 for the best methods, 2-4
+points of pairwise order. A few-game average is also mostly touchdown luck.
+That backtest compared Gridiron's models with points per game; Sleeper's own
+future-week projections have not been backtested against points per game,
+because Sleeper does not keep past ones. In Gridiron's live 2026 grade
+(weeks 4-11) Sleeper's weekly projection ordered start/sit pairs slightly
+better than every other system it tracks (59.2% against 58.4% for the next).
+
+**When there are no projections** (no league, the fantasy season is over, a
+fetch failed for every week) the views fall back to season points per game
+and every caption says so, with the reason. While the projections load
+(one file per week left, ~236 KB gzipped each, the ROS view's cache), Compare
+ranks on season points per game and says so, and the waiver alerts wait: no
+badge, rather than flag players on one basis and then another. A free agent
+Sleeper does not project is not a candidate; a starter it does not project
+counts as zero, as an empty slot does.
 
 ### Waiver alerts
 
-A free agent is flagged when his **season points per game** beat the weakest
-starter in any slot that could take him - Compare mode's basis exactly, with
+A free agent is flagged when his **projected points per game** (season points
+per game when there are no projections) beat the weakest starter in any slot
+that could take him - Compare mode's basis exactly, with
 Compare's **Min games** applied to the free agent and nothing new to set. An
 empty slot, or a starter with no stats row, counts as zero, as it does in
 Compare; a tie is not an upgrade. Each free agent is flagged once, against his
@@ -543,9 +678,11 @@ cannot see, so the check doesn't run and the meta line says the record is
 head-to-head only.
 
 **Trade.** Search any player, rostered or free, and add him to *You give* or
-*You get*. Each side is valued like Compare mode: season points per game,
+*You get*. Each side is valued like Compare mode: projected points per game
+for the rest of the season (season points per game when there are none),
 because a trade is about the rest of the season. Each side shows games, season
-points and per-game totals. **Minimum games** applies. A player under it is
+points and per-game totals. A player Sleeper does not project is listed and
+named but not counted, like one under the minimum. **Minimum games** applies. A player under it is
 listed and greyed and named in the side's total line, but not counted in the
 per-game sum, because a two-game sample doesn't measure the rest of a season.
 In an uneven trade (2-for-1), the line says the per-game sum assumes every
@@ -559,15 +696,16 @@ The view doesn't tell you whether to accept.
 that raise *both* teams' best weekly lineup (`js/trades.js`, tested by
 `tools/trades-test.mjs`). The shapes are 1-for-1, 2-for-1 and 1-for-2.
 
-- **Basis.** Season points per game, players with at least **Minimum games**
-  (the same control as Trade). A lineup is `season.optimalLineup()` over those
+- **Basis.** Compare's: projected points per game for the rest of the season
+  (season points per game when there are none), players with at least
+  **Minimum games** (the same control as Trade). A lineup is `season.optimalLineup()` over those
   players, before and after, so overlapping flex slots are valued exactly.
 - **Listed** only when both gains are above zero. **Ranked** by the smaller
   gain (the one the other manager would also take), then the sum, then your
   gain. Both gains are shown in lineup points per week. The top 30 are listed,
   with a count of the rest.
-- **Not searched, and named:** players under the minimum, players with no
-  stats row, players with no position, and players on IR or taxi. A
+- **Not searched, and named:** players under the minimum or not projected,
+  players with no stats row, players with no position, and players on IR or taxi. A
   season-ending IR stash with a high per-game average would otherwise top the
   list. All of them still count toward roster size.
 - **Roster spots.** Giving two for one frees a spot. Taking two for one with a
@@ -622,10 +760,12 @@ once per change and not on every render.
   gets week 15, and the heading says so. Two-week rounds
   (`playoff_round_type` not 0) are not modelled, and the heading says that
   too.
-- **Points allowed by position.** For all 32 teams, the fantasy points that
-  opposing QBs, RBs, WRs, TEs and kickers scored per game, with a rank from
-  1 to 32 for each. Click a position to sort by it. The search box filters by
-  team.
+- **Points allowed by position.** For all 32 teams, what opposing QBs, RBs,
+  WRs, TEs and kickers scored per game *above what those same players usually
+  score*, shrunk toward the league average, with a rank from 1 to 32 for each
+  (see "Points allowed, adjusted" below). Hovering a cell shows the raw
+  per-game number and its old rank. Click a position to sort by it. The search
+  box filters by team.
 
 **1st allows the fewest points (the hardest matchup); 32nd allows the most
 (the easiest).** "Ranks 32nd against the run" means the same thing. Cells are
@@ -645,6 +785,40 @@ on an NFL team, or a team defence (this table has no rank for defences), is
 listed but has no rating. As measured on 2026-11-30, all 32 teams play in
 each of weeks 15, 16 and 17 of 2026, so no real bye shows there this season.
 The test checks how byes are handled.
+
+#### Points allowed, adjusted (2026-12-06)
+
+Raw points allowed rank a defence partly on the offences it happened to
+meet, and a dozen games is mostly noise. Graded on 2025 (weeks 4-17) and 2026
+(weeks 4-12): each week, the table as it stood was used to predict what the
+next week's opposing players would score against what they usually score.
+Mean squared error per defence-position-game, lower better; "nothing" is
+assuming every defence is average:
+
+| | n | nothing | raw (old) | adjusted (now) |
+|---|---|---|---|---|
+| QB | 671 | 76.6 | 79.0 | **75.6** |
+| RB | 678 | 106.9 | 116.1 | 107.3 |
+| WR | 678 | 136.6 | 150.0 | **135.7** |
+| TE | 678 | 53.0 | 58.8 | 53.5 |
+| K | 648 | 23.5 | 26.1 | 23.6 |
+
+The raw table was worse than knowing nothing at every position. Now each
+defence is judged on its points allowed minus what the same players scored in
+their *other* games (leave-one-out, so a game is never its own yardstick),
+and that excess is shrunk toward the league by empirical Bayes, the same
+method as playoff odds' `pool()`: the share kept is `tau² / (tau² + sigma² /
+games)`, where `tau` is the spread between defences once game-to-game noise
+`sigma` is taken off (`adjustAllowed()` in `js/defvpos.js`). Where `tau` is 0
+no defence measurably differs, and that position is **not ranked** rather
+than ranked on noise: in 2026 through week 12 that is RB (sigma 9.5) and K;
+QB `tau` 1.9, TE 2.1, WR 1.0.
+
+Be honest about the size: the thirds still separate by under two points a
+game. A player facing a defence in the easy third scored 0.9 above his usual
+the next week, one in the hard third 0.8 below (raw ranks: 1.2 and -0.6). The
+rating says which way a matchup leans, not that it decides a start. The
+thirds themselves are unchanged (`RATING_CUTS`, the owner's call).
 
 #### Where the opponent comes from (measured 2026-11-30, weeks 1–12)
 
@@ -820,6 +994,52 @@ previous league's points until something thought to clear them. Keying on the
 rules means a change misses the cache and refetches. This was a real bug —
 week 9 served points scored under the full-PPR defaults after the league had
 connected — and the key is what fixed it.
+
+### Rest-of-season value (ROS)
+
+**Status: the ROS mode of the player view, built and tested offline; not yet
+seen against a real league.** `js/ros.js` (pure, `tools/ros-test.mjs`) and
+`js/ros-ui.js`.
+
+Every player's value from the first week that has not kicked off through the
+league's **championship week**: Sleeper's own weekly projection for each of
+those weeks, scored under the league's rules with `winprob.projectedPoints()`
+(the forecast's and Streamers' dot product, kicker aliases included), and
+summed. A second column sums the fantasy playoff weeks alone, and a third
+divides by projected games. Owner, position and search filter it like the
+table. There is **no minimum-games filter**: the value looks forward and
+divides by nothing played.
+
+Why Sleeper's numbers rather than a model of our own: `Kejjeh/gridiron`
+graded its served projection against Sleeper's and Sleeper's was closer in 7
+of 8 weeks (gridiron issue #45). Each week's row also already knows the bye
+and the opponent.
+
+The championship week is the last playoff round from `playoff_week_start` and
+the bracket size (the Defences view's `playoffWeeks()`), one week later with
+`playoff_round_type` 1, where the final spans two weeks (as `history.js` reads
+the bracket). Any other round type is refused, not guessed.
+
+No missing number is read as a real zero. Each player-week is one of:
+
+| kind | what Sleeper sent | counted |
+|---|---|---|
+| game | a row with `game_id` and an opponent | its projection |
+| bye | a row with no `game_id`, and Sleeper's NFL schedule shows the team off that week | 0 |
+| unconfirmed | the same row, with no schedule or a team it does not know | 0, total marked `+` |
+| conflict | bye filler while the schedule shows a game, or a projected game in a week the schedule calls a bye | 0, total marked `+` |
+| unprojected | a `game_id` and no opponent (zero-projection filler) | 0, total marked `+` |
+| missing | no row that week | 0, total marked `+` |
+
+A bye counts only when the schedule proves it, as `gridiron`'s `ros.py`
+does. A week Sleeper has not projected at all is left out of the sum and
+named in the meta line. Today's injury tag is shown beside the name; it does
+not change the number, which is Sleeper's.
+
+Cost: one projections file per week left (~236 KB gzipped, the header's
+endpoint, through the shared `projections.fetchWeek()`), kept in memory six
+hours, plus the ~3 KB schedule the Defences view already caches. Nothing is
+fetched until the mode is opened.
 
 ### Projection accuracy
 
@@ -1380,6 +1600,16 @@ starters, the series notes read the History tab's games (managers matched by
 The view fetches nothing of its own; it reads what those views load and says
 which item is still waiting.
 
+### The recap push
+
+Opt-in in Settings (**Weekly recap**, once phone alerts are on): one push on
+Tuesday or Wednesday after Sleeper books the week - your result and the top
+score, from Sleeper's matchup points - and a tap opens this view on that
+week. The Worker looks every 30 minutes on those two days only; the week is
+the newest `last_scored_leg`, the same booked-week rule the playoff line uses.
+Both rules live in `js/recapweek.js`, which the page and the Worker share.
+Details and costs: `worker/README.md`, "Weekly recap push".
+
 ### Edges, each decided and tested (`tools/recap-test.mjs`)
 
 | Case | What the recap does |
@@ -1846,7 +2076,7 @@ workflow cannot (they need the network and move with the slate):
 | Step | Passes when |
 |---|---|
 | syntax check of `js/*.js` | every file parses |
-| `tools/upstream-check.mjs` | every field the code reads is still on the live endpoint, on the rows it is read from (161 checks, ~1-2 s, ~20 MB raw, 14 MB of it the player dictionary) |
+| `tools/upstream-check.mjs` | every field the code reads is still on the live endpoint, on the rows it is read from (162 checks, ~1-2 s, ~20 MB raw, 14 MB of it the player dictionary) |
 | `tools/worker-live.mjs` | 0 failed, bar the one assertion that needs a receiver over 25 yards on today's slate |
 | `tools/defence-audit.mjs` over every settled week | exactly the two named team-sides fail (CHI week 1 `fum_rec`, CAR week 2 `sack`), each on its count and its total, and nothing else bar a lone `yds_allow` one yard off (cosmetic, scores nothing; noted). ~15 s for weeks 1-12 |
 | `tools/history-audit.mjs` | 0 failed; only runs if the `GZ_HISTORY_LEAGUE_IDS` secret is set |
@@ -1863,7 +2093,10 @@ join onto its ids); a team roster; and on Sleeper the state, the projections
 projected above zero - 416 of 3,303 rows in week 13, the rest are filler),
 both weekly stats forms (v1 vocabulary; non-v1 `team`/`opponent` matching
 the schedule on every row), the schedule, trending adds through the page's
-own `parseTrending()`, and the player dictionary. It also runs
+own `parseTrending()`, and the player dictionary; and on GitHub, that
+gridiron's `data/reference/live_pwin_v1.json` on `main` still equals the copy
+at `docs/live_pwin_v1.json` (version, `a`, `b`, `g`, `k`, exactly), so a refit
+there that never reached this repo turns red. It also runs
 `espn.fetchSummary()` on the same game, so the production parser is checked,
 not only the raw fields. Every failure names the endpoint and the field.
 

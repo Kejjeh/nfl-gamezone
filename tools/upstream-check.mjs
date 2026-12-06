@@ -23,6 +23,8 @@
 import { fetchSummary } from '../js/espn.js';
 import { parseTrending, TRENDING_PATH } from '../js/season.js';
 import { SEASON, ESPN_SITE, ESPN_CORE, SLEEPER } from '../js/config.js';
+import { readFileSync } from 'node:fs';
+import { compareToSource } from './pwin-source.mjs';
 
 const SL = 'https://api.sleeper.app';
 const args = new Set(process.argv.slice(2));
@@ -431,6 +433,24 @@ if (LEAGUE) {
   }
 } else {
   skipped.push('sleeper league/rosters/matchups (set GZ_LEAGUE_ID)');
+}
+
+/* ------------------------------------------------------------ gridiron */
+
+// The win-probability constants were fitted in Kejjeh/gridiron and copied
+// here (docs/live_pwin_v1.json, then js/winprob-consts.js, which
+// tools/pwin-source-test.mjs pins to it offline). A refit on gridiron's main
+// that never reached this repo would leave the header on the old model with
+// nothing red; this is where it turns red.
+const GRIDIRON_PWIN = 'https://raw.githubusercontent.com/Kejjeh/gridiron/main/data/reference/live_pwin_v1.json';
+{
+  const ep = 'gridiron live_pwin_v1.json';
+  const live = await get(ep, GRIDIRON_PWIN);
+  if (live) {
+    const mine = JSON.parse(readFileSync(new URL('../docs/live_pwin_v1.json', import.meta.url), 'utf8'));
+    const diff = compareToSource(live, mine);
+    need(ep, 'version, a, b, g, k equal docs/live_pwin_v1.json', diff.length === 0, diff.join('; '));
+  }
 }
 
 /* ------------------------------------------------------------ report */

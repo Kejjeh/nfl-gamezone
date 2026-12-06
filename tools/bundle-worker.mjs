@@ -60,11 +60,13 @@ const MODULES = [
   { file: 'js/season.js', only: 'scoreWith' },
   { file: 'js/winprob.js' },
   { file: 'js/streamers.js' },
+  { file: 'js/recapweek.js' },
   { file: 'worker/src/vapid.js' },
   { file: 'worker/src/swing.js' },
   { file: 'worker/src/lineup.js' },
   { file: 'worker/src/fix.js' },
   { file: 'worker/src/calendar.js' },
+  { file: 'worker/src/gridiron.js' },
   { file: 'worker/src/index.js' },
 ];
 
@@ -141,6 +143,9 @@ const sections = MODULES.map((m) => {
   return `${head}\n\n${flatten(m.src)}${ns}`;
 });
 
+// No build date in the header: the bundle must be a pure function of the
+// sources, or CI's freshness check (bundle-fresh.yml) goes red on every PR
+// the day after the last rebuild.
 const out = `// GENERATED FILE - do not edit. Regenerate with:
 //
 //   node tools/bundle-worker.mjs
@@ -149,8 +154,6 @@ const out = `// GENERATED FILE - do not edit. Regenerate with:
 // flattened into one module so it can be pasted into the Cloudflare dashboard
 // editor, which takes a single file. Deploying with wrangler does NOT need
 // this - wrangler bundles the modules itself. Edit the sources, never this.
-//
-// Built ${new Date().toISOString().slice(0, 10)}.
 
 ${sections.join('\n\n')}
 

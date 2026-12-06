@@ -2,7 +2,9 @@
 // make BOTH teams' best weekly lineup better. Pure - everything it reads is an
 // argument - and tested by tools/trades-test.mjs.
 //
-// Basis, the same one Trade and Compare use: season points per game, and only
+// Basis, the same one Trade and Compare use: the row field `by` - Sleeper's
+// projected points per game for the rest of the season ('proj') when
+// players.js has them, season points per game ('ppg') when not - and only
 // players with at least `minGames` games. A lineup's value is
 // season.optimalLineup() over those players - exact, because a greedy
 // slot-filler misvalues overlapping flex slots (W/R and W/T) and would print
@@ -53,11 +55,13 @@ const pairs = (list) => {
  * @param {object[]} a.rosters    Sleeper rosters: { roster_id, players, reserve?, taxi? }
  * @param {Map} a.byId            id -> season row { id, pos, ppg, games }
  * @param {number} a.minGames
+ * @param {string} [a.by]       the row field a player is valued on: 'ppg' (season points
+ *                                per game) or 'proj' (Sleeper's projected points per game)
  * @param {string[]} [a.shapes]   keys of SHAPES
  * @param {number} [a.limit]
  * @param {boolean} [a.prune]     false only in the test that proves pruning loses nothing
  */
-export function findTrades({ slots, rosterSize, mine, rosters, byId, minGames, shapes = Object.keys(SHAPES), limit = 30, prune = true }) {
+export function findTrades({ slots, rosterSize, mine, rosters, byId, minGames, by = 'ppg', shapes = Object.keys(SHAPES), limit = 30, prune = true }) {
   if (!Array.isArray(slots) || !slots.length) throw new Error('findTrades: the league has no starting slots');
   // Sleeper's roster size counts the starting slots plus the bench, so it is
   // never smaller; that is also what makes a forced cut free (see mustCut).
@@ -86,8 +90,8 @@ export function findTrades({ slots, rosterSize, mine, rosters, byId, minGames, s
       const row = byId.get(id);
       if (!row) { report.missing.push({ id, rosterId: rid }); continue; }
       if (!row.pos) { report.noPos.push({ id, rosterId: rid }); continue; }
-      if (row.ppg == null || !(row.games >= minGames)) { report.short.push({ id, rosterId: rid }); continue; }
-      team.valued.push({ id, pos: row.pos, pts: row.ppg });
+      if (row[by] == null || !(row.games >= minGames)) { report.short.push({ id, rosterId: rid }); continue; }
+      team.valued.push({ id, pos: row.pos, pts: row[by] });
     }
     teams.push(team);
   }

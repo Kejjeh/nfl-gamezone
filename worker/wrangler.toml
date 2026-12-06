@@ -45,6 +45,19 @@ SWING_COOLDOWN_MIN = "3"
 # other value switches reminders OFF and /health names it.
 LOCK_LEAD_MIN = "60"
 
+# gridiron's build trigger (src/gridiron.js): this Worker calls the
+# workflow_dispatch of Kejjeh/gridiron's dashboard build at the moments its
+# advice changes - Wednesday 03:20 ET (waivers), Friday 16:30 ET (injury
+# designations), Sunday 11:30 ET (inactives), and every 15 minutes from 90
+# minutes before a kickoff to 4.5 hours after it - because GitHub runs only
+# about two of the scheduled builds a day. "owner/repo/workflow.yml@ref", or
+# "off". It needs the secret GRIDIRON_TOKEN: a fine-grained token limited to
+# that one repository with Actions read/write and nothing else. Without it
+# the trigger stays off and /health says so.
+#
+#   npx wrangler secret put GRIDIRON_TOKEN
+GRIDIRON_DISPATCH = "Kejjeh/gridiron/dashboard-artifact.yml@main"
+
 # VAPID_SUBJECT is NOT here on purpose. The spec wants a mailto: a push
 # service can reach you at, and this file is committed to a public repo, so
 # it goes in as a secret instead:

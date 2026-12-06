@@ -203,6 +203,79 @@ const FMT4 = po.readFormat(league({ playoff_week_start: 5, playoff_teams: 2, las
     (() => { try { po.buildSeason({ ...fmt, median: false }, matchups(sched, scores), rosters); return 'matched'; } catch (e) { return /does not match/.test(e.message); } })(), true);
 }
 
+/* ------------------------------------- what the simulation draws from */
+
+// SCORES4 by hand: means 120, 100, 90, 80; SDs 2, 4, 2, 2 over n = 3 weeks.
+// Pooled variance (4 + 16 + 4 + 4) / 4 = 7. League mean 97.5. Spread of the
+// means (22.5^2 + 2.5^2 + 7.5^2 + 17.5^2) / 3 = 291.667, less luck 7 / 3,
+// gives tau^2 = 289.333 and B = 289.333 / 291.667.
+{
+  const season = po.buildSeason(FMT4, matchups(SCHED4, SCORES4), ROSTERS4);
+  const B = (875 / 3 - 7 / 3) / (875 / 3);
+  near('pooled weekly SD is the root of the mean variance', season.pooled.sd, Math.sqrt(7), 1e-9);
+  near('the weight on a team\'s own average', season.pooled.weight, B, 1e-9);
+  near('a team\'s level is pulled toward the league mean', season.teams.get(1).drawMean, 97.5 + B * 22.5, 1e-9);
+  near('from both sides', season.teams.get(4).drawMean, 97.5 - B * 17.5, 1e-9);
+  near('every team draws with the pooled spread', season.teams.get(2).drawSd, Math.sqrt(7), 1e-9);
+  near('the doubt left about each level', season.teams.get(3).levelSd, Math.sqrt(B * 7 / 3), 1e-9);
+  check('the team\'s own mean and SD are kept for the record', [season.teams.get(2).mean, season.teams.get(2).sd], [100, 4]);
+}
+
+// Averages no further apart than luck explains: no real spread is left, so
+// every team draws from the league mean, with no doubt left about it.
+{
+  const sched = [[[1, 2], [3, 4]], [[1, 3], [2, 4]], [[1, 4], [2, 3]]];
+  const scores = [{ 1: 110, 2: 90, 3: 105, 4: 95 }, { 1: 90, 2: 110, 3: 95, 4: 105 }];
+  const rosters = [roster(1, 1, 1, 0, 200), roster(2, 1, 1, 0, 200), roster(3, 2, 0, 0, 200), roster(4, 0, 2, 0, 200)];
+  const fmt = po.readFormat(league({ playoff_week_start: 4, playoff_teams: 2, last_scored_leg: 2 }));
+  const season = po.buildSeason(fmt, matchups(sched, scores), rosters);
+  check('luck explains it all: no weight on the own average', season.pooled.weight, 0);
+  check('so every level is the league mean', [1, 2, 3, 4].map((id) => season.teams.get(id).drawMean), [100, 100, 100, 100]);
+  check('and no doubt is left about it', season.teams.get(1).levelSd, 0);
+}
+
+// The evidence, replayed small and seeded: simulated leagues with a known
+// strength per team, odds at week 4 from the shrunk draws and from each
+// team's own average as if exact, scored against who made it. The shrunk
+// odds must have the lower log loss (the audit measured 0.54 against 0.67
+// on 300 leagues at this setting).
+{
+  const r = po.rng(99);
+  const z = () => { const u = 1 - r(), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const T = 12, WEEKS = 14, CUT = 4, PO = 6, LEAGUES = 60;
+  const fmt = po.readFormat(league({ playoff_week_start: WEEKS + 1, playoff_teams: PO, last_scored_leg: CUT }));
+  const ids = [...Array(T)].map((_, i) => i + 1);
+  let shrunk = 0, raw = 0, count = 0;
+  const ll = (p, y) => -Math.log(Math.min(1 - 1e-4, Math.max(1e-4, y ? p : 1 - p)));
+  for (let L = 0; L < LEAGUES; L++) {
+    const mu = ids.map(() => 115 + 9 * z());
+    const sched = [...Array(WEEKS)].map(() => {
+      const o = [...ids].sort(() => r() - 0.5);
+      return [...Array(T / 2)].map((_, i) => [o[2 * i], o[2 * i + 1]]);
+    });
+    const scores = sched.map(() => Object.fromEntries(ids.map((id) => [id, Math.round((mu[id - 1] + 23 * z()) * 100) / 100])));
+    const fin = ids.map((id) => ({ id, w: 0, l: 0, t: 0, pf: 0 }));
+    const rec = ids.map((id) => ({ id, w: 0, l: 0, pf: 0 }));
+    sched.forEach((pairs, k) => {
+      for (const [a, b] of pairs) {
+        const [win, lose] = scores[k][a] > scores[k][b] ? [a, b] : [b, a];
+        fin[win - 1].w += 1; fin[lose - 1].l += 1;
+        if (k < CUT) { rec[win - 1].w += 1; rec[lose - 1].l += 1; }
+      }
+      for (const id of ids) { fin[id - 1].pf += scores[k][id]; if (k < CUT) rec[id - 1].pf += scores[k][id]; }
+    });
+    const made = new Set(po.rank(fin).slice(0, PO).map((t) => t.id));
+    const rosters = rec.map((t) => roster(t.id, t.w, t.l, 0, Math.round(t.pf * 100) / 100));
+    const season = po.buildSeason(fmt, matchups(sched, scores), rosters);
+    const a = po.simulate(fmt, season, { sims: 400, seed: L + 1 });
+    for (const t of season.teams.values()) { t.drawMean = t.mean; t.drawSd = t.sd; t.levelSd = 0; }
+    const b = po.simulate(fmt, season, { sims: 400, seed: L + 1 });
+    for (let i = 0; i < T; i++) { shrunk += ll(a[i].make, made.has(a[i].id)); raw += ll(b[i].make, made.has(b[i].id)); count += 1; }
+  }
+  console.log(`  week-4 replay: log loss ${(shrunk / count).toFixed(3)} shrunk vs ${(raw / count).toFixed(3)} own averages, ${LEAGUES} leagues`);
+  check(`week-4 odds: shrunk draws beat own averages on log loss`, shrunk < raw, true);
+}
+
 /* ------------------------------------------------------------ fail loud */
 
 {
@@ -240,6 +313,10 @@ const FMT4 = po.readFormat(league({ playoff_week_start: 5, playoff_teams: 2, las
   throws('one booked week is no spread to draw from',
     () => po.buildSeason(fmt1, m, [roster(1, 1, 0, 0, 118), roster(2, 0, 1, 0, 100), roster(3, 1, 0, 0, 92), roster(4, 0, 1, 0, 80)]),
     /fewer than two booked weeks/);
+
+  const unpooled = po.buildSeason(FMT4, m, ROSTERS4);
+  for (const t of unpooled.teams.values()) delete t.drawMean;
+  throws('a season with nothing to draw from refuses rather than drawing NaN', () => po.simulate(FMT4, unpooled), /not been pooled/);
 
   const season = po.buildSeason(FMT4, m, ROSTERS4);
   throws('more playoff teams than teams refuses', () => po.simulate({ ...FMT4, playoffTeams: 5 }, season), /5 playoff teams in a 4-team league/);

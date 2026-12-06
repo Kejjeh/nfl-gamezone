@@ -48,10 +48,11 @@
   <div id="matchup"></div>
 
   <!-- Week navigation. Moves the whole dashboard - feed, rail and box scores -
-       to another week, and sets which week the Players table can scope to. -->
+       to another week, and sets which week the Players table can scope to.
+       The arrows step one week; the dropdown jumps straight to any week. -->
   <div id="weeknav" role="group" aria-label="Week">
     <button type="button" id="wk-prev" aria-label="Previous week">&#9666;</button>
-    <span id="wk-label" class="num">&nbsp;</span>
+    <select id="wk-select" class="num" aria-label="Go to week" title="Jump to a week"></select>
     <button type="button" id="wk-next" aria-label="Next week">&#9656;</button>
   </div>
 
@@ -161,6 +162,10 @@
            weakest open slot that takes them: kickers, defences and Friday
            injury holes. js/streamers.js, js/streamers-ui.js. -->
       <button type="button" data-mode="stream" aria-pressed="false">Streamers</button>
+      <!-- Rest-of-season value: Sleeper's weekly projections summed from the
+           first week not yet kicked off through the championship week.
+           js/ros.js, js/ros-ui.js. -->
+      <button type="button" data-mode="ros" aria-pressed="false">ROS</button>
       <!-- Free agents whose targets, carries or red-zone touches jumped in
            the latest completed week (js/usage.js, js/usage-ui.js), and what
            this league pays on waivers (js/faab.js, js/faab-ui.js). -->
@@ -337,6 +342,20 @@
     <button type="button" id="push-test" class="t-action" hidden>
       Send a test alert
     </button>
+    <!-- Opt-in weekly recap push (js/recapweek.js, worker/src/index.js):
+         shown once phone alerts are on and a league is connected. -->
+    <div class="toggle" id="recap-row" hidden>
+      <div>
+        <div class="t-name">Weekly recap</div>
+        <div class="t-desc">
+          One push on Tuesday or Wednesday once Sleeper books the week: your
+          result and the top score. Tap it to open that week's recap.
+        </div>
+      </div>
+      <button type="button" class="switch" id="recap-toggle"
+              aria-pressed="false" aria-label="Weekly recap push"></button>
+    </div>
+    <div class="t-msg" id="recap-msg" role="status" hidden></div>
     <a id="cal-link" class="t-action" hidden
        title="Your starters' kickoffs this week, with a reminder before the lineup locks">
       Subscribe in Calendar

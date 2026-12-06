@@ -235,7 +235,7 @@ const pick = (t) => [t.give, t.get, t.gain.mine, t.gain.theirs];
     ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'FLEX', 'K', 'DEF'],
     ['QB', 'RB', 'WR', 'WR', 'WRRB_FLEX', 'REC_FLEX', 'SUPER_FLEX'],
   ];
-  let same = 0, leagues = 0, nonEmpty = 0;
+  let same = 0, leagues = 0, nonEmpty = 0, sameBy = 0;
   for (let n = 0; n < 40; n += 1) {
     const rows = [];
     const rs = [];
@@ -259,7 +259,14 @@ const pick = (t) => [t.give, t.get, t.gain.mine, t.gain.theirs];
     if (a.trades.length) nonEmpty += 1;
     if (JSON.stringify(a.trades) === JSON.stringify(b.trades)) same += 1;
     else failures.push(`pruning changed the result in random league ${n}: ${a.trades.length} vs ${b.trades.length} trades`);
+    // The projected basis is the same search on another field: move every
+    // value to `proj`, leave `ppg` meaningless, and the trades must not move.
+    const moved = new Map([...input.byId].map(([id, r]) => [id, { ...r, proj: r.ppg, ppg: 0 }]));
+    const c = trades.findTrades({ ...input, byId: moved, by: 'proj' });
+    if (JSON.stringify(a.trades) !== JSON.stringify(c.trades)) failures.push(`by: 'proj' changed the result in random league ${n}`);
+    else sameBy += 1;
   }
+  check('valuing on projections is the same search on another field (40 random leagues)', sameBy, leagues);
   check('pruning never changes the trades found (40 random leagues)', same, leagues);
   check('and the random leagues do have trades to find', nonEmpty > 20, true);
 }

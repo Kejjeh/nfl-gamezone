@@ -14,6 +14,7 @@ import * as alerts from './alerts.js';
 import * as projView from './projacc-view.js';
 import * as dvpUi from './defvpos-ui.js';
 import * as streamUi from './streamers-ui.js';
+import * as rosUi from './ros-ui.js';
 import * as usageUi from './usage-ui.js';
 import * as faabUi from './faab-ui.js';
 import * as trades from './trades.js';
@@ -39,7 +40,27 @@ let builtFor = null;         // the season signature those rows were built from
 
 function signature() {
   const s = state.season;
-  return `${s.through}:${s.weeks.size}:${state.sleeper.leagueId || '-'}:${state.sleeper.myRosterId ?? '-'}`;
+  return `${s.through}:${s.weeks.size}:${state.sleeper.leagueId || '-'}:${state.sleeper.myRosterId ?? '-'}:${basis().stamp}`;
+}
+
+// What Compare, the waiver alerts, Trade and the trade finder rank players on:
+// Sleeper's projected points per game for the rest of the season (`proj`, from
+// ros-ui.js - why is written there), or season points per game (`ppg`) when no
+// projection can be had, which every caption then says. While the
+// projections load the basis is not settled: the alerts wait (null, no badge)
+// rather than flag players on one basis and then another.
+function basis() {
+  const v = rosUi.values();
+  if (v.status === 'ready') {
+    const wk = v.weeks.length > 1 ? `weeks ${v.weeks[0]}–${v.champ}` : `week ${v.weeks[0]}`;
+    return { key: 'proj', settled: true, stamp: v.stamp, perGame: v.perGame, col: 'Proj',
+      per: 'projected points a game', words: `Sleeper's projected points per game, ${wk}` };
+  }
+  const loading = v.status === 'loading';
+  return { key: 'ppg', settled: !loading, stamp: loading ? 'loading' : 'ppg', perGame: null, col: 'PPG',
+    per: 'points a game',
+    words: loading ? 'season points per game until Sleeper\'s projections load'
+      : `season points per game (no projections: ${v.reason})` };
 }
 
 function rows() {
@@ -51,6 +72,11 @@ function rows() {
     players: state.sleeper.players,
     owners: season.ownerIndex(),
   });
+  // null, never 0, for a player Sleeper does not project: no number is not a
+  // projected zero (waiverAlerts skips a free agent with none, and a starter
+  // with none reads 0 there, as an empty slot does).
+  const per = basis().perGame;
+  for (const r of rowsCache) r.proj = per ? per.get(String(r.id)) ?? null : null;
   builtFor = sig;
   return rowsCache;
 }
@@ -186,8 +212,9 @@ const slotName = (s) => SLOT_LABEL[s] || s;
 function compareRow(entry, i, all, selected) {
   const r = entry.row;
   const pos = positionsFor(entry);
-  const cands = season.freeAgentsFor(all, pos, { minGames: state.players.minGames, limit: 1 });
-  const gap = season.upgradeGap(r, cands);
+  const by = basis().key;
+  const cands = season.freeAgentsFor(all, pos, { minGames: state.players.minGames, limit: 1, by });
+  const gap = season.upgradeGap(r, cands, by);
 
   // A rostered player with no stats row has still to be named: he is someone
   // the manager is carrying, and "Not in the stats" is not who. The slim
@@ -208,7 +235,7 @@ function compareRow(entry, i, all, selected) {
   // Always a cell, even when empty: the gap column is one grid track across
   // both sides, and a missing span shortens the row by one.
   const badge = gap == null ? '<span class="cm-gap"></span>'
-    : gap > 0 ? `<span class="cm-gap is-up" title="The best free agent is ${gap} points a game better">+${gap.toFixed(1)}</span>`
+    : gap > 0 ? `<span class="cm-gap is-up" title="The best free agent is ${gap} ${basis().per} better">+${gap.toFixed(1)}</span>`
     : `<span class="cm-gap">${gap.toFixed(1)}</span>`;
 
   return `<li>
@@ -218,7 +245,7 @@ function compareRow(entry, i, all, selected) {
         <span class="cm-who"><span class="cm-name">${esc(name)}</span>
           <span class="cm-sub">${esc(sub)}</span></span>
         <span class="cm-n num">${r ? n1(r.shown) : '·'}</span>
-        <span class="cm-n num">${r ? n1(r.ppg) : '·'}</span>
+        <span class="cm-n num">${r ? n1(r[by]) : '·'}</span>
         ${badge}
       </button>
     </li>`;
@@ -260,12 +287,13 @@ function renderCompare() {
   const sel = Math.min(state.players.slot, lineup.length - 1);
   const picked = lineup[sel];
   const pos = positionsFor(picked);
-  const cands = season.freeAgentsFor(all, pos, { minGames: state.players.minGames, limit: 14 });
+  const b = basis();
+  const cands = season.freeAgentsFor(all, pos, { minGames: state.players.minGames, limit: 14, by: b.key });
   const mineRow = picked.row;
 
   const left = `<div class="cm-side">
       <div class="cm-head"><h3>My team</h3>
-        <span class="cm-cols num"><span>Pts</span><span>PPG</span><span>Gap</span></span></div>
+        <span class="cm-cols num"><span>Pts</span><span>${b.col}</span><span>Gap</span></span></div>
       <ol class="cm-list">${starters.map((e, i) => compareRow(e, i, all, sel)).join('')}</ol>
       ${bench.length ? `<div class="cm-sep">Bench</div>
         <ol class="cm-list">${bench.map((e, i) => compareRow(e, starters.length + i, all, sel)).join('')}</ol>` : ''}
@@ -274,15 +302,15 @@ function renderCompare() {
   const posLabel = [...pos].join('/') || '—';
   const right = `<div class="cm-side">
       <div class="cm-head"><h3>Best free agents · ${esc(posLabel)}</h3>
-        <span class="cm-cols num"><span>Pts</span><span>PPG</span><span>vs</span></span></div>
+        <span class="cm-cols num"><span>Pts</span><span>${b.col}</span><span>vs</span></span></div>
       ${cands.length ? `<ol class="cm-list">${cands.map((c) => {
-        const d = mineRow ? Math.round((c.ppg - (mineRow.ppg ?? 0)) * 100) / 100 : null;
+        const d = mineRow ? Math.round((c[b.key] - (mineRow[b.key] ?? 0)) * 100) / 100 : null;
         return `<li><span class="cm-row is-static">
             <span class="cm-slot num">${c.games}g</span>
             <span class="cm-who"><span class="cm-name">${esc(c.name)}${trendTag(c.id)}</span>
               <span class="cm-sub">${esc(c.pos)} ${esc(c.team)}</span></span>
             <span class="cm-n num">${n1(c.shown)}</span>
-            <span class="cm-n num">${n1(c.ppg)}</span>
+            <span class="cm-n num">${n1(c[b.key])}</span>
             ${d == null ? '<span class="cm-gap"></span>'
               : `<span class="cm-gap${d > 0 ? ' is-up' : ''}">${d > 0 ? '+' : ''}${d.toFixed(1)}</span>`}
           </span></li>`;
@@ -300,12 +328,14 @@ function renderCompare() {
   host.innerHTML = left + right;
 
   // Pts follows the scope chips; the ranking and the gap do not. A waiver
-  // decision is about the rest of the season, so both sides are ordered by
-  // season points per game however the points column is scoped.
+  // decision is about the rest of the season, so both sides are ordered on
+  // basis() - projected points per game from here, or season points per game
+  // when there are no projections - however the points column is scoped.
   $('#pl-meta').textContent = [
     state.players.week == null
-      ? `Season through week ${state.season.through}`
-      : `Week ${state.players.week} points, season per-game ranking`,
+      ? `Pts: season through week ${state.season.through}`
+      : `Pts: week ${state.players.week}`,
+    `ranked on ${b.words}`,
     `${mineRow ? mineRow.name : 'an empty slot'} vs ${cands.length} free agent${cands.length === 1 ? '' : 's'}`,
     `at least ${state.players.minGames} game${state.players.minGames === 1 ? '' : 's'} played`,
     season.usingLeagueRules()
@@ -324,13 +354,15 @@ const ALERTS_SHOWN = 3;
 // "no upgrades", so the badge and the strip stay hidden rather than say 0.
 function currentAlerts() {
   const s = state.sleeper;
-  if (!state.season.loaded || !s.myRosterId || !s.league) return null;
+  if (!s.myRosterId || !s.league) return null;
+  const b = basis();                         // starts the projections loading
+  if (!b.settled || !state.season.loaded) return null;
   const roster = myRoster();
   if (!roster) return null;
   const { starters } = season.lineupFor({ roster, slots: slotsOfLeague(), byId: rowsById() });
   if (!starters.length) return null;
   return season.waiverAlerts({
-    rows: rows(), starters, minGames: state.players.minGames, trending: state.players.trending,
+    rows: rows(), starters, minGames: state.players.minGames, trending: state.players.trending, by: b.key,
   });
 }
 
@@ -358,6 +390,7 @@ function renderAlerts(list) {
   host.hidden = false;
 
   const minG = state.players.minGames;
+  const b = basis();
   // Usage is context on an alert, never a ranking input: the list above is
   // already ordered by Compare's gap, and this only adds a line to it.
   const spikes = usageUi.spikeIndex(rows());
@@ -369,8 +402,9 @@ function renderAlerts(list) {
       <button type="button" class="wa-item" data-alert-slot="${a.beats.index}"
               title="Open Compare at ${esc(slotName(a.beats.slot))}">
         <span class="wa-who"><span class="cm-name">${esc(a.fa.name)}</span>${trendTag(a.fa.id)}
-          <span class="cm-sub">${esc(a.fa.pos)} ${esc(a.fa.team)} · ${n1(a.fa.ppg)} a game over ${a.fa.games}
-            · vs ${esc(beatenName(a.beats))} (${esc(slotName(a.beats.slot))}) ${n1(a.beats.ppg)}</span>${usageLine(a)}</span>
+          <span class="cm-sub">${esc(a.fa.pos)} ${esc(a.fa.team)} · ${n1(a.value)} ${b.per}${
+            b.key === 'ppg' ? ` over ${a.fa.games}` : ''}
+            · vs ${esc(beatenName(a.beats))} (${esc(slotName(a.beats.slot))}) ${n1(a.beats.value)}</span>${usageLine(a)}</span>
         <span class="cm-gap is-up">+${a.gap.toFixed(1)}</span>
       </button>
     </li>`).join('');
@@ -378,8 +412,8 @@ function renderAlerts(list) {
   const trend = state.players.trendingError ? ' · Sleeper trending unavailable' : '';
 
   host.innerHTML = `<div class="wa-head"><strong>Waiver alert${n === 1 ? '' : 's'}</strong>
-      <span>${n} free agent${n === 1 ? '' : 's'} beat${n === 1 ? 's' : ''} a starter on season points
-      per game, ${minG}+ game${minG === 1 ? '' : 's'}${more}${trend}</span></div>
+      <span>${n} free agent${n === 1 ? '' : 's'} beat${n === 1 ? 's' : ''} a starter on ${esc(b.words)},
+      ${minG}+ game${minG === 1 ? '' : 's'}${more}${trend}</span></div>
     <ol class="wa-list">${items}</ol>`;
 }
 
@@ -397,7 +431,7 @@ function notifyAlerts(list) {
   const top = fresh.slice(0, 3).map((a) => `${a.fa.name} +${a.gap.toFixed(1)}`).join(', ');
   const shown = alerts.notify(
     `${fresh.length} waiver upgrade${fresh.length === 1 ? '' : 's'}`,
-    `${top}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''} (points per game over your weakest starter)`,
+    `${top}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''} (${basis().per} over your weakest starter)`,
   );
   // Android Chrome and a Home Screen app throw on `new Notification()`;
   // recording those as sent would silence them for the week.
@@ -426,7 +460,7 @@ async function ensureTrending() {
 
 // 'dvp' (Defences: points allowed by position and the playoff schedule) is
 // a tool too, but reads no season file: it is drawn before the season gate.
-const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'usage', 'faab', 'recap']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'usage', 'faab', 'recap', 'ros']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -749,7 +783,7 @@ function renderLuck(host) {
   ].filter(Boolean).join(' · ');
 }
 
-/* trade: two sides on season points per game */
+/* trade: two sides on basis() per game (projected, or season when none) */
 
 const PICK_CAP = 40;
 
@@ -759,7 +793,8 @@ function renderTrade(host) {
   const { give, get } = state.players.trade;
   const minG = state.players.minGames;
   const picked = new Set([...give, ...get]);
-  const sideOf = (which) => season.tradeSide(state.players.trade[which], byId, minG);
+  const b = basis();
+  const sideOf = (which) => season.tradeSide(state.players.trade[which], byId, minG, b.key);
   const A = sideOf('give');
   const B = sideOf('get');
 
@@ -771,9 +806,9 @@ function renderTrade(host) {
         <span class="cm-slot num">${r.games}g</span>
         <span class="cm-who"><span class="cm-name">${esc(r.name)}</span>
           <span class="cm-sub">${esc(r.pos)} ${esc(r.team)} · ${esc(ownerTxt(r))}${
-            short ? ` · under ${minG} games, not counted` : ''}</span></span>
+            short ? (r[b.key] == null && r.games >= minG ? ' · not projected, not counted' : ` · under ${minG} games, not counted`) : ''}</span></span>
         <span class="cm-n num">${n1(r.pts)}</span>
-        <span class="cm-n num">${n1(r.ppg)}</span>
+        <span class="cm-n num">${n1(r[b.key])}</span>
         <button type="button" class="tr-x" data-trade-del="${which}" data-id="${esc(r.id)}"
                 aria-label="Remove ${esc(r.name)}">×</button>
       </span></li>`;
@@ -781,11 +816,11 @@ function renderTrade(host) {
 
   const sideBlock = (which, title, side) => `
       <div class="cm-head is-flat"><h3>${title}</h3>
-        <span class="cm-cols num"><span>Pts</span><span>PPG</span><span></span></span></div>
+        <span class="cm-cols num"><span>Pts</span><span>${b.col}</span><span></span></span></div>
       ${side.rows.length ? `<ol class="cm-list">${sideRows(which, side)}</ol>`
         : `<p class="pl-note">Add players from the list with ${which === 'give' ? 'Give' : 'Get'}.</p>`}
-      <div class="cm-sep cm-total">PPG ${side.ppg.toFixed(1)} over ${side.counted} player${side.counted === 1 ? '' : 's'}${
-        side.short.length ? ` · ${side.short.length} under ${minG} games not counted` : ''} · season ${side.pts.toFixed(1)} pts${
+      <div class="cm-sep cm-total">${b.col} ${side.ppg.toFixed(1)} over ${side.counted} player${side.counted === 1 ? '' : 's'}${
+        side.short.length ? ` · ${side.short.length} not counted (under ${minG} games${b.key === 'proj' ? ' or not projected' : ''})` : ''} · season ${side.pts.toFixed(1)} pts${
         side.missing.length ? ` · ${side.missing.length} with no stats this season, not counted` : ''}</div>`;
 
   // The comparison is between counted players only, and says so whenever
@@ -799,20 +834,21 @@ function renderTrade(host) {
     ? 'Put players on both sides to compare.'
     : !comparable
     ? `Nothing to compare yet: ${A.counted ? 'the get' : 'the give'} side has no player with ${minG}+ games. Lower Min games to count them.`
-    : `You get ${delta > 0 ? '+' : ''}${delta.toFixed(1)} points per game${
+    : `You get ${delta > 0 ? '+' : ''}${delta.toFixed(1)} ${b.per}${
       A.counted !== B.counted
         ? ` in a ${A.counted}-for-${B.counted}; per-game sums assume every player starts, so the side with more players reads high`
         : ''}${short ? `, leaving out ${short} player${short === 1 ? '' : 's'} under ${minG} games` : ''}.`;
   const tone = !comparable || short ? '' : delta > 0 ? ' is-up' : delta < 0 ? ' is-down' : '';
 
-  const pool = season.sortRows(season.filterRows(all, { q: state.players.q }), 'ppg', 'desc')
-    .filter((r) => !picked.has(r.id));
+  const pool = season.filterRows(all, { q: state.players.q })
+    .filter((r) => !picked.has(r.id))
+    .sort((x, y) => (y[b.key] ?? -1) - (x[b.key] ?? -1) || String(x.name).localeCompare(String(y.name)));
   const poolRows = pool.slice(0, PICK_CAP).map((r) => `<li><span class="cm-row tr-pick is-static${
       r.games < minG ? ' is-short' : ''}">
       <span class="cm-slot num">${r.games}g</span>
       <span class="cm-who"><span class="cm-name">${esc(r.name)}</span>
         <span class="cm-sub">${esc(r.pos)} ${esc(r.team)} · ${esc(ownerTxt(r))}</span></span>
-      <span class="cm-n num">${n1(r.ppg)}</span>
+      <span class="cm-n num">${n1(r[b.key])}</span>
       <span class="tr-add">
         <button type="button" data-trade-add="give" data-id="${esc(r.id)}" aria-label="Give ${esc(r.name)}">Give</button>
         <button type="button" data-trade-add="get" data-id="${esc(r.id)}" aria-label="Get ${esc(r.name)}">Get</button>
@@ -827,15 +863,16 @@ function renderTrade(host) {
         ${sideBlock('get', 'You get', B)}
       </div>
       <div class="cm-side">
-        <div class="cm-head"><h3>Players · by season points per game</h3></div>
+        <div class="cm-head"><h3>Players · by ${b.key === 'proj' ? 'projected' : 'season'} points per game</h3></div>
         ${poolRows ? `<ol class="cm-list">${poolRows}</ol>` : '<p class="pl-note">No player matches that search.</p>'}
         ${pool.length > PICK_CAP ? `<p class="pl-note">${pool.length - PICK_CAP} more — search to narrow.</p>` : ''}
       </div>
     </div>`;
 
   $('#pl-meta').textContent = [
-    `Season through week ${state.season.through}, points per game`,
-    `players under ${minG} game${minG === 1 ? '' : 's'} listed but not counted`,
+    `Pts: season through week ${state.season.through}`,
+    `valued on ${b.words}`,
+    `players under ${minG} game${minG === 1 ? '' : 's'}${b.key === 'proj' ? ' or not projected' : ''} listed but not counted`,
     scoringNote(),
   ].join(' · ');
 }
@@ -849,7 +886,8 @@ let finderCache = null;
 
 function finderResult() {
   const s = state.sleeper;
-  const key = `${signature()}:${state.players.minGames}`;
+  const by = basis().key;
+  const key = `${signature()}:${state.players.minGames}:${by}`;
   if (finderCache && finderCache.key === key && finderCache.rosters === s.rosters) return finderCache;
   const positions = s.league?.roster_positions || [];
   const t0 = performance.now();
@@ -863,6 +901,7 @@ function finderResult() {
       rosters: s.rosters || [],
       byId: rowsById(),
       minGames: state.players.minGames,
+      by,
     });
   } catch (e) {
     console.error('[players] trade finder failed', e);
@@ -886,10 +925,11 @@ function renderFinder(host) {
   }
   const byId = rowsById();
   const minG = state.players.minGames;
+  const b = basis();
   const who = (id) => {
     const r = byId.get(id);
     return `<span class="fd-p">${esc(r?.name || playerLabel(id).name)}
-      <span class="fd-pos">${esc(r?.pos || '')} ${n1(r?.ppg)}</span></span>`;
+      <span class="fd-pos">${esc(r?.pos || '')} ${n1(r?.[b.key])}</span></span>`;
   };
   const g1 = (v) => `+${v.toFixed(1)}`;
 
@@ -914,7 +954,7 @@ function renderFinder(host) {
   // quietly: a league full of rookies under the minimum would otherwise read
   // as "no trades" when it means "not enough games to judge".
   const left = [
-    [res.short, `under ${minG} game${minG === 1 ? '' : 's'}`],
+    [res.short, `under ${minG} game${minG === 1 ? '' : 's'}${b.key === 'proj' ? ' or not projected' : ''}`],
     [res.held, 'on IR or taxi'],
     [res.missing, 'no stats this season'],
     [res.noPos, 'no position'],
@@ -927,7 +967,7 @@ function renderFinder(host) {
   const more = res.total - res.trades.length;
   host.innerHTML = `<div class="fd">
       <p class="pl-note">Trades that raise <strong>both</strong> teams' best weekly lineup, valued on
-        season points per game. Ranked by the smaller of the two gains, the one the other manager
+        ${esc(b.words)}. Ranked by the smaller of the two gains, the one the other manager
         would also take. Tap one to open it in Trade, whose verdict sums the players' points per
         game without lineups, so a 2-for-1 that helps both lineups can read negative there.</p>
       ${items ? `<ol class="cm-list fd-list">${items}</ol>`
@@ -939,7 +979,7 @@ function renderFinder(host) {
     </div>`;
 
   $('#pl-meta').textContent = [
-    `Best lineup on season points per game through week ${state.season.through}`,
+    `Best lineup on ${b.words}`,
     `players with ${minG}+ game${minG === 1 ? '' : 's'}`,
     'both gains above 0',
     `${res.searched.teams} teams, ${res.searched.evaluated.toLocaleString()} trades valued in ${ms} ms`,
@@ -997,6 +1037,8 @@ export function render() {
   // Streamers reads this week's projections and the rosters, not the season
   // files, so it does not wait behind them either.
   if (mode === 'stream') { if (toolEl) streamUi.render(toolEl); return; }
+  // ROS reads future weeks' projections, not the season files.
+  if (mode === 'ros') { if (toolEl) rosUi.render(toolEl); return; }
   // FAAB reads the league's transactions, not the season files.
   if (mode === 'faab') { if (toolEl) faabUi.render(toolEl); return; }
 
@@ -1055,8 +1097,11 @@ function syncControls() {
   // Usage and FAAB filter by position and search too; Usage is always free
   // agents and the latest completed week, FAAB always the whole season.
   const usage = p.mode === 'usage' || p.mode === 'faab';
-  show('#pl-pos', !compare && (!tool || proj || stream || usage));
-  show('#pl-own', !compare && !tool);
+  // ROS filters like the table (position, ownership, search); it has no
+  // minimum-games control, because it divides by nothing played.
+  const ros = p.mode === 'ros';
+  show('#pl-pos', !compare && (!tool || proj || stream || usage || ros));
+  show('#pl-own', !compare && (!tool || ros));
   show('#pl-scope', !tool);
   show('#pl-q', p.mode !== 'bench' && p.mode !== 'luck' && p.mode !== 'finder' && p.mode !== 'recap');
   show('#pl-min', compare || p.mode === 'trade' || p.mode === 'finder' || proj);
@@ -1259,6 +1304,10 @@ export function wire() {
 // with rather than against the last thing this function saw, because the first
 // connect races the first load and a guard on "what changed since last time"
 // cannot see a race it was never told about.
+// When the projections arrive (or fail), the basis changes: rebuild the rows
+// and redraw, which recomputes the alerts and the badge.
+rosUi.onLoaded(() => { invalidate(); finderCache = null; render(); });
+
 export function onSleeperChange() {
   invalidate();                               // ownership, at minimum
   if (!faabUi.isFor(state.sleeper.leagueId)) faabUi.reset();

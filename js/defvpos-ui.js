@@ -53,8 +53,13 @@ async function loadSchedule() {
 // Stored reduced and already scored, so the key carries the rules tag for the
 // same reason season.js's does. The current week is still moving; a finished
 // one is kept for a week.
+//
+// The row shape gained the player id and a played flag (adjustAllowed), so
+// the stored form is versioned: `v2.` in front of the rules tag. Bump it if
+// reduceWeek() changes shape again, or old rows are read in the new one.
+const ROWS_V = 'v2';
 async function loadWeek(w, current, tag, set) {
-  const key = `dvpwk:${SEASON}:${w}:${tag}`;
+  const key = `dvpwk:${SEASON}:${w}:${ROWS_V}.${tag}`;
   const cached = store.get(key);
   if (cached) return cached;
   const raw = await getJson(`${HOST}/stats/nfl/${SEASON}/${w}?season_type=regular&${POS_QUERY}`);
@@ -102,7 +107,7 @@ export async function ensureLoaded({ force = false } = {}) {
       if (!same) render();
     }
     Object.assign(dv, { weeks, schedule, through: display, tag, loaded: true, at: Date.now() });
-    pruneCache(tag);
+    pruneCache(`${ROWS_V}.${tag}`);
   } catch (e) {
     console.error('[defvpos] load failed', e);
     dv.error = e.message || String(e);
@@ -144,6 +149,13 @@ const ord = (n) => {
   const t = n % 100;
   const s = t >= 11 && t <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
   return `${n}${s}`;
+};
+
+// Signed to one decimal; anything that rounds to 0.0 reads 0.0, never -0.0.
+const signed = (v) => {
+  if (v == null) return '·';
+  const t = Math.abs(v).toFixed(1);
+  return t === '0.0' ? '0.0' : `${v > 0 ? '+' : '−'}${t}`;
 };
 
 function rankedCount(teams) {
@@ -198,8 +210,10 @@ function slateHtml(allowed, ranked) {
     </tr>`).join('');
 
   return `<h3 class="dvp-h">My playoff schedule · weeks ${weeks[0]}–${weeks[weeks.length - 1]}${esc(wkNote)}</h3>
-    <p class="dvp-key">Rank of each opponent against that position: 1st allows the fewest points
-      (hardest), 32nd the most (easiest). Rating is the average rank over the non-bye weeks, in thirds.</p>
+    <p class="dvp-key">Rank of each opponent against that position, adjusted for the players it has
+      faced: 1st allows the fewest points above what those players usually score (hardest), 32nd the
+      most (easiest). Rating is the average rank over the non-bye weeks, in thirds. A position where
+      no defence measurably differs is not ranked.</p>
     <div class="dvp-scroll"><table class="pl-table dvp-table">
       <thead><tr><th>Player</th><th>Pos</th><th>Team</th>
         ${weeks.map((w) => `<th>Wk ${w}</th>`).join('')}
@@ -208,12 +222,12 @@ function slateHtml(allowed, ranked) {
     </table></div>`;
 }
 
-function allowedHtml(allowed, ranked) {
+function allowedHtml(allowed, ranked, adj) {
   const q = (state.players.q || '').trim().toUpperCase();
   let list = [...allowed.teams.values()];
   if (q) list = list.filter((e) => e.team.includes(q));
   if (dv.sort === 'team') list.sort((a, b) => a.team.localeCompare(b.team));
-  else list.sort((a, b) => (b.pos[dv.sort].avg ?? -1) - (a.pos[dv.sort].avg ?? -1));
+  else list.sort((a, b) => (b.pos[dv.sort].value ?? -Infinity) - (a.pos[dv.sort].value ?? -Infinity));
 
   const th = (key, label, num = true) => {
     const on = dv.sort === key;
@@ -224,11 +238,16 @@ function allowedHtml(allowed, ranked) {
   const rows = list.map((e) => `<tr>
       <td class="pl-c-team dvp-team">${esc(e.team)}</td>
       <td class="pl-c-num num">${e.games}</td>
-      ${dvp.POSITIONS.map((p) => `<td class="pl-c-num num${tier(e.pos[p].rank, ranked[p])}">${n1(e.pos[p].avg)}
-        <span class="dvp-rk">${ord(e.pos[p].rank)}</span></td>`).join('')}
+      ${dvp.POSITIONS.map((p) => `<td class="pl-c-num num${tier(e.pos[p].rank, ranked[p])}"
+        title="${esc(`raw: ${n1(e.pos[p].avg)} a game, ${ord(e.pos[p].rawRank)}; ${signed(e.pos[p].excess)} above those players' other games before shrinking`)}">${signed(e.pos[p].value)}
+        <span class="dvp-rk">${adj[p]?.signal ? ord(e.pos[p].rank) : ''}</span></td>`).join('')}
     </tr>`).join('');
 
-  return `<h3 class="dvp-h">Points allowed by position · per game</h3>
+  const flat = dvp.POSITIONS.filter((p) => !adj[p]?.signal);
+  return `<h3 class="dvp-h">Points allowed by position · per game, above what those players usually score</h3>
+    <p class="dvp-key">Each defence's points allowed minus what the same players scored in their other
+      games, pulled toward the league average by how much of it is noise (hover a cell for the raw number).
+      ${flat.length ? `No defence measurably differs at ${flat.join(', ')} so far: not ranked.` : ''}</p>
     <div class="dvp-scroll"><table class="pl-table dvp-table">
       <thead><tr>${th('team', 'Team', false)}<th class="pl-c-num" title="Games counted">G</th>
         ${dvp.POSITIONS.map((p) => th(p, p)).join('')}</tr></thead>
@@ -278,8 +297,9 @@ export function render(host = $('#pl-tool')) {
   if (!dv.loading && Date.now() - dv.at >= REFRESH_MS) { ensureLoaded(); return; }
 
   const allowed = dvp.buildAllowed({ weeks: dv.weeks, schedule: dv.schedule, through: dv.through });
+  const adj = dvp.adjustAllowed({ teams: allowed.teams, weeks: dv.weeks, counts: allowed.counts });
   const ranked = rankedCount(allowed.teams);
-  host.innerHTML = `<div class="pl-dvp">${slateHtml(allowed, ranked) + allowedHtml(allowed, ranked)}</div>`;
+  host.innerHTML = `<div class="pl-dvp">${slateHtml(allowed, ranked) + allowedHtml(allowed, ranked, adj)}</div>`;
   $('#pl-meta').textContent = metaText(allowed.teams, allowed.counts)
     + (dv.error ? ` · last refresh failed (${dv.error}); showing the previous load` : '');
 }
