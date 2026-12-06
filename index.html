@@ -90,7 +90,9 @@
 
     <!-- gridiron (Kejjeh/gridiron): the pregame decision board - start/sit,
          pickups, byes ahead. This site watches the games; that one decides
-         the moves. A plain external link, same tab. -->
+         the moves. A plain external link, same tab. With Settings ->
+         "gridiron's board" on, it also carries a count of the moves gridiron
+         marks as needed, and their titles in its tooltip (gridiron-feed-ui.js). -->
     <a class="icon-btn" id="lnk-gridiron" href="https://kejjeh.github.io/gridiron/dashboard_latest.html"
        rel="noopener" aria-label="gridiron: this week's moves" title="This week's moves (gridiron)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -98,6 +100,7 @@
         <path d="M9 11l3 3 8-8"></path>
         <path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"></path>
       </svg>
+      <span class="view-badge" id="lnk-gridiron-badge" hidden></span>
     </a>
 
     <button type="button" class="icon-btn" id="btn-settings" aria-label="Settings">
@@ -302,6 +305,17 @@
       </div>
       <button type="button" class="switch" data-setting="classic"
               aria-pressed="false" aria-label="Classic look"></button>
+    </div>
+
+    <div class="toggle">
+      <div>
+        <div class="t-name">gridiron's board</div>
+        <div class="t-desc">Show how many moves your gridiron board marks as needed,
+          and an IR-slot warning, on its button (titles in the tooltip). It is the
+          board for the league gridiron is set up for, which this page cannot check.</div>
+      </div>
+      <button type="button" class="switch" data-setting="gridiron"
+              aria-pressed="false" aria-label="gridiron's board"></button>
     </div>
 
     <div class="toggle">

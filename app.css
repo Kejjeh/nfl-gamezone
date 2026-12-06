@@ -1864,6 +1864,12 @@ body[data-view="players"] #mnav { display: none; }
   pointer-events: none;
 }
 .view-badge[hidden], .pl-alerts[hidden] { display: none; }
+/* gridiron's board on its button (gridiron-feed-ui.js): moves in the same
+   green, an IR-slot trap in the opponent's orange (it blocks every move),
+   anything older than STALE_HOURS greyed. */
+#lnk-gridiron { position: relative; }
+#lnk-gridiron-badge[data-level="ir"] { background: var(--opp); }
+#lnk-gridiron-badge[data-level="stale"] { background: var(--fg-3); }
 
 .pl-alerts {
   flex: 0 0 auto;
