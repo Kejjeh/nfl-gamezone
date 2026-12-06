@@ -48,10 +48,11 @@
   <div id="matchup"></div>
 
   <!-- Week navigation. Moves the whole dashboard - feed, rail and box scores -
-       to another week, and sets which week the Players table can scope to. -->
+       to another week, and sets which week the Players table can scope to.
+       The arrows step one week; the dropdown jumps straight to any week. -->
   <div id="weeknav" role="group" aria-label="Week">
     <button type="button" id="wk-prev" aria-label="Previous week">&#9666;</button>
-    <span id="wk-label" class="num">&nbsp;</span>
+    <select id="wk-select" class="num" aria-label="Go to week" title="Jump to a week"></select>
     <button type="button" id="wk-next" aria-label="Next week">&#9656;</button>
   </div>
 

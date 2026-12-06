@@ -2284,18 +2284,31 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
 }
 #weeknav button:hover:not(:disabled) { color: var(--fg); background: var(--surface-2); }
 #weeknav button:disabled { opacity: 0.3; cursor: default; }
-#wk-label {
+/* The week dropdown reads as the old label: no box of its own, a small caret.
+   Its options are the browser's own list, so they get plain colours that read
+   on both a dark and a light system menu. */
+#wk-select {
+  appearance: none;
+  -webkit-appearance: none;
   font-size: var(--t-sm);
   font-family: var(--mono);
   color: var(--fg-2);
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%2398a1b0'/%3E%3C/svg%3E") no-repeat right 4px center;
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: 2px 14px 2px 6px;
   min-width: 42px;
   text-align: center;
+  cursor: pointer;
 }
+#wk-select:hover:not(:disabled) { color: var(--fg); background-color: var(--surface-2); }
+#wk-select:disabled { opacity: 0.6; cursor: default; }
+#wk-select option { color: #111; background: #fff; }
 
 /* Safari zooms the whole page when an input smaller than 16px takes focus,
    and never zooms back out. Every input in the app needs the floor. */
 @media (max-width: 700px), (max-height: 500px) and (max-width: 900px) {
-  #su-name, .pl-search, .pl-min input { font-size: 16px; }
+  #su-name, .pl-search, .pl-min input, #wk-select { font-size: 16px; }
 
   /* The bar stacks, and the chip groups scroll sideways rather than wrapping
      into four rows that leave no room for the table itself. */
@@ -2341,7 +2354,7 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
   .pl-note, .tr-verdict, .fd-row, .fd-left { padding-inline: var(--s3); }
 
   #weeknav button { width: 30px; height: 30px; }
-  #wk-label { min-width: 38px; }
+  #wk-select { min-width: 38px; min-height: 30px; }
 }
 
 /* =============================================================================
