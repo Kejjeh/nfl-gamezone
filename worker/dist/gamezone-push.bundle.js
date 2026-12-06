@@ -6,8 +6,6 @@
 // flattened into one module so it can be pasted into the Cloudflare dashboard
 // editor, which takes a single file. Deploying with wrangler does NOT need
 // this - wrangler bundles the modules itself. Edit the sources, never this.
-//
-// Built 2026-12-05.
 
 /* --------------------------------------------------- js/bets-core.js */
 
