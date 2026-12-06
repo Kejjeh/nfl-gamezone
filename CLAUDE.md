@@ -24,7 +24,7 @@ node tools/pwin-source-test.mjs                 # win-probability constants equa
 node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 92 passed, 0 failed
 node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
 node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
-node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 67 passed, 0 failed
+node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 83 passed, 0 failed
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
 node tools/streamers-test.mjs                   # this week's free-agent pickups; offline. expect: 28 passed, 0 failed
@@ -333,7 +333,12 @@ npm test                                        # the same, then tools/worker-li
   An unmatched row is counted and left out, never guessed. A game counts only
   when the schedule says `complete` and both teams have rows. Otherwise an
   unplayed game reads as zero allowed and ranks that defence the stingiest.
-  Rank 1 = fewest allowed (hardest). The easy/hard thirds in `RATING_CUTS`
+  Rank 1 = fewest allowed (hardest), ranked on `adjustAllowed()`'s value -
+  allowed above those players' other games, shrunk (README, "Points allowed,
+  adjusted"): the raw per-game table predicted the next week worse than
+  assuming every defence average. A position with no measurable spread
+  (`signal: false`) gets no ranks, never 32 teams tied 1st, which would rate
+  every matchup "hard". The easy/hard thirds in `RATING_CUTS`
   are a threshold and the owner's call. A team on no week of the schedule is
   `unknown`, never a bye.
 - **`hidden` does not hide an element a class gives a `display` to.** The

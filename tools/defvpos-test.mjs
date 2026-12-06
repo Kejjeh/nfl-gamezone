@@ -80,7 +80,9 @@ check('reduce counts the other positions', r1.otherPos, 1);
 check('reduce counts rows with no opponent', r1.noTeam, 1);
 check('reduce scores with season.scoreWith, not a second dot product',
   r1.rows.map((r) => r[3]), [...W1.slice(0, 5), W1[7]].map((r) => scoreWith(r.stats, SET)));
-check('reduce row shape', r1.rows[0], ['QB', 'AAA', 'BBB', 8]);
+check('reduce row shape', r1.rows[0], ['QB', 'AAA', 'BBB', 8, 'QB-AAA', 1]);
+check('a row with no snap and no points did not play', r1.rows[4].slice(4), ['QB-DDD', 0]);
+check('a snap with no points played', dvp.reduceWeek([row('WR', 'AAA', 'BBB', { off_snp: 3 })], SET).rows[0][5], 1);
 check('reduce tolerates a non-array payload', dvp.reduceWeek(null, SET), { rows: [], otherPos: 0, noTeam: 0 });
 
 const weeks = new Map([[1, r1], [2, dvp.reduceWeek(W2, SET)], [3, dvp.reduceWeek(W3, SET)]]);
@@ -165,6 +167,7 @@ check('p1 opponents and ranks', S('p1').weeks.map((w) => [w.week, w.opp, w.home,
 check('p1 average rank', S('p1').avgRank, 2.33);
 check('p1 rating', S('p1').rating, 'neutral');
 check('p1 per-game average carried', S('p1').weeks[1].avg, 14);
+check('p1 adjusted value carried (none before adjustAllowed)', S('p1').weeks[1].value, null);
 
 // p4 (DDD): w15 bye, w16 at BBB rank 3, w17 vs EEE (no rank). Rated on one
 // ranked game: 3 of 4 = 0.75, easy.
@@ -187,6 +190,71 @@ check('a team defence is unranked but keeps its opponents', [S('AAA').unranked, 
 check('a team defence has no rating', S('AAA').rating, null);
 check('a player the dictionary lacks is unknown, not "no NFL team"', [S('p9').name, S('p9').unknownPlayer, S('p9').noTeam], [null, true, false]);
 check('a listed player with no team is not unknown', [S('p6').unknownPlayer, S('p6').noTeam], [false, true]);
+
+/* ------------------------------------------- adjusted for who it faced */
+
+// Four teams, three weeks, a round robin. Every QB scores 10 every week,
+// except T1's, who scores 20 against T2 (week 1) and 10 against T3 and T4.
+//
+// Each QB's yardstick is his average in his OTHER games. T1's QB: against T2,
+// 20 - mean(10, 10) = +10; against T3, 10 - mean(20, 10) = -5; against T4 the
+// same, -5. Everyone else's excess is 0. So per defence (3 games each):
+//   T1 [0, 0, 0] mean 0       T2 [10, 0, 0] mean 3.333
+//   T3 [-5, 0, 0] mean -1.667 T4 [-5, 0, 0] mean -1.667      grand 0
+// Within-team squares: T2 44.44 + 11.11 + 11.11, T3 and T4 11.11 + 2.78 +
+// 2.78 each = 100 over 8 degrees of freedom: sigma^2 = 12.5.
+// Between: (0 + 11.11 + 2.78 + 2.78) / 3 = 5.556; noise 12.5 / 3 = 4.167;
+// tau^2 = 1.389; kept = 1.389 / (1.389 + 4.167) = 0.25.
+// Values: T1 0, T2 +0.83, T3 and T4 -0.42 -> ranks T3 1, T4 1, T1 3, T2 4.
+{
+  const SCH = dvp.scheduleIndex([
+    g(1, 'T2', 'T1'), g(1, 'T4', 'T3'),
+    g(2, 'T3', 'T1'), g(2, 'T4', 'T2'),
+    g(3, 'T4', 'T1'), g(3, 'T3', 'T2'),
+  ]);
+  const qb = (team, opp, pts) => row('QB', team, opp, { pass_td: pts / 4 });
+  const wk = (w, games, special = {}) => dvp.reduceWeek(games.flatMap(([a, b]) => [
+    qb(a, b, special[a] ?? 10), qb(b, a, special[b] ?? 10)]), SET);
+  const WEEKS = new Map([
+    [1, wk(1, [['T1', 'T2'], ['T3', 'T4']], { T1: 20 })],
+    [2, wk(2, [['T1', 'T3'], ['T2', 'T4']])],
+    [3, wk(3, [['T1', 'T4'], ['T2', 'T3']])],
+  ]);
+  const built = dvp.buildAllowed({ weeks: WEEKS, schedule: SCH, through: 3 });
+  check('raw ranks first: T2 allowed the most', ['T1', 'T2', 'T3', 'T4'].map((t) => built.teams.get(t).pos.QB.rank), [1, 4, 1, 1]);
+  const adj = dvp.adjustAllowed({ teams: built.teams, weeks: WEEKS, counts: built.counts });
+  const P = (t) => built.teams.get(t).pos.QB;
+  check('excess: what a defence allowed above those players\' other games',
+    ['T1', 'T2', 'T3', 'T4'].map((t) => P(t).excess), [0, 3.33, -1.67, -1.67]);
+  check('shrinkage: tau, sigma, grand', [adj.QB.tau, adj.QB.sigma, adj.QB.grand, adj.QB.signal], [1.18, 3.54, 0, true]);
+  check('the share kept is tau^2 / (tau^2 + sigma^2 / n)', P('T2').kept, 0.25);
+  check('values are shrunk toward the league', ['T1', 'T2', 'T3', 'T4'].map((t) => P(t).value), [0, 0.83, -0.42, -0.42]);
+  check('ranks are on the adjusted value', ['T1', 'T2', 'T3', 'T4'].map((t) => P(t).rank), [3, 4, 1, 1]);
+  check('the raw rank is kept beside it', ['T1', 'T2', 'T3', 'T4'].map((t) => P(t).rawRank), [1, 4, 1, 1]);
+  // Nobody but QBs played: every other position is all zero, no signal.
+  check('a position with no spread is not ranked', [adj.WR.signal, P('T1') && built.teams.get('T1').pos.WR.rank], [false, null]);
+
+  // Everyone scores 10 every week: no defence differs, nothing is ranked.
+  const flat = new Map([[1, wk(1, [['T1', 'T2'], ['T3', 'T4']])], [2, wk(2, [['T1', 'T3'], ['T2', 'T4']])], [3, wk(3, [['T1', 'T4'], ['T2', 'T3']])]]);
+  const fb = dvp.buildAllowed({ weeks: flat, schedule: SCH, through: 3 });
+  const fa = dvp.adjustAllowed({ teams: fb.teams, weeks: flat, counts: fb.counts });
+  check('no spread: no signal', fa.QB.signal, false);
+  check('...no ranks, rather than four teams tied 1st (which rates "hard")', ['T1', 'T2', 'T3', 'T4'].map((t) => fb.teams.get(t).pos.QB.rank), [null, null, null, null]);
+  check('...and every value is the league average', ['T1', 'T2', 'T3', 'T4'].map((t) => fb.teams.get(t).pos.QB.value), [0, 0, 0, 0]);
+
+  // A player who did not play is no yardstick and no excess; one with no
+  // other game has nothing to be compared with.
+  const W = new Map([
+    [1, dvp.reduceWeek([qb('T1', 'T2', 20), qb('T2', 'T1', 10), qb('T3', 'T4', 10), qb('T4', 'T3', 10),
+      row('WR', 'T1', 'T2', {})], SET)],
+  ]);
+  const one = dvp.buildAllowed({ weeks: W, schedule: SCH, through: 1 });
+  dvp.adjustAllowed({ teams: one.teams, weeks: W, counts: one.counts });
+  check('one game each: no yardstick, so no excess', ['T1', 'T2'].map((t) => one.teams.get(t).pos.QB.excess), [0, 0]);
+  const none = dvp.buildAllowed({ weeks: new Map(), schedule: SCH, through: 0 });
+  dvp.adjustAllowed({ teams: none.teams, weeks: new Map(), counts: none.counts });
+  check('a team with no counted game has no value, not 0', [none.teams.get('T1').pos.QB.value, none.teams.get('T1').pos.QB.rank], [null, null]);
+}
 
 /* ----------------------------------------------------------- report */
 
