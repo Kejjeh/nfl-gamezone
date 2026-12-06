@@ -772,8 +772,12 @@ once per change and not on every render.
 green in the easy third and red in the hard third. The rating averages a
 player's ranks over his non-bye weeks and splits by thirds of the ranked teams:
 with 32 ranked, 1–10 is *hard*, 11–21 *neutral* and 22–32 *easy*. The thirds are
-a threshold, which makes them the owner's call, not a measurement. They sit in
-`RATING_CUTS` in `js/defvpos.js`.
+a threshold, not a measurement, and the owner chose them on 2026-12-05 (issue
+#34) over quartiles, fifths and a cut on points allowed. Averaging three
+playoff weeks already pulls a player toward the middle: with each week's rank
+taken as independent, thirds flag about 15% of players hard and 18% easy,
+quartiles 6% and 8%, fifths 3% and 5%. They sit in `RATING_CUTS` in
+`js/defvpos.js`.
 
 A **bye** reads `BYE` and is left out of the average. A player whose team
 does not appear anywhere on the schedule reads `?`, never `BYE`. A player not
