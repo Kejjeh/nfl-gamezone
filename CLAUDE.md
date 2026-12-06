@@ -19,7 +19,7 @@ node tools/bets-test.mjs                        # bet settlement; offline. expec
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 184 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
-node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 274 passed, 0 failed
+node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 294 passed, 0 failed
 node tools/pwin-source-test.mjs                 # win-probability constants equal gridiron's fitted file (docs/live_pwin_v1.json); offline. expect: 12 passed, 0 failed
 node tools/playoffs-test.mjs                    # playoff odds; offline, fixed seed. expect: 92 passed, 0 failed
 node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
@@ -542,6 +542,14 @@ npm test                                        # the same, then tools/worker-li
   Sleeper's projection rows do not carry them, so a projected defence is a
   little light and there is no upstream number to fix it with. Known gap, not
   a bug.
+- **A live defence's points still to come are not `proj × f`.** Sleeper's
+  live DEF total already holds the points-allowed band for the score so far,
+  so `proj × f` counted the band twice (3.5 points too high mid-game, 7.1
+  early, graded on 2025-26). `buildSide()` gives a DEF in a live game its own
+  `mu` from `liveDefenceMu()`: the non-band projection still to come plus the
+  band's expected change, the opponent's further points `N(rate f, 10 sqrt f)`
+  (`PA_LIVE`). `starterTerms()` uses `mu` only while `f > 0`, so `swing()`'s
+  settled copy does not count it twice. README, "Graded again".
 - **A starter with no game gets `f = 0`, never 1.** Bye, empty slot (`"0"` in
   `starters`), or a team the scoreboard does not carry: he scores nothing this
   week, and a full game still to come would invent points on his side.

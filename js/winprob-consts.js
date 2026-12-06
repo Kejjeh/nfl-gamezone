@@ -70,6 +70,17 @@ export const CONSTS = {
 // value.
 export const OT_FRACTION = 0.02;
 
+// A defence in a live game: how many more points its opponent will score.
+// Sleeper's live DEF total already carries the points-allowed band for the
+// score so far, so the rest of the game can only move that band, mostly down.
+// The model adds the band's expected change rather than proj * f, which would
+// count the band a second time. Measured on every 2025 and 2026 regular-season
+// game in nflverse play-by-play (452 games, 2026-12-06): with a share f of
+// the game left, the opponent scores N(rate * f, sd * sqrt(f)) more, sd 9.9-10.1
+// at f = 0.5-0.9. `rate` is Sleeper's own projected `pts_allow` for that
+// defence; the fallback is the league-wide 23-24 points a game.
+export const PA_LIVE = { sd: 10, rate: 23.5 };
+
 // Sleeper tags that mean a starter will score nothing more this week. Compared
 // case-insensitively; anything else (Questionable, Probable, null) is ignored,
 // because those players usually do play.

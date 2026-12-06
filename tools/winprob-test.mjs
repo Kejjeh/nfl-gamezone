@@ -726,6 +726,65 @@ check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, t
   }
 }
 
+/* ------------------------------------- a defence in a live game (PA_LIVE) */
+
+{
+  const sc = { sack: 1, int: 2, pts_allow_0: 10, pts_allow_1_6: 7, pts_allow_7_13: 4,
+    pts_allow_14_20: 1, pts_allow_21_27: 0, pts_allow_28_34: -1, pts_allow_35p: -4 };
+  check('band: shutout', wp.allowedBand(0, sc), 10);
+  check('band: 6 is 1-6', wp.allowedBand(6, sc), 7);
+  check('band: 7 is 7-13', wp.allowedBand(7, sc), 4);
+  check('band: 20 / 21', [wp.allowedBand(20, sc), wp.allowedBand(21, sc)], [1, 0]);
+  check('band: 35 and up', wp.allowedBand(52, sc), -4);
+  check('band: a league that scores none', wp.allowedBand(3, { sack: 1 }), 0);
+
+  const game = { state: 'in', home: { abbr: 'WSH', score: 17 }, away: { abbr: 'DAL', score: 3 } };
+  check('opponent score: Sleeper WAS is ESPN WSH', wp.opponentScore(game, 'WAS'), 3);
+  check('opponent score: away side', wp.opponentScore(game, 'DAL'), 17);
+  check('opponent score: neither side is null, not 0', wp.opponentScore(game, 'NYG'), null);
+
+  // Hand-computed: 20 allowed, a hundredth of the game left, rate 24, sd 10:
+  // X ~ N(0.24, 1). Any point at all (X rounds to >= 1) drops the band from
+  // 14-20 (1) to 21-27 (0), so the band's expected change is -P(X > 0.5).
+  const stats = { sack: 2, int: 1, pts_allow: 24, pts_allow_21_27: 1 };
+  const mu = wp.liveDefenceMu({ stats, scoring: sc, f: 0.01, paNow: 20 });
+  near('live DEF: band change late in a game', mu, 4 * 0.01 - (1 - wp.phi((0.5 - 0.24) / 1)), 1e-9);
+  near('live DEF: the projected band itself is not added', wp.liveDefenceMu({ stats, scoring: sc, f: 0.5, paNow: 40 }), 4 * 0.5, 1e-9);
+
+  // With bands that only fall as points go up, the rest of the game can only
+  // cost a defence, so mu never beats the non-band projection still to come.
+  let worst = -Infinity;
+  for (const f of [0.05, 0.25, 0.5, 0.75, 0.99]) for (let pa = 0; pa <= 45; pa += 3) {
+    worst = Math.max(worst, wp.liveDefenceMu({ stats, scoring: sc, f, paNow: pa }) - 4 * f);
+  }
+  check('live DEF: never above the non-band projection', worst <= 1e-12, true);
+  // The old proj * f counted the band twice: a shut-out defence at half time
+  // projected to allow 24 read 0.5 * (4 + 0) on top of the 10 already banked.
+  const half = wp.liveDefenceMu({ stats, scoring: sc, f: 0.5, paNow: 0 });
+  check('live DEF: a half-time shutout expects to lose band points', half < 2 - 3, true);
+
+  const rowFor = (pid) => (pid === 'WAS' || pid === 'NYG' ? { stats, injury: null } : null);
+  const side = (g) => wp.buildSide({ ids: ['WAS'], now: 10, scoring: sc, rowFor, posFor: () => 'DEF', gameFor: () => g });
+  const live = side({ ...game, period: 3, clock: '15:00' });
+  near('buildSide: a live defence carries its own mu', live.starters[0].mu,
+    wp.liveDefenceMu({ stats, scoring: sc, f: 0.5, paNow: 3 }), 1e-12);
+  check('buildSide: pre-game keeps proj * f', 'mu' in side({ ...game, state: 'pre' }).starters[0], false);
+  const lost = wp.buildSide({ ids: ['NYG'], now: 0, scoring: sc, rowFor, posFor: () => 'DEF',
+    gameFor: () => ({ ...game, period: 3, clock: '15:00' }) });
+  check('buildSide: a game that names neither side is reported', lost.noOpponent, ['NYG']);
+  check('buildSide: ... and keeps proj * f', 'mu' in lost.starters[0], false);
+  near('sideTerms uses the defence mu', wp.sideTerms(live).mu, live.starters[0].mu, 1e-12);
+
+  // swing() settles a starter with f = 0; his own mu must not survive that,
+  // or his points would be counted in `now` and again in the sum.
+  const other = { now: 50, starters: [{ pos: 'WR', proj: 10, f: 0.5 }] };
+  const d = live.starters[0];
+  const hit = wp.pWin({ now: 10 + d.mu, starters: [{ ...d, f: 0 }] }, other).p;
+  const bust = wp.pWin({ now: 10, starters: [{ ...d, f: 0 }] }, other).p;
+  near('swing settles a live defence once', wp.swing(live, other, 0), hit - bust, 1e-12);
+  check('a settled defence adds nothing', wp.starterTerms({ ...d, f: 0 }).mu, 0);
+}
+
 /* ----------------------------------------------------------- the module */
 
 // This path must not touch app state: everything above ran without a league
