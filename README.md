@@ -1482,6 +1482,33 @@ empties the feed with no visible cause is indistinguishable from a broken app.
 `◆ 3` for your opponent's. The rail is the surface you scan to decide where to
 look, and without these it said nothing about your team.
 
+### gridiron's moves on the header button
+
+The header's gridiron button opens gridiron's decision board. With Settings ->
+"gridiron's board" on, it also reads gridiron's small public feed
+(`kejjeh.github.io/gridiron/gamezone.json`, same origin as this page, every
+15 minutes) and carries a badge: how many moves the board marks as needed this
+week, or `IR` when a player in the IR slot will freeze the lineup (gridiron
+ADR-0002). Hover or long-press for the titles.
+
+What it counts is gridiron's own verdict, never recomputed here: an
+`ACTIONABLE` move whose urgency is `NOW`, `TODAY`, `THIS WEEK` or `UNKNOWN`
+(an empty slot). Optional swaps (`INFO`), claims that depend on a player still
+being free (`CONDITIONAL`) and moves gridiron withheld on stale inputs are left
+off the count and named as "N more on the board".
+
+It is off by default because the feed carries no league id: the page cannot
+tell whether the board is for the league connected here. It also fails loud:
+- a board built for another week than the one shown carries no count;
+- a board older than 12 hours (`STALE_HOURS`, the owner's call) is greyed and
+  the tooltip says how old it is;
+- a feed with an unknown schema or a missing list shows no badge, and the
+  tooltip says it could not be read, never that there is nothing to do.
+
+`tools/gridiron-feed-test.mjs` pins all of that offline;
+`tools/upstream-check.mjs` reads the live feed so a schema change on
+gridiron's side turns the daily drift check red.
+
 ## League history
 
 A **History** tab sits in the stats panel once a league is connected. It walks
