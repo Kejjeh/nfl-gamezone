@@ -95,6 +95,9 @@ linked", the name matcher needs a new case — add it to the index in
 The arrows beside the matchup in the header move the whole dashboard — feed,
 rail, box scores and your matchup — to another week, and rewrite `?week=` so the
 URL can be shared or reloaded. `[` and `]` do the same from the keyboard.
+The week between the arrows is a dropdown: pick any week to jump straight to it
+instead of stepping one at a time. It lists weeks 1-18 and marks the week in
+progress `· now`; like the arrows, it is disabled while a switch is loading.
 
 A switch tears down everything keyed by a game id, because a different week is a
 different set of games and leaving the old plays behind would merge two weeks
@@ -104,7 +107,7 @@ touchdown in it.
 
 `?week=8` still works as a starting point, and `?seasontype=1|2|3` selects pre /
 regular / post season. The regular season is 18 weeks; the playoffs are a
-different `seasontype`, not a week past 18, so the arrows stop there.
+different `seasontype`, not a week past 18, so the arrows and the dropdown stop there.
 
 **The matchup follows the week on screen.** It used to be set from Sleeper's own
 `/state/nfl` `week`, which is the *transaction* week: from Tuesday it has already
