@@ -18,6 +18,7 @@ import { notify, notifySupported } from './alerts.js';
 import * as store from './store.js';
 import { SEASON } from './config.js';
 import { flexMoves } from './flexorder.js';
+import { readiness, HEADLINE } from './ready.js';
 import { readLine, impliedFor } from './vegas.js';
 import { conditions, weatherText } from './weather.js';
 import * as injuryWatch from './injurywatch-ui.js';
@@ -402,16 +403,20 @@ function trapBody(t) {
 
 // Keep a late swap open (flexorder.js): the later kickoff belongs in FLEX,
 // where any position the slot takes can still replace him.
-function flexHtml(name) {
+function flexFor() {
   const s = state.sleeper;
   const gameFor = (pid) => espn.gameForTeam(sleeper.playerTeam(pid) || pid);
-  const moves = flexMoves({
+  return flexMoves({
     lineup: (s.myLineup || []).map(String),
     slots: s.slotLabels || [],
     posFor: (pid) => sleeper.playerPos(pid) || (/^[A-Z]{2,3}$/.test(pid) ? 'DEF' : ''),
     kickoffOf: (pid) => { const g = gameFor(pid); const t = g?.date ? Date.parse(g.date) : NaN; return Number.isFinite(t) ? t : null; },
     startedOf: (pid) => { const g = gameFor(pid); return !!g && g.state !== 'pre'; },
   });
+}
+
+function flexHtml(name) {
+  const moves = flexFor();
   if (!moves.length) return '';
   const at = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   return '<p class="ss-sub">Keep a late swap open</p><ol class="ss-list ss-best">'
@@ -487,16 +492,40 @@ function notifyHoles(holes) {
 
 let popOpen = false;
 
+// The verdict (ready.js) from the checks already made for this render.
+function readyFor(fc) {
+  if (!fc?.canChange) return null;
+  const best = fc.best && !fc.best.error ? fc.best : null;
+  return readiness({
+    traps: fc.traps?.length || 0,
+    holes: fc.holes?.length || 0,
+    gain: best?.gain || 0,
+    flex: flexFor().length,
+    unprojected: (best?.frozen || []).filter((f) => f.why === 'unprojected').length,
+  });
+}
+
+function readyHtml(fc) {
+  const r = readyFor(fc);
+  if (!r) return '';
+  const mark = { fix: '⚠', improve: '↑', check: '?' };
+  return `<div class="ss-ready ss-ready-${r.level}"><b>${r.level === 'ready' ? '✓ ' : ''}${escapeHtml(HEADLINE[r.level])}</b>`
+    + (r.lines.length ? `<ul>${r.lines.map((l) => `<li class="ss-r-${l.level}">${mark[l.level]} ${escapeHtml(l.text)}</li>`).join('')}</ul>` : '')
+    + '</div>';
+}
+
 function startSitButton(fc) {
   const n = fc.holes.length + (fc.traps?.length || 0);
   if (!n && !fc.ss && !fc.best) return '';
+  const ready = !n && readyFor(fc)?.level === 'ready';
   // Long label on desktop; on a phone the short one, so the button does not
   // squeeze the team names beside it.
   const warnings = [...(fc.traps || []).map(trapText), ...fc.holes.map(holeText)];
-  const long = n ? `⚠ ${n === 1 ? warnings[0] : `${n} holes`}` : 'Start/sit';
-  const short = n ? `⚠ ${n}` : '⇄';
+  const long = n ? `⚠ ${n === 1 ? warnings[0] : `${n} holes`}` : ready ? '✓ Ready' : 'Start/sit';
+  const short = n ? `⚠ ${n}` : ready ? '✓' : '⇄';
   const title = n ? `${warnings.join('; ')}. Open start/sit.`
-    : 'Bench swaps, ranked by what each does to your chance to win';
+    : ready ? 'Ready for kickoff: no holes, no IR-slot trap, and the best lineup is set. Open start/sit.'
+      : 'Bench swaps, ranked by what each does to your chance to win';
   return `<button type="button" id="mu-ss" class="mu-ss${n ? ' warn' : ''}" aria-expanded="${popOpen}"
     aria-controls="mu-pop" aria-label="${escapeHtml(n ? title : 'Start/sit')}" title="${escapeHtml(title)}">`
     + `<span class="mu-ss-long">${escapeHtml(long)}</span><span class="mu-ss-short" aria-hidden="true">${short}</span></button>`;
@@ -545,6 +574,7 @@ function popoverHtml(fc) {
   const name = (pid) => (!pid || pid === '0' ? 'the empty slot' : sleeper.playerName(pid));
   const parts = ['<div class="ss-head"><b>Start / sit</b>'
     + '<button type="button" id="mu-pop-close" aria-label="Close">&times;</button></div>'];
+  parts.push(readyHtml(fc));
 
   if (fc.traps?.length) {
     parts.push(`<ul class="ss-holes">${fc.traps.map((t) => `<li>⚠ <b>${escapeHtml(trapText(t))}</b>. `
