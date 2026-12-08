@@ -48,7 +48,7 @@ async function load(leagueId, token, onChange) {
     let title = null, titleError = null, bracket = null;
     try {
       bracket = await bracketFor(leagueId, league, fmt);
-      title = po.simulateTitle(fmt, season, bracket);
+      title = po.simulateTitle(fmt, season, bracket, { focus: state.sleeper.myRosterId ?? null });
     } catch (e) {
       console.warn('title odds:', e);
       titleError = e.message || String(e);
@@ -110,7 +110,7 @@ export function render(onChange) {
       <br><button type="button" class="chip" data-po-refresh>Try again</button></div>`;
   }
 
-  const { fmt, season, odds, title, titleError, bracket } = cur;
+  const { fmt, season, odds, title, titleError, bracket, league } = cur;
   const showBye = fmt.byes != null && fmt.byes > 0;
   const name = (id) => sleeper.rosterLabel(id);
   const rows = odds.map((r, i) => `
@@ -152,6 +152,8 @@ export function render(onChange) {
      (<a href="${DECISIONS_URL}" target="_blank" rel="noopener">decisions</a>).`,
   ].filter(Boolean);
 
+  const path = title?.path && s.myRosterId != null ? pathHtml(title, bracket, league, s.myRosterId, name) : '';
+
   return `<section class="po">
       <div class="po-head"><h3>Playoff odds</h3>
         <button type="button" class="chip" data-po-refresh>Refresh</button></div>
@@ -162,8 +164,34 @@ export function render(onChange) {
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>
+      ${path}
       <p class="ld-note">${notes.join(' ')}</p>
     </section>`;
+}
+
+// Your path to the title: per round of the winners' path, how often you play
+// it, the opponents you meet most, and how often you beat each in the sim.
+function pathHtml(title, bracket, league, me, name) {
+  const sims = po.DEFAULTS.sims;
+  const last = bracket.finalRound;
+  const roundName = (r) => (r === last ? 'Final' : r === last - 1 ? 'Semifinal' : r === last - 2 ? 'Quarterfinal' : `Round ${r}`);
+  // Week numbers only where one round is one week (playoff_round_type 0).
+  const start = Number(league?.settings?.playoff_week_start);
+  const oneWeek = Number(league?.settings?.playoff_round_type ?? 0) === 0 && Number.isInteger(start);
+  const rows = title.path.filter((rd) => rd.sims > 0).map((rd) => {
+    const opps = rd.opps.slice(0, 3).map((o) =>
+      `<li><span class="po-path-opp">${esc(name(o.id))}</span> <span class="num">${pct(o.n / sims)}</span>
+        <span class="po-path-win">you win ${pct(o.won / o.n)}</span></li>`).join('');
+    const more = rd.opps.length > 3 ? `<li class="po-path-more">${rd.opps.length - 3} more</li>` : '';
+    return `<div class="po-path-round">
+        <div class="po-path-head"><b>${roundName(rd.round)}</b>${oneWeek ? ` · week ${start + rd.round - 1}` : ''}
+          <span class="num">you play it in ${pct(rd.sims / sims)}</span></div>
+        <ul>${opps}${more}</ul>
+      </div>`;
+  }).join('');
+  if (!rows) return `<p class="ld-note">Your team reaches no playoff game in any simulation.</p>`;
+  return `<div class="po-path"><h4>Your path to the title · ${pct(title.get(me)?.title)}</h4>${rows}
+    <p class="ld-note">Share of all simulations. &ldquo;You win&rdquo; is how often you won that meeting in the simulations where it happened.</p></div>`;
 }
 
 export function wire(el, onChange) {

@@ -21,7 +21,7 @@ node tools/defence-test.mjs                     # team-defence counting; offline
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
 node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 294 passed, 0 failed
 node tools/pwin-source-test.mjs                 # win-probability constants equal gridiron's fitted file (docs/live_pwin_v1.json); offline. expect: 12 passed, 0 failed
-node tools/playoffs-test.mjs                    # playoff and title odds; offline, fixed seed. expect: 118 passed, 0 failed
+node tools/playoffs-test.mjs                    # playoff and title odds, path to the title; offline, fixed seed. expect: 126 passed, 0 failed
 node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
 node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
 node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 83 passed, 0 failed

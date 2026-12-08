@@ -502,6 +502,13 @@ A failure costs the two title columns only. The final is the game with
 5th-place games are left out). This uses the owner's score model from issue
 #9 for the playoff weeks too; nothing new was chosen.
 
+**Your path to the title**, under the table, comes from the same run
+(`simulateTitle(..., { focus })`, which changes no odds): per round of the
+winners' path, how often your team plays it, the three opponents it meets
+most, and how often it won each meeting in the simulations where it
+happened. Week numbers are shown only for `playoff_round_type` 0, where one
+round is one week.
+
 ### Tests
 
 `node tools/playoffs-test.mjs` runs offline with a fixed seed, on hand-built
