@@ -19,6 +19,7 @@ import * as store from './store.js';
 import { SEASON } from './config.js';
 import { flexMoves } from './flexorder.js';
 import { readLine, impliedFor } from './vegas.js';
+import { conditions, weatherText } from './weather.js';
 import * as injuryWatch from './injurywatch-ui.js';
 import * as iw from './injurywatch.js';
 
@@ -656,6 +657,13 @@ function kickoffText(iso) {
   return d.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
+// His game's forecast (weather.js), or null.
+function weatherFor(pid) {
+  const team = sleeper.playerTeam(pid) || (/^[A-Z]{2,3}$/.test(pid) ? pid : '');
+  const g = team ? espn.gameForTeam(team) : null;
+  return g ? conditions(g.weather, g.indoor) : null;
+}
+
 // His NFL team's implied points from ESPN's betting line (vegas.js), or null.
 function impliedTeamTotal(pid) {
   const team = sleeper.playerTeam(pid) || (/^[A-Z]{2,3}$/.test(pid) ? pid : '');
@@ -693,9 +701,11 @@ function cellHtml(c, phase, theirs) {
   const swing = c.swing
     ? `<span class="pv-swing" title="${escapeHtml(theirs ? 'One of their starters with the most still riding on him' : 'One of your starters with the most still riding on him')}">`
       + `${c.swing.rank}. ${escapeHtml(pv.describeSwing(c.swing, phase))}</span>` : '';
+  const wx = c.status === 'pre' ? weatherFor(c.pid) : null;
+  const wxTag = wx?.flag ? `<span class="pv-wx" title="ESPN forecast">${escapeHtml(weatherText(wx))}</span>` : '';
   return `<div class="pv-cell${c.hole ? ' pv-hole' : ''}${c.status === 'live' ? ' pv-live' : ''}">`
     + `<div class="pv-name"><b>${escapeHtml(name)}</b> <span class="pv-meta">${escapeHtml(meta)}</span></div>`
-    + `<div class="pv-line"><span>${proj}</span>${tag}<span class="pv-st">${escapeHtml(status)}</span></div>`
+    + `<div class="pv-line"><span>${proj}</span>${tag}<span class="pv-st">${escapeHtml(status)}</span>${wxTag}</div>`
     + `${warn}${swing ? `<div>${swing}</div>` : ''}</div>`;
 }
 

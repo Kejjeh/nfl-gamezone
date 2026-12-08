@@ -358,6 +358,17 @@ sign has changed sides between ESPN versions. Anything that does not parse,
 or names a team not in the game, shows nothing. It's context only: no
 ranking, forecast or swap reads it.
 
+### Weather
+
+Before kickoff, a game tile whose ESPN forecast is snow (❄), rain (☂) or 25°F
+and colder (the temperature) shows it in warn colour. Every tile's tooltip
+holds the forecast or "Indoors". In the matchup preview, a starter whose game
+is flagged shows the forecast beside his kickoff (`weather.js`, tested by
+`tools/weather-test.mjs`). It comes from the scoreboard the page already
+polls (`event.weather`, `competitions[0].venue.indoor`). A dome has no
+weather, and a game with no forecast says nothing, never "clear". It's a
+nudge to look, not an adjustment: nothing ranks or projects on it.
+
 ### Best lineup and the IR-slot trap
 
 **Status: in the start/sit popover, built and tested offline; not yet seen

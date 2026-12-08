@@ -348,6 +348,7 @@ a.icon-btn, a.icon-btn:hover { text-decoration: none; }
 .ss-head button { font-size: 18px; line-height: 1; color: var(--fg-3); padding: 0 4px; }
 .ss-holes { list-style: none; margin: 0 0 var(--s2); padding: 0; color: var(--warn); }
 .ss-holes li { padding: 2px 0; }
+.pv-wx { color: var(--warn); margin-left: 6px; white-space: nowrap; }
 .hc-list { list-style: none; margin: var(--s1) 0 0; padding: 0; font-size: 13px; }
 .hc-list li { padding: 5px 0; border-top: 1px solid var(--line); }
 .hc-meta { color: var(--fg-3); font-size: 12px; }
@@ -528,6 +529,8 @@ body.panel-closed #panel { display: none; }
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
 }
+.g-foot .g-wx { color: var(--warn); white-space: nowrap; margin-left: auto; font-size: 13px; }
+.g-foot .g-ko { white-space: nowrap; }
 .g-foot .g-line {
   color: var(--fg-2);
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

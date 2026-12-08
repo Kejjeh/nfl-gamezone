@@ -104,6 +104,10 @@ function normalizeGame(e) {
       possessionTeamId: sit?.possession ? String(sit.possession) : null,
       lastPlayId: sit?.lastPlay?.id ? String(sit.lastPlay.id) : null,
       lastPlayText: sit?.lastPlay?.text || null,
+      // The forecast for an outdoor game and whether the venue is indoors,
+      // raw; weather.js reads them.
+      weather: e.weather ? { displayValue: e.weather.displayValue ?? null, temperature: e.weather.temperature ?? null } : null,
+      indoor: typeof c.venue?.indoor === 'boolean' ? c.venue.indoor : null,
       // The betting line ESPN shows before kickoff, raw; vegas.js reads it.
       odds: c.odds?.[0] ? { details: c.odds[0].details ?? null, overUnder: c.odds[0].overUnder ?? null } : null,
     };
