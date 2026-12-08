@@ -369,6 +369,20 @@ polls (`event.weather`, `competitions[0].venue.indoor`). A dome has no
 weather, and a game with no forecast says nothing, never "clear". It's a
 nudge to look, not an adjustment: nothing ranks or projects on it.
 
+### Ready for kickoff
+
+The top of the start/sit popover gives one verdict from checks that already
+exist (`ready.js`, tested by `tools/ready-test.mjs`):
+
+- **Not ready** for an IR-slot trap or a lineup hole.
+- **Playable, and it can be better** when the best lineup projects more (whole
+  cents, the best lineup's tie rule) or a late-swap move is open.
+- **Ready for kickoff** otherwise.
+
+Starters with no projection are listed as "check by hand" under any verdict,
+and never make a lineup ready on their own. When the verdict is ready, the
+header button reads "✓ Ready". It decides nothing the pieces did not.
+
 ### Best lineup and the IR-slot trap
 
 **Status: in the start/sit popover, built and tested offline; not yet seen
