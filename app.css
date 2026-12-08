@@ -2440,6 +2440,11 @@ table.po-table {
 .po-br-won { font-weight: 600; }
 .po-br-lost { color: var(--fg-3); }
 .po-br-tbd { color: var(--fg-3); font-style: italic; }
+.po-fix { margin-top: var(--s3); }
+.po-fix h4 { margin: 0 0 var(--s2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-2); }
+.po-fix ul { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.po-fix li { padding: 3px 0; border-top: 1px solid var(--line); }
+.po-fix li.po-fix-flip { color: var(--warn); font-weight: 600; }
 .po-path { margin-top: var(--s3); }
 .po-path h4 { margin: 0 0 var(--s2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-2); }
 .po-path-round { padding: var(--s2) 0; border-top: 1px solid var(--line); }

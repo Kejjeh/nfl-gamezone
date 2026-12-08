@@ -4,6 +4,7 @@
 import { state } from './state.js';
 import * as sleeper from './sleeper.js';
 import * as po from './playoffs.js';
+import * as corrections from './corrections-ui.js';
 
 // The owner's four modelling choices (dist, tiebreak, sims, week in progress)
 // were decided on issue #9 and are stated under the table.
@@ -179,6 +180,7 @@ export function render(onChange) {
       </table>
       ${drawn}
       ${path}
+      ${correctionsHtml()}
       <p class="ld-note">${notes.join(' ')}</p>
     </section>`;
 }
@@ -207,6 +209,15 @@ function bracketHtml(c, name, me) {
     ? 'Sleeper&rsquo;s bracket and points; a winner is marked only once Sleeper books it.'
     : 'If the season ended today: today&rsquo;s standings placed in the shape of this league&rsquo;s last bracket.';
   return `<div class="po-br"><h4>Bracket</h4><div class="po-br-rounds">${cols}</div><p class="ld-note">${note}</p></div>`;
+}
+
+// Stat corrections Sleeper made after booking a week (corrections-ui.js).
+function correctionsHtml() {
+  const log = corrections.recent().slice(0, 8);
+  if (!log.length) return '';
+  return `<div class="po-fix"><h4>Stat corrections</h4><ul>${log.map((d) =>
+    `<li class="${d.flipped ? 'po-fix-flip' : ''}">${esc(corrections.describe(d))}</li>`).join('')}</ul>
+    <p class="ld-note">Sleeper's matchup points re-read hourly for the newest two booked weeks, compared with the last read.</p></div>`;
 }
 
 // Your path to the title: per round of the winners' path, how often you play

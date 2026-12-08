@@ -617,6 +617,20 @@ standings placed in last season's shape, labelled "if the season ended
 today", with no points. With the title columns on, PF and #1 are hidden so
 the team name fits the panel.
 
+### Stat corrections
+
+At most once an hour (from the league poll), `corrections-ui.js` re-reads
+Sleeper's matchups for the newest booked week and the one before it, where
+corrections still land, and compares each team's points with the last read
+in whole cents (`corrections.js`, tested by `tools/corrections-test.mjs`).
+Anything that moved is logged (`muFix:<season>:<league>`, newest first) and
+listed under the Playoffs tab, and a result that changed is called out.
+Snapshots are kept as `muSnap:<season>:<league>:<week>` for 30 days. A
+desktop notification goes out when your team or your opponent moved, or any
+result flipped. The first read of a week is the baseline. A null score is
+skipped, never 0. A failed read changes nothing and is retried after the
+hour. Sleeper's points are truth: nothing is recomputed.
+
 ### Tests
 
 `node tools/playoffs-test.mjs` runs offline with a fixed seed, on hand-built
