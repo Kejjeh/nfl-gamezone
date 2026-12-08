@@ -518,3 +518,47 @@ export function simulateTitle(format, season, bracket, { sims = DEFAULTS.sims, s
   }
   return out;
 }
+
+/* ---------- the bracket, drawn ---------- */
+
+// The winners' path as rounds of games for the Playoffs tab, with Sleeper's
+// own points for each game's week. bracket: liveBracket() or
+// templateBracket(); standings: today's order (rank() rows), which places a
+// template's seeds and gives a live bracket's teams their seed. weekOf(r):
+// the week round r is played, or null when a round is not one week.
+// matchupsByWeek: Map week -> Sleeper matchups rows (may be missing).
+//
+// Returns [{ round, week, games: [{ m, a, b, winner }] }] where a and b are
+// { id, seed, pts } or null (not decided yet). pts is Sleeper's matchup
+// points, null when Sleeper has none; nothing is summed or recomputed. A
+// game's winner is Sleeper's `w` only - never the higher score, since a
+// week in progress has a leader and no winner.
+export function bracketView(bracket, standings, weekOf, matchupsByWeek) {
+  const seedOf = new Map(standings.map((t, i) => [t.id, i + 1]));
+  const won = new Map();
+  const who = (s) => (s == null ? null
+    : s.seed != null ? standings[s.seed - 1]?.id ?? null
+      : s.roster != null ? s.roster
+        : s.w != null ? won.get(s.w) ?? null : null);
+  const ptsOf = (week, id) => {
+    if (week == null) return null;
+    const row = (matchupsByWeek?.get(week) || []).find((r) => r.roster_id === id);
+    const p = row?.points == null ? NaN : Number(row.points);
+    return Number.isFinite(p) ? p : null;
+  };
+  const rounds = new Map();
+  for (const g of bracket.games) {
+    if (!bracket.path.has(g.m)) continue;
+    const week = weekOf(g.r);
+    const side = (s) => {
+      const id = who(s);
+      return id == null ? null : { id, seed: seedOf.get(id) ?? null, pts: ptsOf(week, id) };
+    };
+    const a = side(g.s1), b = side(g.s2);
+    const winner = g.w ?? null;
+    if (winner != null) won.set(g.m, winner);
+    if (!rounds.has(g.r)) rounds.set(g.r, { round: g.r, week, games: [] });
+    rounds.get(g.r).games.push({ m: g.m, a, b, winner, final: g.m === bracket.finalM });
+  }
+  return [...rounds.values()].sort((x, y) => x.round - y.round);
+}

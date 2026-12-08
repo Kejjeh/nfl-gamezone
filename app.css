@@ -2324,9 +2324,6 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
      what it does anyway; saying so costs nothing and a flex basis did not buy
      a row back. */
   .pl-search { width: 100%; min-width: 0; }
-  /* With the title columns the odds table is nine wide; PF and #1 give the
-     team name its room back on a phone (measured at 375). */
-  .po-table .po-pf, .po-table .po-top { display: none; }
   .pl-chips { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
   .pl-chips::-webkit-scrollbar { display: none; }
   .pl-chips button { min-height: 30px; }
@@ -2402,6 +2399,24 @@ table.po-table {
 .po-table tr.po-mine td { background: var(--surface-2); }
 .po-table tr.po-mine .po-team { color: var(--mine); }
 .po-table tr.po-cut td { border-bottom: 1px dashed var(--line-strong); }
+/* With the title columns the odds table is nine wide, more than the panel
+   (~300px on desktop) or a phone holds: PF and #1 give the team name its
+   room back. Without them nothing is hidden. */
+.po-table.po-has-title .po-pf, .po-table.po-has-title .po-top { display: none; }
+.po-br { margin-top: var(--s3); }
+.po-br h4 { margin: 0 0 var(--s2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-2); }
+.po-br-rounds { display: flex; gap: var(--s2); overflow-x: auto; }
+.po-br-round { flex: 1 0 112px; display: flex; flex-direction: column; justify-content: space-around; gap: var(--s2); }
+.po-br-head { white-space: nowrap; font-size: 11px; color: var(--fg-2); text-transform: uppercase; letter-spacing: .04em; }
+.po-br-game { border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+.po-br-team { display: flex; gap: 6px; align-items: baseline; padding: 4px 6px; font-size: 12px; }
+.po-br-team + .po-br-team { border-top: 1px solid var(--line); }
+.po-br-seed { color: var(--fg-3); width: 1em; text-align: right; }
+.po-br-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.po-br-mine .po-br-name { color: var(--mine); }
+.po-br-won { font-weight: 600; }
+.po-br-lost { color: var(--fg-3); }
+.po-br-tbd { color: var(--fg-3); font-style: italic; }
 .po-path { margin-top: var(--s3); }
 .po-path h4 { margin: 0 0 var(--s2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-2); }
 .po-path-round { padding: var(--s2) 0; border-top: 1px solid var(--line); }
