@@ -116,7 +116,10 @@ export function onNewPlay(play, game) {
   }
 }
 
-export function onRedZoneEntry(game) {
+// fantasy: { line, mine } from redzone.js, or null - the starters of yours
+// and theirs on the drive, added to the body; a drive with one of yours is
+// marked in the title.
+export function onRedZoneEntry(game, fantasy = null) {
   if (!state.primed) return;
   chimeRedZone();
 
@@ -132,7 +135,7 @@ export function onRedZoneEntry(game) {
     .filter(Boolean).join(' · ') || 'Inside the 20';
 
   notify(
-    `Red zone - ${game.away.abbr} ${game.away.score}-${game.home.score} ${game.home.abbr}`,
-    body
+    `${fantasy?.mine ? '★ ' : ''}Red zone - ${game.away.abbr} ${game.away.score}-${game.home.score} ${game.home.abbr}`,
+    fantasy?.line ? `${body}\n${fantasy.line}` : body
   );
 }

@@ -19,6 +19,7 @@ import * as betsUI from './bets-ui.js';
 import * as push from './push.js';
 import * as gridironFeed from './gridiron-feed-ui.js';
 import * as injuryWatch from './injurywatch-ui.js';
+import { redZoneStarters, redZoneLine } from './redzone.js';
 import { createPoller } from './poller.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -39,6 +40,23 @@ async function pool(items, limit, fn) {
 
 /* ---------- polling ---------- */
 
+// The starters of yours and theirs on a red-zone drive (redzone.js), for the
+// alert's body. null without a league.
+function redZoneFantasy(g) {
+  const s = state.sleeper;
+  if (!s.leagueId) return null;
+  const pid = g.possessionTeamId;
+  const driving = pid === g.home.id ? g.home.abbr : pid === g.away.id ? g.away.abbr : null;
+  const r = redZoneStarters({
+    driving, home: g.home.abbr, away: g.away.abbr,
+    lineups: { mine: s.myLineup || [], theirs: s.oppLineup || [] },
+    teamOf: (p) => sleeper.playerTeam(p) || (/^[A-Z]{2,3}$/.test(p) ? p : ''),
+    same: espn.sameTeam,
+    nameOf: sleeper.playerName,
+  });
+  return { line: redZoneLine(r), mine: r.mine.length > 0 };
+}
+
 async function pollScoreboard() {
   const { games, week } = await espn.fetchScoreboard({
     week: state.weekOverride,
@@ -53,7 +71,7 @@ async function pollScoreboard() {
     // Red-zone entry: rising edge only.
     const prev = state.redZone.get(g.id);
     const now = g.state === 'in' && g.isRedZone;
-    if (now && prev === false) alerts.onRedZoneEntry(g);
+    if (now && prev === false) alerts.onRedZoneEntry(g, redZoneFantasy(g));
     state.redZone.set(g.id, now);
   }
 
