@@ -268,7 +268,7 @@ a.icon-btn, a.icon-btn:hover { text-decoration: none; }
   flex-direction: column;
   gap: 3px;
 }
-.mu-wp, .mu-most {
+.mu-wp, .mu-most, .mu-need {
   font-size: var(--t-xs);
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
@@ -1540,7 +1540,7 @@ body.panel-closed #panel { display: none; }
 @media (max-height: 500px) and (max-width: 900px) {
   /* Same for the second caption line under the bar: the probability stays,
      the matters-most name (in its tooltip on desktop) goes. */
-  .mu-left, .mu-most { display: none; }
+  .mu-left, .mu-most, .mu-need { display: none; }
   header {
     flex-wrap: nowrap;
     padding-top: calc(4px + env(safe-area-inset-top));
