@@ -317,6 +317,21 @@ the late player can still be replaced by any position the slot takes. A
 started player, an empty slot or an unknown kickoff is never moved, each
 dedicated slot is used once, and a slot is a FLEX when `eligible()` lets
 more than one position in (so `SUPER_FLEX` counts).
+### Injury-tag changes
+
+After each projections refresh (at most every ten minutes, from the matchup
+poll), `injurywatch-ui.js` compares the injury tag on Sleeper's projection
+row for every player on your roster and each of the opponent's starters
+with the tag last seen this week (`injTags:<season>:<type>:<week>:<league>:<roster>`).
+What changed is logged (`injLog:...`, newest first) and shown at the top of
+the start/sit popover. A desktop notification goes out for your own players
+and for an opponent's starter newly ruled out. Three rules keep a gap from
+reading as news (`injurywatch.js`, tested by `tools/injurywatch-test.mjs`):
+the first look at a week is only a baseline; a player with no row now is not
+"healthy" and keeps his last tag; `Active` and no tag are the same. Out means
+`isOut()` from `winprob.js`, so Doubtful counts. The advice is limited to the
+two plain cases: your starter ruled out (swap him before his kickoff) and
+your bench player cleared.
 
 ### Best lineup and the IR-slot trap
 
