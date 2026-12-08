@@ -393,6 +393,18 @@ red-zone game. Then the starters on both teams are named "in this game",
 never guessed onto one side. A team defence is never named: it is on the
 field when the other team drives.
 
+### Points needed
+
+While the matchup is live, the header adds one line: "Need 68.2 more to pass
+their projected 132.4 · 9 starters left project 65.1" (`need.js`, tested by
+`tools/need-test.mjs`). Their projected final is `pWin()`'s `projB`: Sleeper's
+points so far plus what the model expects from their starters still to play.
+What you need is that, less your points so far. Beside it is `muA`, what your
+own starters still to play are expected to add, and how many of them have
+game left (`f > 0`). It is live only, by the same rule as the win chance: a
+pre-game "need 112.4" would read as a measured target. It is hidden on a
+sideways phone, as the matters-most line is.
+
 ### Best lineup and the IR-slot trap
 
 **Status: in the start/sit popover, built and tested offline; not yet seen

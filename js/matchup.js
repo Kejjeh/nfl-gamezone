@@ -19,6 +19,7 @@ import * as store from './store.js';
 import { SEASON } from './config.js';
 import { flexMoves } from './flexorder.js';
 import { readiness, HEADLINE } from './ready.js';
+import { pointsNeeded, needText } from './need.js';
 import { readLine, impliedFor } from './vegas.js';
 import { conditions, weatherText } from './weather.js';
 import * as injuryWatch from './injurywatch-ui.js';
@@ -789,7 +790,11 @@ function captionHtml(fc) {
     most = `<span class="mu-most" title="${escapeHtml(tip)}">Matters most: ${escapeHtml(name)}${fc.top.ours ? '' : ' (theirs)'}</span>`;
   }
 
-  return `<span class="mu-wp mu-wp-${fc.phase}" title="${escapeHtml([title, ...notes].join(' '))}">${escapeHtml(text)}${warn}</span>${most}`;
+  // Live only: what you need against their projected final (need.js).
+  const nd = needText(pointsNeeded(fc.result, fc.mine, fc.phase));
+  const need = nd ? `<span class="mu-need" title="Their points so far plus what the model expects from their starters still to play, less yours so far.">${escapeHtml(nd)}</span>` : '';
+
+  return `<span class="mu-wp mu-wp-${fc.phase}" title="${escapeHtml([title, ...notes].join(' '))}">${escapeHtml(text)}${warn}</span>${most}${need}`;
 }
 
 function escapeHtml(s) {
