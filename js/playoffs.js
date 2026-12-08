@@ -454,7 +454,12 @@ export function playBracket(br, order, draw, onGame) {
 // played with each team's level for that simulation and fresh weekly draws
 // from a second, separately seeded stream. Adds semis / final / title per
 // team to simulate()'s rows.
-export function simulateTitle(format, season, bracket, { sims = DEFAULTS.sims, seed = DEFAULTS.seed } = {}) {
+//
+// focus: a roster id. Its path is counted too - per round of the winners'
+// path, who it met and how often it won - and returned as `.path`:
+// [{ round, sims, opps: [{ id, n, won }] }], opponents most frequent first.
+// `sims` is how many simulations it played that round at all.
+export function simulateTitle(format, season, bracket, { sims = DEFAULTS.sims, seed = DEFAULTS.seed, focus = null } = {}) {
   if (!(Number.isInteger(sims) && sims > 0)) throw new Error(`sims must be a positive integer, got ${sims}`);
   const base = [...season.teams.values()];
   if (!base.every((t) => Number.isFinite(t.drawMean) && Number.isFinite(t.drawSd))) {
@@ -467,6 +472,7 @@ export function simulateTitle(format, season, bracket, { sims = DEFAULTS.sims, s
   const level = new Float64Array(n), score = new Float64Array(n);
   const semis = new Array(n).fill(0), fin = new Array(n).fill(0), title = new Array(n).fill(0);
   const make = new Array(n).fill(0);
+  const path = new Map();
   for (let s = 0; s < sims; s++) {
     const cur = base.map((t) => ({ id: t.id, w: t.w, l: t.l, t: t.t, pf: t.pf }));
     for (let i = 0; i < n; i++) level[i] = base[i].drawMean + base[i].levelSd * normal(rand);
@@ -487,12 +493,28 @@ export function simulateTitle(format, season, bracket, { sims = DEFAULTS.sims, s
     const order = rank(cur).slice(0, format.playoffTeams);
     for (const t of order) make[index.get(t.id)] += 1;
     const draw = (id) => { const i = index.get(id); return level[i] + base[i].drawSd * normal(prand); };
-    const res = playBracket(bracket, order, draw);
+    const res = playBracket(bracket, order, draw, focus == null ? null : (g, a, b, win) => {
+      if (!bracket.path.has(g.m) || (a !== focus && b !== focus)) return;
+      const opp = a === focus ? b : a;
+      if (!path.has(g.r)) path.set(g.r, { n: 0, opps: new Map() });
+      const rd = path.get(g.r);
+      rd.n += 1;
+      const o = rd.opps.get(opp) || { id: opp, n: 0, won: 0 };
+      o.n += 1; if (win === focus) o.won += 1;
+      rd.opps.set(opp, o);
+    });
     for (const id of res.semis) semis[index.get(id)] += 1;
     for (const id of res.finalists) fin[index.get(id)] += 1;
     if (res.winner != null) title[index.get(res.winner)] += 1;
   }
-  return new Map(base.map((t, i) => [t.id, {
+  const out = new Map(base.map((t, i) => [t.id, {
     make: make[i] / sims, semis: semis[i] / sims, final: fin[i] / sims, title: title[i] / sims,
   }]));
+  if (focus != null) {
+    out.path = [...path.entries()].sort((a, b) => a[0] - b[0]).map(([round, rd]) => ({
+      round, sims: rd.n,
+      opps: [...rd.opps.values()].sort((a, b) => b.n - a.n || a.id - b.id),
+    }));
+  }
+  return out;
 }

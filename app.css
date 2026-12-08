@@ -2402,6 +2402,16 @@ table.po-table {
 .po-table tr.po-mine td { background: var(--surface-2); }
 .po-table tr.po-mine .po-team { color: var(--mine); }
 .po-table tr.po-cut td { border-bottom: 1px dashed var(--line-strong); }
+.po-path { margin-top: var(--s3); }
+.po-path h4 { margin: 0 0 var(--s2); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-2); }
+.po-path-round { padding: var(--s2) 0; border-top: 1px solid var(--line); }
+.po-path-head { display: flex; gap: var(--s2); align-items: baseline; font-size: 13px; }
+.po-path-head .num { margin-left: auto; color: var(--fg-2); }
+.po-path ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.po-path li { display: flex; gap: var(--s2); font-size: 13px; padding: 2px 0; }
+.po-path-opp { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.po-path-win { color: var(--fg-2); min-width: 88px; text-align: right; }
+.po-path-more { color: var(--fg-3); }
 
 /* --- Defences mode: points allowed by position, and the playoff schedule ---
 

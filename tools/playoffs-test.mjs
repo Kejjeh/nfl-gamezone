@@ -451,6 +451,29 @@ function league8(weeks, booked) {
   check('a finished bracket: its champion in every simulation', [t3.get(4).title, t3.get(1).title], [1, 0]);
 }
 
+/* ------------------------------------------------------ path to the title */
+
+{
+  const { m, rosters } = league8(14, 13);
+  const fmt = po.readFormat(league({ playoff_week_start: 15, playoff_teams: 6, last_scored_leg: 13 }));
+  const prevRosters = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => roster(id, id, 8 - id, 0, 1000 + id));
+  const tpl = po.templateBracket({ playoffTeams: 6 }, league({ playoff_week_start: 15, playoff_teams: 6 }), prevRosters, sixBracket([null, 8, 7, 6, 5, 4, 3]));
+  const season = po.buildSeason(fmt, m, rosters);
+  const plain = po.simulateTitle(fmt, season, tpl, { sims: 3000 });
+  const seasonB = po.buildSeason(fmt, m, rosters);
+  const t = po.simulateTitle(fmt, seasonB, tpl, { sims: 3000, focus: 3 });
+  check('asking for a path changes no odds', [...t.entries()], [...plain.entries()]);
+  check('no path unless asked', plain.path, undefined);
+  check('rounds in order, the place games left out', t.path.map((r) => r.round), [1, 2, 3]);
+  const r3 = t.path.find((r) => r.round === 3);
+  near('final round played as often as the team reaches the final', r3.sims / 3000, t.get(3).final, 1e-9);
+  near('wins in the final are its title odds', r3.opps.reduce((a, o) => a + o.won, 0) / 3000, t.get(3).title, 1e-9);
+  check('opponents most frequent first', r3.opps.every((o, i, a) => i === 0 || a[i - 1].n >= o.n), true);
+  check('never its own opponent', t.path.every((r) => r.opps.every((o) => o.id !== 3)), true);
+  const r2 = t.path.find((r) => r.round === 2);
+  near('semifinal round played as often as the team reaches it', r2.sims / 3000, t.get(3).semis, 1e-9);
+}
+
 /* ----------------------------------------------------------------- report */
 
 console.log(`${pass} passed, ${failures.length} failed`);
