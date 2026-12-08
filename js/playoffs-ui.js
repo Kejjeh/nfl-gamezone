@@ -45,16 +45,25 @@ async function load(leagueId, token, onChange) {
     const odds = po.simulate(fmt, season);
     // Title odds need a bracket. A failure here costs those columns only,
     // and the caption says why.
-    let title = null, titleError = null, bracket = null;
+    let title = null, titleError = null, bracket = null, playoffWeeks = new Map();
     try {
       bracket = await bracketFor(leagueId, league, fmt);
       title = po.simulateTitle(fmt, season, bracket, { focus: state.sleeper.myRosterId ?? null });
+      // Sleeper's points for the playoff weeks played or under way, for the
+      // drawn bracket. Only a live bracket's, and only one-week rounds.
+      if (bracket.live && oneWeekRounds(league)) {
+        const now = Number(league.settings?.leg) || 0;
+        const weeks = [];
+        for (let r = 1; r <= bracket.finalRound; r++) if (fmt.regEnd + r <= now) weeks.push(fmt.regEnd + r);
+        const got = await Promise.all(weeks.map((w) => sleeper.getMatchups(leagueId, w).catch(() => null)));
+        playoffWeeks = new Map(weeks.map((w, i) => [w, got[i] || []]));
+      }
     } catch (e) {
       console.warn('title odds:', e);
       titleError = e.message || String(e);
     }
     if (cur.token !== token) return;                // superseded meanwhile
-    cur = { ...cur, loading: false, fmt, season, odds, rosters, title, titleError, bracket, league };
+    cur = { ...cur, loading: false, fmt, season, odds, rosters, title, titleError, bracket, league, playoffWeeks };
   } catch (e) {
     if (cur.token !== token) return;
     console.warn('playoff odds:', e);
@@ -77,6 +86,9 @@ async function bracketFor(leagueId, league, fmt) {
   ]);
   return po.templateBracket(fmt, prev, prevRosters, prevRows);
 }
+
+const oneWeekRounds = (league) => Number(league?.settings?.playoff_round_type ?? 0) === 0
+  && Number.isInteger(Number(league?.settings?.playoff_week_start));
 
 // The bracket and title odds the tab last loaded, for the bracket view and
 // the path to the title. null while loading or without a league.
@@ -152,21 +164,49 @@ export function render(onChange) {
      (<a href="${DECISIONS_URL}" target="_blank" rel="noopener">decisions</a>).`,
   ].filter(Boolean);
 
+  const drawn = bracket ? bracketHtml(cur, name, s.myRosterId) : '';
   const path = title?.path && s.myRosterId != null ? pathHtml(title, bracket, league, s.myRosterId, name) : '';
 
   return `<section class="po">
       <div class="po-head"><h3>Playoff odds</h3>
         <button type="button" class="chip" data-po-refresh>Refresh</button></div>
-      <table class="po-table">
+      <table class="po-table${title ? ' po-has-title' : ''}">
         <thead><tr>
           <th class="po-rank"></th><th class="po-team">Team</th><th class="po-rec">W-L</th><th class="po-rec po-pf">PF</th>
           <th class="po-p" title="Makes the playoffs">Playoffs</th>${showBye ? '<th class="po-p" title="Gets a first-round bye">Bye</th>' : ''}<th class="po-p po-top" title="Finishes the regular season first">#1</th>${title ? '<th class="po-p" title="Plays in the championship game">Final</th><th class="po-p" title="Wins the championship">Title</th>' : ''}
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>
+      ${drawn}
       ${path}
       <p class="ld-note">${notes.join(' ')}</p>
     </section>`;
+}
+
+// The winners' bracket, round by round. A live bracket shows Sleeper's points
+// for each game's week and its booked winners; a template shows where today's
+// standings would put everyone, and says so.
+function bracketHtml(c, name, me) {
+  const { bracket, odds, fmt, league, playoffWeeks } = c;
+  const weekOf = (r) => (oneWeekRounds(league) ? fmt.regEnd + r : null);
+  const view = po.bracketView(bracket, odds, bracket.live ? weekOf : () => null, playoffWeeks);
+  const last = bracket.finalRound;
+  const roundName = (r) => (r === last ? 'Final' : r === last - 1 ? 'Semis' : r === last - 2 ? 'Quarters' : `Round ${r}`);
+  const side = (x, g) => {
+    if (!x) return `<div class="po-br-team po-br-tbd" title="Not decided yet">&mdash;</div>`;
+    const cls = [x.id === me ? 'po-br-mine' : '', g.winner != null ? (g.winner === x.id ? 'po-br-won' : 'po-br-lost') : ''].join(' ');
+    return `<div class="po-br-team ${cls}"><span class="po-br-seed">${x.seed ?? ''}</span>
+      <span class="po-br-name">${esc(name(x.id))}</span>
+      <span class="num">${x.pts == null ? '' : x.pts.toFixed(2)}</span></div>`;
+  };
+  const cols = view.map((rd) => `<div class="po-br-round">
+      <div class="po-br-head">${roundName(rd.round)}${weekOf(rd.round) ? ` · wk ${weekOf(rd.round)}` : ''}</div>
+      ${rd.games.map((g) => `<div class="po-br-game">${side(g.a, g)}${side(g.b, g)}</div>`).join('')}
+    </div>`).join('');
+  const note = bracket.live
+    ? 'Sleeper&rsquo;s bracket and points; a winner is marked only once Sleeper books it.'
+    : 'If the season ended today: today&rsquo;s standings placed in the shape of this league&rsquo;s last bracket.';
+  return `<div class="po-br"><h4>Bracket</h4><div class="po-br-rounds">${cols}</div><p class="ld-note">${note}</p></div>`;
 }
 
 // Your path to the title: per round of the winners' path, how often you play

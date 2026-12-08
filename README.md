@@ -509,6 +509,15 @@ most, and how often it won each meeting in the simulations where it
 happened. Week numbers are shown only for `playoff_round_type` 0, where one
 round is one week.
 
+**The bracket** above it (`bracketView()`) is the winners' path round by
+round. A live bracket shows Sleeper's matchup points for each round's week
+(fetched for the playoff weeks already under way) and marks a winner only
+from Sleeper's `w`, never from the higher score, because a week in progress
+has a leader and no winner. Before the bracket exists it shows today's
+standings placed in last season's shape, labelled "if the season ended
+today", with no points. With the title columns on, PF and #1 are hidden so
+the team name fits the panel.
+
 ### Tests
 
 `node tools/playoffs-test.mjs` runs offline with a fixed seed, on hand-built

@@ -474,6 +474,35 @@ function league8(weeks, booked) {
   near('semifinal round played as often as the team reaches it', r2.sims / 3000, t.get(3).semis, 1e-9);
 }
 
+/* ------------------------------------------------------- the bracket view */
+
+{
+  const rows = sixBracket([null, 1, 2, 3, 4, 5, 6]);
+  Object.assign(rows[0], { w: 6, l: 3 });              // round 1: 6 upset 3
+  const live = po.liveBracket(rows, 6);
+  const standings = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ id }));
+  const mu = new Map([
+    [15, [{ roster_id: 3, points: 101.5 }, { roster_id: 6, points: 110.25 }, { roster_id: 4, points: 90 }, { roster_id: 5, points: '95.5' }]],
+    [16, [{ roster_id: 1, points: 40.1 }, { roster_id: 2, points: 55 }, { roster_id: 6, points: null }]],
+  ]);
+  const v = po.bracketView(live, standings, (r) => 14 + r, mu);
+  check('three rounds, place games left out', v.map((r) => [r.round, r.week, r.games.length]), [[1, 15, 2], [2, 16, 2], [3, 17, 1]]);
+  check('a booked game carries Sleeper\'s winner and points', v[0].games[0], { m: 1, a: { id: 3, seed: 3, pts: 101.5 }, b: { id: 6, seed: 6, pts: 110.25 }, winner: 6, final: false });
+  check('an unbooked game has no winner, whoever leads', v[0].games[1].winner, null);
+  check('points served as a string are read as a number', v[0].games[1].b.pts, 95.5);
+  check('the winner moves on; the undecided slot stays empty',
+    [v[1].games.find((g) => g.m === 4).b?.id, v[1].games.find((g) => g.m === 3).b], [6, null]);
+  check('a null score is null, not 0', v[1].games.find((g) => g.m === 4).b.pts, null);
+  check('a future week has no points', v[2].games[0].final && v[2].games[0].a, null);
+  const tplRows = sixBracket([null, 8, 7, 6, 5, 4, 3]);
+  const tpl = po.templateBracket({ playoffTeams: 6 }, league({ playoff_week_start: 15, playoff_teams: 6 }),
+    [1, 2, 3, 4, 5, 6, 7, 8].map((id) => roster(id, id, 8 - id, 0, 1000 + id)), tplRows);
+  const today = [5, 1, 7, 2, 8, 3, 4, 6].map((id) => ({ id }));
+  const tv = po.bracketView(tpl, today, () => null, new Map());
+  check('a template is placed by today\'s standings', tv[0].games.map((g) => [g.a.id, g.b.id]), [[7, 3], [2, 8]]);
+  check('...with the byes on top', tv[1].games.map((g) => g.a.id), [5, 1]);
+}
+
 /* ----------------------------------------------------------------- report */
 
 console.log(`${pass} passed, ${failures.length} failed`);
