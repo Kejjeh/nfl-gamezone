@@ -345,6 +345,19 @@ someone. The depth orders ride on the daily player-list fetch as a third
 slim table, `sleeperDepth` (running backs on a team only, a few KB). A cache
 written before it existed refetches the list once, as the teamless table did.
 
+### Vegas lines
+
+Before kickoff each game tile shows ESPN's line ("DET -7.5 · 48.5", the
+favourite and spread, then the over/under), and each starter in the matchup
+preview shows his team's implied total, the favourite's
+(total + spread) / 2 and the underdog's (total - spread) / 2 (`vegas.js`,
+tested by `tools/vegas-test.mjs`). It comes from the scoreboard the page
+already polls (`competitions[0].odds[0]`), so there's no new fetch. The
+favourite is read from the `details` text, not the numeric `spread`, whose
+sign has changed sides between ESPN versions. Anything that does not parse,
+or names a team not in the game, shows nothing. It's context only: no
+ranking, forecast or swap reads it.
+
 ### Best lineup and the IR-slot trap
 
 **Status: in the start/sit popover, built and tested offline; not yet seen

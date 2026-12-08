@@ -18,6 +18,7 @@ import { notify, notifySupported } from './alerts.js';
 import * as store from './store.js';
 import { SEASON } from './config.js';
 import { flexMoves } from './flexorder.js';
+import { readLine, impliedFor } from './vegas.js';
 import * as injuryWatch from './injurywatch-ui.js';
 import * as iw from './injurywatch.js';
 
@@ -655,6 +656,15 @@ function kickoffText(iso) {
   return d.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
+// His NFL team's implied points from ESPN's betting line (vegas.js), or null.
+function impliedTeamTotal(pid) {
+  const team = sleeper.playerTeam(pid) || (/^[A-Z]{2,3}$/.test(pid) ? pid : '');
+  const g = team ? espn.gameForTeam(team) : null;
+  if (!g) return null;
+  const side = espn.sameTeam(team, g.home.abbr) ? g.home.abbr : g.away.abbr;
+  return impliedFor(readLine(g.odds, g.home.abbr, g.away.abbr), side);
+}
+
 function cellHtml(c, phase, theirs) {
   if (!c) return '<div class="pv-cell pv-none">&mdash;</div>';
   if (c.status === 'empty') {
@@ -671,7 +681,9 @@ function cellHtml(c, phase, theirs) {
     : c.status === 'live' ? `playing · ${pts}`
     : c.status === 'done' ? `played · ${pts}`
     : STATUS_WORDS[c.status] || c.status;
-  const proj = c.proj == null ? 'no proj' : `proj ${c.proj.toFixed(1)}`;
+  const implied = c.status === 'pre' ? impliedTeamTotal(c.pid) : null;
+  const proj = (c.proj == null ? 'no proj' : `proj ${c.proj.toFixed(1)}`)
+    + (implied == null ? '' : ` · team total ${implied.toFixed(1)}`);
   const tag = c.tag ? `<span class="pv-tag${c.out ? ' out' : ''}">${escapeHtml(c.tag)}</span>` : '';
   const warn = c.hole
     ? `<div class="pv-warn">⚠ ${escapeHtml(c.hole.why === 'no-game' ? 'no game: scores nothing'

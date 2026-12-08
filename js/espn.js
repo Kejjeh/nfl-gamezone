@@ -104,6 +104,8 @@ function normalizeGame(e) {
       possessionTeamId: sit?.possession ? String(sit.possession) : null,
       lastPlayId: sit?.lastPlay?.id ? String(sit.lastPlay.id) : null,
       lastPlayText: sit?.lastPlay?.text || null,
+      // The betting line ESPN shows before kickoff, raw; vegas.js reads it.
+      odds: c.odds?.[0] ? { details: c.odds[0].details ?? null, overUnder: c.odds[0].overUnder ?? null } : null,
     };
   } catch (err) {
     console.warn('[espn] bad game payload', err);

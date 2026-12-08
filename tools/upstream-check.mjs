@@ -121,6 +121,22 @@ console.log(`season ${SEASON}: finished week ${doneWeek}, current week ${liveWee
   need(ep, 'finished games (status.type.completed)', finished.length > 0,
     `${finished.length} of ${events.length} in week ${doneWeek}`);
 
+  // The week still to play: the betting line on games not yet kicked off
+  // (vegas.js reads odds[0].details and overUnder). Only judged when that
+  // week has games still to come; ESPN prices most of them by midweek.
+  if (liveWeek && liveWeek !== doneWeek) {
+    const up = await get(`${ep} (week to play)`, `${ESPN_SITE}/scoreboard?dates=${SEASON}&seasontype=2&week=${liveWeek}`);
+    const pre = (Array.isArray(up?.events) ? up.events : []).filter((e) => e.status?.type?.state === 'pre');
+    if (pre.length) {
+      const priced = pre.filter((e) => {
+        const o = e.competitions?.[0]?.odds?.[0];
+        return o && isStr(o.details) && finite(o.overUnder);
+      });
+      need(`${ep} (week to play)`, 'odds[0].details and overUnder on most games to come', priced.length * 2 >= pre.length,
+        `${priced.length} of ${pre.length} priced`);
+    }
+  }
+
   // Summaries of a few finished games: box score, scoring plays, win
   // probability, drives. Stops once a game with a field goal has been seen,
   // since the field-goal distance is the one text parse the scoring leans on.
