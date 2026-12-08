@@ -383,6 +383,16 @@ Starters with no projection are listed as "check by hand" under any verdict,
 and never make a lineup ready on their own. When the verdict is ready, the
 header button reads "✓ Ready". It decides nothing the pieces did not.
 
+### Red-zone alerts name your starters
+
+The red-zone notification (one per drive, on the rising edge) adds a line with
+the starters of yours and your opponent's on the team that has the ball, and
+a ★ in the title when one of them is yours (`redzone.js`, tested by
+`tools/redzone-test.mjs`). ESPN often leaves the possession team null on a
+red-zone game. Then the starters on both teams are named "in this game",
+never guessed onto one side. A team defence is never named: it is on the
+field when the other team drives.
+
 ### Best lineup and the IR-slot trap
 
 **Status: in the start/sit popover, built and tested offline; not yet seen
