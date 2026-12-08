@@ -146,3 +146,21 @@ export function sortRos(list, key = 'pts') {
   const f = ROS_SORTS[key] || ROS_SORTS.pts;
   return [...list].sort((a, b) => f(b) - f(a) || String(a.name).localeCompare(String(b.name)));
 }
+
+/**
+ * One cell per fantasy playoff week for a rosValues() row: the playoff
+ * streamer grid (ROS view, "By playoff week"). A week outside the horizon
+ * (already kicked off) is null - left blank, never 0. A week the row could
+ * not count keeps its kind ('bye', 'missing', 'unprojected', 'conflict',
+ * 'unconfirmed') with no points, so the grid says why rather than showing 0.
+ *
+ * @returns {Array<{ week: number, kind: string, pts: number|null, opp: string|null } | null>}
+ */
+export function playoffCells(v, playoff) {
+  const by = new Map((v?.weeks || []).map((w) => [w.week, w]));
+  return (playoff || []).map((week) => {
+    const w = by.get(week);
+    if (!w) return null;
+    return { week, kind: w.kind, pts: w.kind === 'game' ? w.pts : null, opp: w.opp ?? null };
+  });
+}

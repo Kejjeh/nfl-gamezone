@@ -45,7 +45,7 @@ node tools/usage-fixtures-gen.mjs               # rebuild the usage fixtures; ca
 node tools/faab-fixtures-gen.mjs <league_id> 5 13   # rebuild the FAAB fixture from a public FAAB league, anonymised; LIVE Sleeper (free). never commit the id
 node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 37 passed, 0 failed
 node tools/recapweek-test.mjs                   # weekly recap push: week logic + the Worker's /recap route and tick, stubbed; offline. expect: 51 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
-node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors; offline. expect: 29 passed, 0 failed
+node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors, playoff-week grid; offline. expect: 36 passed, 0 failed
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
 node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed
 node tools/gridiron-test.mjs                    # Worker's gridiron build trigger (schedule, request, replies); offline. expect: 55 passed, 0 failed

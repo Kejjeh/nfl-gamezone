@@ -13,7 +13,7 @@ import * as store from './store.js';
 import * as season from './season.js';
 import * as projections from './projections.js';
 import { scheduleIndex } from './defvpos.js';
-import { horizon, rosValues, sortRos } from './ros.js';
+import { horizon, rosValues, sortRos, playoffCells } from './ros.js';
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
@@ -26,6 +26,10 @@ const weeks = new Map();        // week -> { rows, at } | { error, at }
 let schedule = null;            // scheduleIndex() result, or { error }
 let loading = false;
 let sortKey = 'pts';
+// The playoff streamer grid: one column per fantasy playoff week instead of
+// per game / games / notes. Filter to DEF, K or TE and free agents for the
+// streamers it is meant for.
+let byWeek = false;
 
 // The first week none of whose games has kicked off. The week Sleeper is on
 // is that week until its first kickoff (Thursday night), the next one after.
@@ -182,9 +186,33 @@ export function render(host = $('#pl-tool')) {
     }
     return bits.join(' · ');
   };
+  const toggle = `<div class="ros-bar"><button type="button" class="chip" data-ros-byweek aria-pressed="${byWeek}"
+    title="One column per fantasy playoff week: filter to DEF, K or TE and free agents for a streaming plan">By playoff week</button></div>`;
+  if (byWeek) {
+    const cell = (c) => {
+      if (!c) return '<td class="pl-c-num pl-sub">·</td>';
+      if (c.kind === 'game') return `<td class="pl-c-num">${n1(c.pts)}<br><span class="pl-sub">${esc(c.opp || '')}</span></td>`;
+      const word = { bye: 'bye', missing: 'no row', unprojected: 'no proj', conflict: '?', unconfirmed: 'bye?' }[c.kind] || c.kind;
+      return `<td class="pl-c-num pl-sub">${esc(word)}</td>`;
+    };
+    host.innerHTML = toggle + (top.length ? `<table class="pl-table ros-table ros-weeks">
+    <thead><tr>
+      <th>Player</th><th>Pos</th><th>Owner</th>
+      ${th('playoffPts', 'Playoffs', `Sleeper's projections, fantasy playoff weeks ${h.playoff.join(', ')}, under your league's rules`)}
+      ${h.playoff.map((w) => `<th class="pl-c-num" title="Projected points and opponent, week ${w}">Wk ${w}</th>`).join('')}
+    </tr></thead>
+    <tbody>${top.map((r) => `<tr>
+      <td class="pl-c-name">${esc(r.name)}${r.injury ? ` <span class="st-tag">${esc(r.injury)}</span>` : ''}</td>
+      <td>${esc(r.pos)}</td>
+      <td>${r.owner ? esc(r.owner.label) : '<span class="pl-sub">FA</span>'}</td>
+      <td class="pl-c-num">${n1(r.playoffPts)}</td>
+      ${playoffCells(r, h.playoff).map(cell).join('')}
+    </tr>`).join('')}</tbody>
+  </table>` : message('No player matches these filters.'));
+  } else
   // The phone rule on .pl-table hides columns 6 and 8: per game and the
   // notes, the two a phone can best do without.
-  host.innerHTML = top.length ? `<table class="pl-table ros-table">
+  host.innerHTML = toggle + (top.length ? `<table class="pl-table ros-table">
     <thead><tr>
       <th>Player</th><th>Pos</th><th>Owner</th>
       ${th('pts', 'ROS', `Sleeper's projections summed, weeks ${h.weeks[0]}-${h.champ}, under your league's rules`)}
@@ -203,7 +231,7 @@ export function render(host = $('#pl-tool')) {
       <td class="pl-c-num">${r.games}</td>
       <td class="pl-sub">${esc(note(r))}</td>
     </tr>`).join('')}</tbody>
-  </table>` : message('No player matches these filters.');
+  </table>` : message('No player matches these filters.'));
 
   if (meta) {
     meta.textContent = [
@@ -218,6 +246,12 @@ export function render(host = $('#pl-tool')) {
 
 if (typeof document !== 'undefined') {
   document.addEventListener('click', (e) => {
+    if (e.target.closest?.('[data-ros-byweek]')) {
+      byWeek = !byWeek;
+      if (byWeek && sortKey !== 'playoffPts') sortKey = 'playoffPts';
+      render();
+      return;
+    }
     const b = e.target.closest?.('[data-ros-sort]');
     if (!b) return;
     sortKey = b.dataset.rosSort;

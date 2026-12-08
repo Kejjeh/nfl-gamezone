@@ -1184,6 +1184,17 @@ endpoint, through the shared `projections.fetchWeek()`), kept in memory six
 hours, plus the ~3 KB schedule the Defences view already caches. Nothing is
 fetched until the mode is opened.
 
+#### By playoff week (the streamer grid)
+
+The ROS view's **By playoff week** button swaps per game, games and notes for
+one column per fantasy playoff week: the projected points under the league's
+rules and the opponent (`ros.playoffCells()`, tested in `tools/ros-test.mjs`),
+sorted by the playoff total. Filtered to DEF, K or TE and Free agents, it is a
+streaming plan for weeks 15-17. A week it could not count says why ("bye",
+"no row", "no proj", "bye?"), never 0, and a playoff week already kicked off
+is blank. It uses the same numbers as the ROS table, with no new fetch. On a
+phone it drops Owner so the last week fits at 375.
+
 ### Projection accuracy
 
 The **Proj** arrangement puts Sleeper's pre-game projection for each
