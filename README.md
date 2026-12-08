@@ -306,6 +306,18 @@ Compare mode. Checked in the browser against a synthetic league built from
 real week-12 player ids and projections, at desktop, 375×812 and 812×375; it
 has not been run against a connected league.
 
+### Keep a late swap open
+
+The start/sit popover suggests swapping a FLEX starter with an
+early kickoff for a starter in a dedicated slot (RB, WR, TE) who
+kicks off at least 30 minutes later and also fits the FLEX (`flexorder.js`,
+tested by `tools/flexorder-test.mjs`). It's the same players and the same
+points, but Sleeper locks each player at his own kickoff, and in the FLEX
+the late player can still be replaced by any position the slot takes. A
+started player, an empty slot or an unknown kickoff is never moved, each
+dedicated slot is used once, and a slot is a FLEX when `eligible()` lets
+more than one position in (so `SUPER_FLEX` counts).
+
 ### Best lineup and the IR-slot trap
 
 **Status: in the start/sit popover, built and tested offline; not yet seen

@@ -17,6 +17,7 @@ import { settings as leagueRules } from './season.js';
 import { notify, notifySupported } from './alerts.js';
 import * as store from './store.js';
 import { SEASON } from './config.js';
+import { flexMoves } from './flexorder.js';
 
 // Three states, not two. "Hasn't kicked off" and "on the field right now" are
 // completely different positions to be in when you are reading a scoreline, and
@@ -395,6 +396,28 @@ function trapBody(t) {
     + 'or Sleeper blocks every lineup move, add and drop.';
 }
 
+// Keep a late swap open (flexorder.js): the later kickoff belongs in FLEX,
+// where any position the slot takes can still replace him.
+function flexHtml(name) {
+  const s = state.sleeper;
+  const gameFor = (pid) => espn.gameForTeam(sleeper.playerTeam(pid) || pid);
+  const moves = flexMoves({
+    lineup: (s.myLineup || []).map(String),
+    slots: s.slotLabels || [],
+    posFor: (pid) => sleeper.playerPos(pid) || (/^[A-Z]{2,3}$/.test(pid) ? 'DEF' : ''),
+    kickoffOf: (pid) => { const g = gameFor(pid); const t = g?.date ? Date.parse(g.date) : NaN; return Number.isFinite(t) ? t : null; },
+    startedOf: (pid) => { const g = gameFor(pid); return !!g && g.state !== 'pre'; },
+  });
+  if (!moves.length) return '';
+  const at = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  return '<p class="ss-sub">Keep a late swap open</p><ol class="ss-list ss-best">'
+    + moves.map((m) => `<li><span class="ss-swap">Move <b>${escapeHtml(name(m.late))}</b> to ${escapeHtml(m.flexLabel)}, `
+      + `${escapeHtml(name(m.early))} to ${escapeHtml(m.otherLabel)}</span></li>`).join('')
+    + '</ol>'
+    + `<p class="ss-note">Same players, same points. ${moves.map((m) => `${escapeHtml(name(m.late))} plays ${escapeHtml(at(m.lateAt))}, after ${escapeHtml(name(m.early))} (${escapeHtml(at(m.earlyAt))})`).join('; ')}: `
+    + 'in the FLEX, a late tag can still be covered by any position the slot takes.</p>';
+}
+
 function bestHtml(best, name) {
   if (!best) return '';
   const out = ['<p class="ss-sub">Best lineup by projection</p>'];
@@ -515,6 +538,7 @@ function popoverHtml(fc) {
   }
 
   parts.push(bestHtml(fc.best, name));
+  if (fc.canChange) parts.push(flexHtml(name));
 
   const ss = fc.ss;
   parts.push('<p class="ss-sub">One swap at a time</p>');
