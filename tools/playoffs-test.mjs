@@ -336,6 +336,121 @@ const FMT4 = po.readFormat(league({ playoff_week_start: 5, playoff_teams: 2, las
   check('the defaults the UI states', [po.DEFAULTS.sims, po.DEFAULTS.dist, po.DEFAULTS.tiebreak], [10000, 'normal', 'points for']);
 }
 
+/* ---------------------------------------------------------- the bracket */
+
+// Sleeper's six-team bracket as its rows read: seeds 3v6 and 4v5 in round
+// one, 1 and 2 waiting in round two, the final (p 1), third place (p 3) and
+// fifth place (p 5). Teams are given as roster ids; rosterOfSeed says who.
+function sixBracket(rs) {
+  return [
+    { r: 1, m: 1, t1: rs[3], t2: rs[6] },
+    { r: 1, m: 2, t1: rs[4], t2: rs[5] },
+    { r: 2, m: 3, t1: rs[1], t2: null, t2_from: { w: 2 } },
+    { r: 2, m: 4, t1: rs[2], t2: null, t2_from: { w: 1 } },
+    { r: 2, m: 5, t1: null, t2: null, t1_from: { l: 1 }, t2_from: { l: 2 }, p: 5 },
+    { r: 3, m: 6, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 }, p: 1 },
+    { r: 3, m: 7, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 }, p: 3 },
+  ];
+}
+// Eight teams, one game a week, records computed (buildSeason's own check is
+// tested above against typed-in records; here it only has to agree).
+function league8(weeks, booked) {
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8];
+  const sched = [], scores = [];
+  for (let w = 0; w < weeks; w++) {
+    const rot = ids.map((_, i) => ids[(i + w) % 8]);
+    sched.push([[rot[0], rot[7]], [rot[1], rot[6]], [rot[2], rot[5]], [rot[3], rot[4]]]);
+    // Team k averages 140 - 5k, with a small weekly wobble.
+    scores.push(w < booked ? Object.fromEntries(ids.map((k) => [k, 140 - 5 * k + ((w * 7 + k * 3) % 11) - 5])) : {});
+  }
+  const rec = new Map(ids.map((k) => [k, { w: 0, l: 0, t: 0, pf: 0 }]));
+  for (let w = 0; w < booked; w++) {
+    for (const [a, b] of sched[w]) {
+      const pa = scores[w][a], pb = scores[w][b];
+      rec.get(a).pf += pa; rec.get(b).pf += pb;
+      if (pa > pb) { rec.get(a).w++; rec.get(b).l++; } else if (pb > pa) { rec.get(b).w++; rec.get(a).l++; } else { rec.get(a).t++; rec.get(b).t++; }
+    }
+  }
+  const rosters = ids.map((k) => roster(k, rec.get(k).w, rec.get(k).l, rec.get(k).t, rec.get(k).pf));
+  return { m: matchups(sched, scores), rosters };
+}
+
+{
+  const fmt6 = { playoffTeams: 6 };
+  // Last season's final table: roster 8 best, then 7, 6 ... (seed k = roster 9 - k).
+  const prevRosters = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => roster(id, id, 8 - id, 0, 1000 + id));
+  const seedRoster = [null, 8, 7, 6, 5, 4, 3];
+  const prevLeague = league({ playoff_week_start: 15, playoff_teams: 6 });
+  const tpl = po.templateBracket(fmt6, prevLeague, prevRosters, sixBracket(seedRoster));
+  check('template: placed teams become last season\'s seeds',
+    tpl.games.filter((g) => g.r === 1).map((g) => [g.s1.seed, g.s2.seed]), [[3, 6], [4, 5]]);
+  check('template: the byes are seeds 1 and 2', tpl.games.filter((g) => g.r === 2 && g.p == null).map((g) => g.s1.seed), [1, 2]);
+  check('template: final in round 3, winners path skips the place games', [tpl.finalRound, [...tpl.path].sort()], [3, [1, 2, 3, 4, 6]]);
+
+  // Strength by id: lower id stronger. Order = seeds 1..6 as roster ids.
+  const order = [11, 12, 13, 14, 15, 16].map((id) => ({ id }));
+  const strong = (id) => 200 - id;
+  const res = po.playBracket(tpl, order, strong);
+  check('the stronger team wins every game: seed 1 is champion', res.winner, 11);
+  check('the final is seeds 1 and 2', res.finalists, [11, 12]);
+  check('the semifinal round holds the byes and both round-one winners', [...res.semis].sort(), [11, 12, 13, 14]);
+  const upset = po.playBracket(tpl, order, (id) => (id === 16 ? 999 : 200 - id));
+  check('seed 6 can run the table', [upset.winner, [...upset.semis].sort()], [16, [11, 12, 14, 16]]);
+  const tie = po.playBracket(tpl, order, () => 100);
+  check('a tie on points goes to the better seed every time', tie.winner, 11);
+
+  throws('a season with another number of playoff teams is not copied',
+    () => po.templateBracket({ playoffTeams: 4 }, prevLeague, prevRosters, sixBracket(seedRoster)), /sent 6 teams .* this one sends 4/);
+  throws('placed teams that are not seeds 1-6 are refused',
+    () => po.templateBracket(fmt6, prevLeague, prevRosters, sixBracket([null, 8, 7, 6, 5, 4, 1])), /placed seeds 1, 2, 3, 4, 5, 8/);
+  const noFinal = sixBracket(seedRoster).map((r) => ({ ...r, p: r.p === 1 ? null : r.p }));
+  throws('a bracket with no final is refused', () => po.templateBracket(fmt6, prevLeague, prevRosters, noFinal), /0 games for first place/);
+  throws('no bracket at all is refused', () => po.templateBracket(fmt6, prevLeague, prevRosters, []), /no bracket to copy/);
+  throws('divisions last season are refused',
+    () => po.templateBracket(fmt6, league({ playoff_week_start: 15, playoff_teams: 6, divisions: 2 }), prevRosters, sixBracket(seedRoster)), /divisions/);
+
+  // The live bracket keeps Sleeper's results.
+  const liveRows = sixBracket([null, 1, 2, 3, 4, 5, 6]);
+  liveRows[0].w = 6; liveRows[0].l = 3;            // 6 beat 3 already
+  const live = po.liveBracket(liveRows, 6);
+  const lr = po.playBracket(live, [1, 2, 3, 4, 5, 6].map((id) => ({ id })), (id) => 200 - id);
+  check('a booked upset stands whatever the draws say', [...lr.semis].sort(), [1, 2, 4, 6]);
+  throws('a live bracket placing 5 teams in a 6-team league is refused',
+    () => po.liveBracket(liveRows.map((r) => (r.m === 1 ? { ...r, t2: null } : r)), 6), /places 5 teams/);
+  throws('an empty live bracket is refused', () => po.liveBracket([], 6), /no bracket/);
+
+  // The whole simulation.
+  const { m, rosters } = league8(14, 13);
+  const fmt = po.readFormat(league({ playoff_week_start: 15, playoff_teams: 6, last_scored_leg: 13 }));
+  const season = po.buildSeason(fmt, m, rosters);
+  const odds = po.simulate(fmt, season, { sims: 4000 });
+  const title = po.simulateTitle(fmt, season, tpl, { sims: 4000 });
+  const sum = (k) => [...title.values()].reduce((a, r) => a + r[k], 0);
+  near('one champion per simulation', sum('title'), 1, 1e-9);
+  near('two finalists', sum('final'), 2, 1e-9);
+  near('four semifinalists', sum('semis'), 4, 1e-9);
+  near('six playoff teams', sum('make'), 6, 1e-9);
+  check('the playoff odds are the same draws simulate() makes',
+    odds.map((r) => title.get(r.id).make), odds.map((r) => r.make));
+  check('title <= final <= semis <= playoffs for every team',
+    [...title.values()].every((r) => r.title <= r.final && r.final <= r.semis && r.semis <= r.make), true);
+  check('the best team is the likeliest champion',
+    [...title.entries()].sort((a, b) => b[1].title - a[1].title)[0][0], 1);
+
+  const done = league8(14, 14);
+  const fmtDone = po.readFormat(league({ playoff_week_start: 15, playoff_teams: 6, last_scored_leg: 14 }));
+  const seasonDone = po.buildSeason(fmtDone, done.m, done.rosters);
+  check('a finished season has no pooled draw yet', seasonDone.pooled, null);
+  const t2 = po.simulateTitle(fmtDone, seasonDone, tpl, { sims: 500 });
+  near('it pools itself for the bracket', [...t2.values()].reduce((a, r) => a + r.title, 0), 1, 1e-9);
+  const decided = sixBracket([null, 1, 2, 3, 4, 5, 6]).map((r) => ({ ...r }));
+  Object.assign(decided[0], { w: 3, l: 6 }); Object.assign(decided[1], { w: 4, l: 5 });
+  Object.assign(decided[2], { t2: 4, w: 4, l: 1 }); Object.assign(decided[3], { t2: 3, w: 2, l: 3 });
+  Object.assign(decided[5], { t1: 4, t2: 2, w: 4, l: 2 });
+  const t3 = po.simulateTitle(fmtDone, seasonDone, po.liveBracket(decided, 6), { sims: 200 });
+  check('a finished bracket: its champion in every simulation', [t3.get(4).title, t3.get(1).title], [1, 0]);
+}
+
 /* ----------------------------------------------------------------- report */
 
 console.log(`${pass} passed, ${failures.length} failed`);

@@ -27,6 +27,7 @@ export const getLeague = (leagueId) => get(`/league/${leagueId}`);
 export const getRosters = (leagueId) => get(`/league/${leagueId}/rosters`);
 export const getUsers = (leagueId) => get(`/league/${leagueId}/users`);
 export const getMatchups = (leagueId, week) => get(`/league/${leagueId}/matchups/${week}`);
+export const getWinnersBracket = (leagueId) => get(`/league/${leagueId}/winners_bracket`);
 
 /* ---------- player dictionary ---------- */
 
