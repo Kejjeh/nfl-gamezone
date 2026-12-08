@@ -20,6 +20,7 @@ import * as push from './push.js';
 import * as gridironFeed from './gridiron-feed-ui.js';
 import * as injuryWatch from './injurywatch-ui.js';
 import { redZoneStarters, redZoneLine } from './redzone.js';
+import * as corrections from './corrections-ui.js';
 import { createPoller } from './poller.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -165,6 +166,8 @@ async function pollLeague() {
   } catch (err) {
     console.warn('[sleeper] roster refresh failed', err);
   }
+  // Stat corrections on the booked weeks, at most hourly (corrections-ui.js).
+  corrections.check();
 }
 
 // Box scores are ~19 KB gzipped per game. Live games refresh on a slower
