@@ -852,7 +852,7 @@ function wireSettings() {
   });
 
   $('#set-reset').addEventListener('click', () => {
-    for (const k of ['espnTeams', 'espnRosters', 'sleeperPlayers', 'sleeperTeamless']) store.del(k);
+    for (const k of ['espnTeams', 'espnRosters', 'sleeperPlayers', 'sleeperTeamless', 'sleeperDepth']) store.del(k);
     location.reload();
   });
 

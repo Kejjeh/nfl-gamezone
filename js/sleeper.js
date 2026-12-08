@@ -41,37 +41,47 @@ export const getWinnersBracket = (leagueId) => get(`/league/${leagueId}/winners_
 // `team: null`) read "96" in Diagnostics and the matchup preview on
 // 2026-12-04. So active players with no team keep a name and a position in a
 // second, separate table (~6,700 players, every position, measured 2026-12-04) that only the name helpers read.
+//
+// A third table, `depth`, keeps Sleeper's depth_chart_order for running backs
+// on a team (pid -> order, 1 = starter), for the handcuffs list (handcuffs.js).
 export function slimPlayers(all) {
   const slim = {};
   const teamless = {};
+  const depth = {};
   for (const [id, p] of Object.entries(all || {})) {
     if (!p) continue;
     const name = p.full_name || `${p.first_name || ''} ${p.last_name || ''}`.trim();
     if ((p.active && p.team) || p.position === 'DEF') {
       slim[id] = [name, p.position || '', p.team || '', p.espn_id || null];
+      const order = Number(p.depth_chart_order);
+      if (p.position === 'RB' && p.team && p.depth_chart_order != null && Number.isFinite(order)) depth[id] = order;
     } else if (p.active && name) {
       teamless[id] = [name, p.position || ''];
     }
   }
-  return { slim, teamless };
+  return { slim, teamless, depth };
 }
 
 export async function loadPlayers() {
   const cached = store.get('sleeperPlayers');
   const cachedTeamless = store.get('sleeperTeamless');
-  // Both or neither: a cache written before the teamless table existed has
-  // no partner, and refetching once is the only way to fill it.
-  if (cached && cachedTeamless) {
+  const cachedDepth = store.get('sleeperDepth');
+  // All or none: a cache written before the teamless or depth table existed
+  // has no partner, and refetching once is the only way to fill it.
+  if (cached && cachedTeamless && cachedDepth) {
     state.sleeper.players = cached;
     state.sleeper.teamless = cachedTeamless;
+    state.sleeper.depth = cachedDepth;
     return cached;
   }
 
-  const { slim, teamless } = slimPlayers(await get('/players/nfl'));
+  const { slim, teamless, depth } = slimPlayers(await get('/players/nfl'));
   store.set('sleeperPlayers', slim, TTL.sleeperPlayers);
   store.set('sleeperTeamless', teamless, TTL.sleeperPlayers);
+  store.set('sleeperDepth', depth, TTL.sleeperPlayers);
   state.sleeper.players = slim;
   state.sleeper.teamless = teamless;
+  state.sleeper.depth = depth;
   return slim;
 }
 
