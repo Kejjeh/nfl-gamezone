@@ -427,6 +427,16 @@ if (LEAGUE) {
     coverage(`${ep}/rosters`, 'roster_id, owner_id, settings.wins', ro,
       (r) => Number.isInteger(r.roster_id) && 'owner_id' in r && Number.isInteger(r.settings?.wins));
   }
+  // Title odds (playoffs.js liveBracket / templateBracket): r, m, the two
+  // slots or where they come from, and p on the final. Only checked when
+  // Sleeper has a bracket for the league; an empty list is not drift.
+  const wb = await get(`${ep}/winners_bracket`, `${SLEEPER}/league/${encodeURIComponent(LEAGUE)}/winners_bracket`);
+  if (Array.isArray(wb) && wb.length) {
+    coverage(`${ep}/winners_bracket`, 'r, m, t1/t1_from, t2/t2_from', wb,
+      (g) => Number.isInteger(g.r) && Number.isInteger(g.m)
+        && ('t1' in g || 't1_from' in g) && ('t2' in g || 't2_from' in g));
+    need(`${ep}/winners_bracket`, 'one game with p 1 (the final)', wb.filter((g) => g.p === 1).length === 1);
+  }
   const mu = await get(`${ep}/matchups/<week>`, `${SLEEPER}/league/${encodeURIComponent(LEAGUE)}/matchups/${doneWeek}`);
   if (need(`${ep}/matchups/<week>`, 'a list', Array.isArray(mu) && mu.length > 0)) {
     coverage(`${ep}/matchups/<week>`, 'roster_id, matchup_id, points, starters[], players_points', mu,

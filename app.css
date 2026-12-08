@@ -2324,6 +2324,9 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
      what it does anyway; saying so costs nothing and a flex basis did not buy
      a row back. */
   .pl-search { width: 100%; min-width: 0; }
+  /* With the title columns the odds table is nine wide; PF and #1 give the
+     team name its room back on a phone (measured at 375). */
+  .po-table .po-pf, .po-table .po-top { display: none; }
   .pl-chips { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
   .pl-chips::-webkit-scrollbar { display: none; }
   .pl-chips button { min-height: 30px; }

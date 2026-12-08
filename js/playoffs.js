@@ -316,3 +316,183 @@ export function simulate(format, season, { sims = DEFAULTS.sims, seed = DEFAULTS
   }]));
   return rank(base).map((t) => byId.get(t.id));
 }
+
+/* ---------- the bracket: title odds ---------- */
+
+// A Sleeper bracket row is { r, m, t1, t2, t1_from, t2_from, w, l, p }:
+// round, game number, the two rosters (null until known), where an unknown
+// one comes from ({ w: m } the winner of game m, { l: m } its loser), the
+// result, and the place the game decides (p: 1 is the final, measured 20/20
+// against Sleeper's own champion in history.js).
+//
+// The simulation plays a bracket made of slots: { seed: k } for the k-th team
+// of the simulated final standings, { roster: id } for a team already placed,
+// { w: m } / { l: m } for a game's winner or loser. Two ways to get one, and
+// never a typed-in format:
+//   - liveBracket(): the league's own bracket, once the regular season is
+//     booked. Its teams are placed and its finished games keep Sleeper's `w`.
+//   - templateBracket(): before that, the shape of this league's last
+//     finished bracket, each placed team turned back into the seed it held
+//     in that season's final standings. A league whose last season had a
+//     different number of playoff teams, divisions, another seed type, or a
+//     bracket whose placed teams are not exactly seeds 1..N is refused.
+
+const slotOf = (row, k) => {
+  const from = row[`t${k}_from`];
+  if (from && (from.w != null || from.l != null)) return from.w != null ? { w: from.w } : { l: from.l };
+  const id = row[`t${k}`];
+  return id != null ? { roster: id } : null;
+};
+
+// The checks every bracket must pass, whichever way it was made.
+function finish(games, playoffTeams) {
+  const byM = new Map(games.map((g) => [g.m, g]));
+  if (byM.size !== games.length) throw new Error('the bracket lists a game number twice');
+  const finals = games.filter((g) => g.p === 1);
+  if (finals.length !== 1) throw new Error(`the bracket has ${finals.length} games for first place, not 1`);
+  // The winners' path: games reached only from placed teams and winners.
+  const path = new Set();
+  const order = [...games].sort((a, b) => a.r - b.r || a.m - b.m);
+  for (const g of order) {
+    const ok = (s) => s && (s.seed != null || s.roster != null || (s.w != null && path.has(s.w)));
+    if (ok(g.s1) && ok(g.s2)) path.add(g.m);
+    for (const s of [g.s1, g.s2]) {
+      const ref = s?.w ?? s?.l;
+      if (ref != null && !(byM.has(ref) && byM.get(ref).r < g.r)) {
+        throw new Error(`game ${g.m} takes a team from game ${ref}, which is not an earlier game`);
+      }
+    }
+  }
+  const final = finals[0];
+  if (!path.has(final.m)) throw new Error('the final is not reached from the winners of the bracket');
+  return { games: order, finalM: final.m, finalRound: final.r, path, playoffTeams };
+}
+
+// The league's own bracket, its teams placed. `rows` is /winners_bracket.
+export function liveBracket(rows, playoffTeams) {
+  if (!Array.isArray(rows) || !rows.length) throw new Error('Sleeper has no bracket for this league yet');
+  const games = rows.map((row) => ({
+    r: Number(row.r), m: Number(row.m), p: row.p ?? null,
+    s1: slotOf(row, 1), s2: slotOf(row, 2),
+    w: row.w ?? null, l: row.l ?? null,
+  }));
+  const placed = new Set();
+  for (const g of games) for (const s of [g.s1, g.s2]) if (s?.roster != null) placed.add(s.roster);
+  if (placed.size !== playoffTeams) {
+    throw new Error(`the bracket places ${placed.size} teams, but the league sends ${playoffTeams}`);
+  }
+  return { ...finish(games, playoffTeams), live: true };
+}
+
+// The shape of a finished season's bracket, as seeds. prevLeague, prevRosters
+// and prevRows are that season's /league, /rosters and /winners_bracket.
+export function templateBracket(format, prevLeague, prevRosters, prevRows) {
+  const prev = readFormat({ settings: { ...(prevLeague?.settings || {}), last_scored_leg: 0 } });
+  if (!prev.ok) throw new Error(`last season's format cannot be read: ${prev.reason}`);
+  if (prev.playoffTeams !== format.playoffTeams) {
+    throw new Error(`last season sent ${prev.playoffTeams} teams to the playoffs and this one sends ${format.playoffTeams}, so its bracket is not this one's`);
+  }
+  if (!Array.isArray(prevRows) || !prevRows.length) throw new Error('last season has no bracket to copy');
+  const standings = rank((prevRosters || []).map((r) => {
+    const s = r.settings || {};
+    return { id: r.roster_id, w: s.wins ?? 0, l: s.losses ?? 0, t: s.ties ?? 0,
+      pf: (Number(s.fpts) || 0) + (Number(s.fpts_decimal) || 0) / 100 };
+  }));
+  const seedOf = new Map(standings.map((t, i) => [t.id, i + 1]));
+  const games = prevRows.map((row) => {
+    const conv = (s) => {
+      if (s?.roster == null) return s;
+      const seed = seedOf.get(s.roster);
+      if (seed == null) throw new Error(`last season's bracket names roster ${s.roster}, which had no record`);
+      return { seed };
+    };
+    return { r: Number(row.r), m: Number(row.m), p: row.p ?? null, s1: conv(slotOf(row, 1)), s2: conv(slotOf(row, 2)), w: null, l: null };
+  });
+  const seeds = new Set();
+  for (const g of games) for (const s of [g.s1, g.s2]) if (s?.seed != null) seeds.add(s.seed);
+  const want = Array.from({ length: format.playoffTeams }, (_, i) => i + 1);
+  if (seeds.size !== want.length || !want.every((k) => seeds.has(k))) {
+    throw new Error(`last season's bracket placed seeds ${[...seeds].sort((a, b) => a - b).join(', ')}, not 1-${format.playoffTeams}, by its final standings`);
+  }
+  return { ...finish(games, format.playoffTeams), live: false };
+}
+
+// One bracket played out. order: this simulation's standings (rows with id);
+// draw(id): one weekly score for that team. Returns { winner, finalists,
+// semis } as roster ids, and calls onGame(game, a, b, winner) per game
+// played, for anyone who wants the path.
+export function playBracket(br, order, draw, onGame) {
+  const seedOf = new Map(order.map((t, i) => [t.id, i + 1]));
+  const won = new Map(), lost = new Map();
+  const who = (s) => (s == null ? null
+    : s.seed != null ? order[s.seed - 1]?.id ?? null
+      : s.roster != null ? s.roster
+        : s.w != null ? won.get(s.w) ?? null : lost.get(s.l) ?? null);
+  const semis = new Set(), finalists = [];
+  const semiRound = br.finalRound - 1;
+  for (const g of br.games) {
+    const a = who(g.s1), b = who(g.s2);
+    if (a == null || b == null) continue;
+    if (br.path.has(g.m) && g.r === semiRound) { semis.add(a); semis.add(b); }
+    if (g.m === br.finalM) finalists.push(a, b);
+    let win;
+    if (g.w != null) win = g.w;
+    else {
+      const x = draw(a), y = draw(b);
+      // A tie goes to the better seed, as Sleeper's brackets do.
+      win = x > y ? a : y > x ? b : ((seedOf.get(a) ?? 99) <= (seedOf.get(b) ?? 99) ? a : b);
+    }
+    won.set(g.m, win); lost.set(g.m, win === a ? b : a);
+    if (onGame) onGame(g, a, b, win);
+  }
+  if (semiRound < 1) for (const id of finalists) semis.add(id);
+  return { winner: won.get(br.finalM) ?? null, finalists, semis };
+}
+
+// Title odds: the regular season simulated as simulate() does (same seed,
+// same draws, so the playoff columns there are unchanged), then the bracket
+// played with each team's level for that simulation and fresh weekly draws
+// from a second, separately seeded stream. Adds semis / final / title per
+// team to simulate()'s rows.
+export function simulateTitle(format, season, bracket, { sims = DEFAULTS.sims, seed = DEFAULTS.seed } = {}) {
+  if (!(Number.isInteger(sims) && sims > 0)) throw new Error(`sims must be a positive integer, got ${sims}`);
+  const base = [...season.teams.values()];
+  if (!base.every((t) => Number.isFinite(t.drawMean) && Number.isFinite(t.drawSd))) {
+    if (base.every((t) => t.scores.length >= 2 && Number.isFinite(t.sd))) pool(season.teams);
+    else throw new Error('fewer than two booked weeks for some team, so no spread to draw from');
+  }
+  const rand = rng(seed), prand = rng((seed ^ 0x9E3779B9) >>> 0);
+  const n = base.length;
+  const index = new Map(base.map((t, i) => [t.id, i]));
+  const level = new Float64Array(n), score = new Float64Array(n);
+  const semis = new Array(n).fill(0), fin = new Array(n).fill(0), title = new Array(n).fill(0);
+  const make = new Array(n).fill(0);
+  for (let s = 0; s < sims; s++) {
+    const cur = base.map((t) => ({ id: t.id, w: t.w, l: t.l, t: t.t, pf: t.pf }));
+    for (let i = 0; i < n; i++) level[i] = base[i].drawMean + base[i].levelSd * normal(rand);
+    for (const { pairs } of season.remaining) {
+      for (let i = 0; i < n; i++) score[i] = level[i] + base[i].drawSd * normal(rand);
+      for (const [a, b] of pairs) {
+        const ia = index.get(a), ib = index.get(b);
+        const r = result(score[ia], score[ib]);
+        cur[ia][r] += 1;
+        cur[ib][r === 'w' ? 'l' : r === 'l' ? 'w' : 't'] += 1;
+      }
+      const med = format.median ? medianOf(score) : null;
+      for (let i = 0; i < n; i++) {
+        cur[i].pf += score[i];
+        if (med != null) cur[i][result(score[i], med)] += 1;
+      }
+    }
+    const order = rank(cur).slice(0, format.playoffTeams);
+    for (const t of order) make[index.get(t.id)] += 1;
+    const draw = (id) => { const i = index.get(id); return level[i] + base[i].drawSd * normal(prand); };
+    const res = playBracket(bracket, order, draw);
+    for (const id of res.semis) semis[index.get(id)] += 1;
+    for (const id of res.finalists) fin[index.get(id)] += 1;
+    if (res.winner != null) title[index.get(res.winner)] += 1;
+  }
+  return new Map(base.map((t, i) => [t.id, {
+    make: make[i] / sims, semis: semis[i] / sims, final: fin[i] / sims, title: title[i] / sims,
+  }]));
+}

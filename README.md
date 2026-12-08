@@ -474,6 +474,34 @@ in [issue #9](https://github.com/Kejjeh/nfl-gamezone/issues/9):
 | Simulations | 10,000, seeded, 32-72 ms | 100,000 moves any P(playoffs) by at most 0.9 pts |
 | Week in progress | simulated whole until booked | conditioning on points so far would reuse `winprob.js` |
 
+### Title odds
+
+The tab's **Final** and **Title** columns play the bracket out in every
+simulation (`simulateTitle()` in `playoffs.js`). The regular season is the
+same draws `simulate()` makes (same seed, same order), so the Playoffs, Bye
+and #1 columns do not move; the bracket games take each team's level for
+that simulation and a fresh weekly draw from a second, separately seeded
+stream. A tie on points goes to the better seed, which is what Sleeper's
+brackets do (see `history.js`).
+
+Which bracket is never typed in:
+
+- Once the regular season is booked (`last_scored_leg` reaches the week
+  before `playoff_week_start`), the league's own `/winners_bracket`, its
+  finished games kept as Sleeper booked them (`w`). Before that, Sleeper's
+  bracket can hold provisional teams, so it is not read.
+- Until then, the shape of the league's last finished bracket
+  (`previous_league_id`), each placed team turned back into the seed it held
+  in that season's final standings (wins, then points for). Refused, with the
+  reason in the caption, when last season sent a different number of teams,
+  had divisions or another seed type, or placed anything but seeds 1..N.
+
+A failure costs the two title columns only. The final is the game with
+`p: 1`; the semifinal round is the round before it on the winners' path
+(games reached from placed teams and winners only, so the 3rd- and
+5th-place games are left out). This uses the owner's score model from issue
+#9 for the playoff weeks too; nothing new was chosen.
+
 ### Tests
 
 `node tools/playoffs-test.mjs` runs offline with a fixed seed, on hand-built
