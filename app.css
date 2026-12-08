@@ -2376,6 +2376,9 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
      rule above hides; Win% goes instead - the record beside it says it. */
   .pl-table.pl-luck :is(th, td):nth-child(6) { display: table-cell; }
   .pl-table.pl-luck :is(th, td):nth-child(3) { display: none; }
+  /* The playoff grid gives up Owner (filter to free agents instead) so the
+     last playoff week fits at 375. */
+  .pl-table.ros-weeks :is(th, td):nth-child(3) { display: none; }
   .cm-row.tr-pick { grid-template-columns: 34px minmax(0, 1fr) 40px auto; }
   .pl-note, .tr-verdict, .fd-row, .fd-left { padding-inline: var(--s3); }
 
@@ -2513,6 +2516,10 @@ table.po-table {
 /* The phone rule above drops columns 6 and 8 of every .pl-table (the season
    table's G and Best). In these tables those are week 17 and Rating, and TE,
    so they are put back. Higher specificity, so no second media query. */
+/* The playoff streamer grid keeps every week on a phone. */
+.pl-table.ros-weeks :is(th, td):nth-child(6),
+.pl-table.ros-weeks :is(th, td):nth-child(8) { display: table-cell; }
+.ros-bar { padding: var(--s2) var(--s3) 0; }
 .pl-table.dvp-table :is(th, td):nth-child(6),
 .pl-table.dvp-table :is(th, td):nth-child(8) { display: table-cell; }
 

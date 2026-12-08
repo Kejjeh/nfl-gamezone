@@ -1,5 +1,5 @@
 // Rest-of-season value (js/ros.js). Offline, deterministic, hand-checkable.
-import { horizon, rosValues, sortRos } from '../js/ros.js';
+import { horizon, rosValues, sortRos, playoffCells } from '../js/ros.js';
 import { scheduleIndex } from '../js/defvpos.js';
 
 let passed = 0, failed = 0;
@@ -102,6 +102,26 @@ check('per-week trail is kept in order', eq(a.weeks.map((w) => w.kind), ['game',
   const pl = sortRos([...v.values()], 'playoffPts');
   check('sort by playoff points', pl[0].pid === 'b' && pl[0].playoffPts === 23, JSON.stringify(pl.map((x) => [x.pid, x.playoffPts])));
   check('unknown sort key falls back to points', sortRos([...v.values()], 'nope')[0].pid === 'b');
+}
+
+/* ----------------------------------------------------------- playoffCells */
+{
+  const r = { weeks: [
+    { week: 14, kind: 'game', pts: 9, opp: 'NYG' },
+    { week: 15, kind: 'game', pts: 7.5, opp: 'KC' },
+    { week: 16, kind: 'bye', pts: 0 },
+    { week: 17, kind: 'missing', pts: 0 },
+  ] };
+  const c = playoffCells(r, [15, 16, 17]);
+  check('a game week carries points and opponent', eq(c[0], { week: 15, kind: 'game', pts: 7.5, opp: 'KC' }), JSON.stringify(c[0]));
+  check('a bye is a bye, with no points (not 0)', eq(c[1], { week: 16, kind: 'bye', pts: null, opp: null }), JSON.stringify(c[1]));
+  check('a week with no row says so, with no points', c[2].kind === 'missing' && c[2].pts === null);
+  check('a playoff week outside the horizon is blank', playoffCells({ weeks: [{ week: 17, kind: 'game', pts: 3, opp: 'A' }] }, [15, 16, 17])[0] === null);
+  check('the grid follows the playoff weeks in order', eq(playoffCells(r, [17, 15]).map((x) => x.week), [17, 15]));
+  check('no row at all: every cell blank', eq(playoffCells(undefined, [15, 16]), [null, null]));
+  const real = playoffCells(v.get('b'), [15, 16, 17]);
+  check('on rosValues output: three cells, summed playoff points agree',
+    real.length === 3 && Math.abs(real.reduce((a, x) => a + (x?.pts || 0), 0) - v.get('b').playoffPts) < 0.011, JSON.stringify(real));
 }
 
 console.log(`${passed} passed, ${failed} failed`);
