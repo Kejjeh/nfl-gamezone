@@ -17,6 +17,8 @@ import { settings as leagueRules } from './season.js';
 import { notify, notifySupported } from './alerts.js';
 import * as store from './store.js';
 import { SEASON } from './config.js';
+import * as injuryWatch from './injurywatch-ui.js';
+import * as iw from './injurywatch.js';
 
 // Three states, not two. "Hasn't kicked off" and "on the field right now" are
 // completely different positions to be in when you are reading a scoreline, and
@@ -499,6 +501,20 @@ function renderPopover(fc) {
   if (btn) pop.style.top = `${Math.round(btn.getBoundingClientRect().bottom + 6)}px`;
 }
 
+// Injury-tag changes this week (injurywatch-ui.js), newest first.
+function tagChangesHtml() {
+  const log = injuryWatch.recent(state.sleeperWeek || state.week).slice(0, 6);
+  if (!log.length) return '';
+  const time = (t) => new Date(t).toLocaleTimeString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  return '<p class="ss-sub">Injury tags changed</p><ul class="ss-tags">'
+    + log.map((c) => {
+      const tip = iw.advice(c);
+      return `<li class="${iw.weight(c) >= 2 ? 'ss-tag-hot' : ''}">${escapeHtml(iw.describe(c, sleeper.playerName(c.pid)))}`
+        + `${tip ? ` <span class="ss-tag-tip">${escapeHtml(tip)}</span>` : ''}`
+        + ` <span class="ss-tag-at">${escapeHtml(time(c.at))}</span></li>`;
+    }).join('') + '</ul>';
+}
+
 function popoverHtml(fc) {
   const pre = fc.phase === 'pre';
   const name = (pid) => (!pid || pid === '0' ? 'the empty slot' : sleeper.playerName(pid));
@@ -514,6 +530,7 @@ function popoverHtml(fc) {
       + `${h.why !== 'empty' && h.slot ? ` <span class="ss-slot">${escapeHtml(h.slot)}</span>` : ''}</li>`).join('')}</ul>`);
   }
 
+  parts.push(tagChangesHtml());
   parts.push(bestHtml(fc.best, name));
 
   const ss = fc.ss;

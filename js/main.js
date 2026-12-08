@@ -18,6 +18,7 @@ import * as bets from './bets.js';
 import * as betsUI from './bets-ui.js';
 import * as push from './push.js';
 import * as gridironFeed from './gridiron-feed-ui.js';
+import * as injuryWatch from './injurywatch-ui.js';
 import { createPoller } from './poller.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -127,6 +128,8 @@ async function pollMatchups() {
   // forecast and why, and never takes the matchup totals down with it.
   try {
     await projections.ensure(week, state.seasonType);
+    // Tag changes on your roster and their starters since the last look.
+    injuryWatch.check(week);
   } catch (err) {
     console.warn('[projections] failed', err);
   }
