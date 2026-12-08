@@ -528,6 +528,10 @@ body.panel-closed #panel { display: none; }
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
 }
+.g-foot .g-line {
+  color: var(--fg-2);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .g-foot .dd {
   color: var(--fg-2);
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

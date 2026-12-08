@@ -3,6 +3,7 @@
 import { state, emit } from './state.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
+import { readLine, lineText } from './vegas.js';
 
 const ORDER = { in: 0, pre: 1, post: 2 };
 
@@ -83,7 +84,8 @@ function row(g) {
         ${g.downDistance ? `<span class="dd">${esc(g.downDistance)}</span>` : ''}
       </div>`;
   } else if (g.state === 'pre') {
-    foot = `<div class="g-foot"><span>${esc(kickoff(g))}</span></div>`;
+    const line = lineText(readLine(g.odds, g.home.abbr, g.away.abbr));
+    foot = `<div class="g-foot"><span>${esc(kickoff(g))}</span>${line ? `<span class="g-line" title="Favourite and spread · over/under (ESPN)">${esc(line)}</span>` : ''}</div>`;
   } else {
     foot = `<div class="g-foot"><span>${esc(g.detail || 'Final')}</span></div>`;
   }
