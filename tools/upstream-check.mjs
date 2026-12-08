@@ -134,6 +134,14 @@ console.log(`season ${SEASON}: finished week ${doneWeek}, current week ${liveWee
       });
       need(`${ep} (week to play)`, 'odds[0].details and overUnder on most games to come', priced.length * 2 >= pre.length,
         `${priced.length} of ${pre.length} priced`);
+      // weather.js: venue.indoor on every game, a forecast on some outdoor one.
+      coverage(`${ep} (week to play)`, 'competitions[0].venue.indoor (boolean)', pre,
+        (e) => typeof e.competitions?.[0]?.venue?.indoor === 'boolean');
+      const outdoor = pre.filter((e) => e.competitions?.[0]?.venue?.indoor === false);
+      if (outdoor.length) {
+        need(`${ep} (week to play)`, 'weather.temperature or displayValue on an outdoor game',
+          outdoor.some((e) => finite(e.weather?.temperature) || isStr(e.weather?.displayValue)), `${outdoor.length} outdoor, none with weather`);
+      }
     }
   }
 

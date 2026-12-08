@@ -4,6 +4,7 @@ import { state, emit } from './state.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
 import { readLine, lineText } from './vegas.js';
+import { conditions, weatherText } from './weather.js';
 
 const ORDER = { in: 0, pre: 1, post: 2 };
 
@@ -85,7 +86,11 @@ function row(g) {
       </div>`;
   } else if (g.state === 'pre') {
     const line = lineText(readLine(g.odds, g.home.abbr, g.away.abbr));
-    foot = `<div class="g-foot"><span>${esc(kickoff(g))}</span>${line ? `<span class="g-line" title="Favourite and spread · over/under (ESPN)">${esc(line)}</span>` : ''}</div>`;
+    // Only weather worth a look is on the tile; the rest is in its tooltip.
+    const wx = conditions(g.weather, g.indoor);
+    const wxFlag = wx?.flag ? `<span class="g-wx" title="${esc(weatherText(wx))} (ESPN forecast)">${esc(wx.flag === 'cold' ? `${Math.round(wx.temp)}°` : wx.flag === 'snow' ? '❄' : '☂')}</span>` : '';
+    foot = `<div class="g-foot"><span class="g-ko">${esc(kickoff(g))}</span>${line ? `<span class="g-line" title="Favourite and spread · over/under (ESPN)">${esc(line)}</span>` : ''}${wxFlag}</div>`;
+    if (wx) btn.title = weatherText(wx);
   } else {
     foot = `<div class="g-foot"><span>${esc(g.detail || 'Final')}</span></div>`;
   }
