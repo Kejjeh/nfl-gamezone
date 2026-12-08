@@ -405,6 +405,10 @@ if (WITH_PLAYERS) {
     coverage(ep, 'position (active, on a team)', active, (p) => isStr(p.position), 0.99);
     // espn_id is a fast path only (null for ~74%), but the key itself must stay.
     need(ep, 'espn_id key', active.some((p) => 'espn_id' in p && p.espn_id != null), 'no active player has one');
+    // Handcuffs (handcuffs.js) read depth_chart_order on running backs; a
+    // starter per team at the least.
+    const rbOrder = active.filter((p) => p.position === 'RB' && Number.isFinite(Number(p.depth_chart_order)) && p.depth_chart_order != null);
+    need(ep, 'depth_chart_order on active RBs (>= 32 with one)', rbOrder.length >= 32, `${rbOrder.length}`);
     const defs = rows.filter((p) => p?.position === 'DEF');
     need(ep, 'team defences (position DEF)', defs.length >= 32, `${defs.length}`);
   }

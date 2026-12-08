@@ -348,6 +348,10 @@ a.icon-btn, a.icon-btn:hover { text-decoration: none; }
 .ss-head button { font-size: 18px; line-height: 1; color: var(--fg-3); padding: 0 4px; }
 .ss-holes { list-style: none; margin: 0 0 var(--s2); padding: 0; color: var(--warn); }
 .ss-holes li { padding: 2px 0; }
+.hc-list { list-style: none; margin: var(--s1) 0 0; padding: 0; font-size: 13px; }
+.hc-list li { padding: 5px 0; border-top: 1px solid var(--line); }
+.hc-meta { color: var(--fg-3); font-size: 12px; }
+.hc-fa { color: var(--mine); font-weight: 600; }
 .ss-tags { list-style: none; margin: 0 0 var(--s2); padding: 0; font-size: 12px; }
 .ss-tags li { padding: 2px 0; }
 .ss-tags li.ss-tag-hot { color: var(--warn); }

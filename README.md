@@ -333,6 +333,18 @@ the first look at a week is only a baseline; a player with no row now is not
 two plain cases: your starter ruled out (swap him before his kickoff) and
 your bench player cleared.
 
+### Handcuffs
+
+The panel's My Team tab lists, for each running back on your roster, the
+next back below him on his NFL team's Sleeper depth chart
+(`depth_chart_order`, 1 = starter) and who holds him: you, another team, or a
+free agent (`handcuffs.js`, tested by `tools/handcuffs-test.mjs`). The order
+is Sleeper's; nothing is inferred from snaps or names. A back with no order
+says so, and a team with nobody listed below him says so, rather than naming
+someone. The depth orders ride on the daily player-list fetch as a third
+slim table, `sleeperDepth` (running backs on a team only, a few KB). A cache
+written before it existed refetches the list once, as the teamless table did.
+
 ### Best lineup and the IR-slot trap
 
 **Status: in the start/sit popover, built and tested offline; not yet seen

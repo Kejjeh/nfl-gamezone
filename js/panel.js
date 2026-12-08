@@ -13,6 +13,7 @@ import * as bets from './bets.js';
 import * as mu from './matchup.js';
 import * as historyUI from './history-ui.js';
 import * as playoffsUI from './playoffs-ui.js';
+import { handcuffs, ownerIndex } from './handcuffs.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -230,7 +231,32 @@ function renderTeam() {
   }
   const slots = s.slotLabels || [];
   return lineupBlock(s.myName || 'Your lineup', s.myLineup, slots, s.myPoints)
-       + lineupBlock(s.oppName || 'Opponent', s.oppLineup, slots, s.oppPoints);
+       + lineupBlock(s.oppName || 'Opponent', s.oppLineup, slots, s.oppPoints)
+       + handcuffBlock();
+}
+
+// Your running backs' next man down on Sleeper's depth chart (handcuffs.js).
+function handcuffBlock() {
+  const s = state.sleeper;
+  const mine = (s.rosters || []).find((r) => r.roster_id === s.myRosterId);
+  if (!mine || !s.players) return '';
+  if (!s.depth) return `<section class="lu-block hc"><div class="lu-head"><h3>Handcuffs</h3></div>
+    <div class="lu-sub">Waiting for Sleeper's depth chart (it comes with the player list).</div></section>`;
+  const rows = handcuffs({ mine: mine.players, players: s.players, depth: s.depth, ownerOf: ownerIndex(s.rosters) });
+  if (!rows.length) return '';
+  const nm = (pid) => sleeper.playerName(pid);
+  const who = (r) => (r.owner == null ? '<b class="hc-fa">free agent</b>'
+    : r.owner === s.myRosterId ? 'yours' : esc(sleeper.rosterLabel(r.owner)));
+  const li = rows.map((r) => {
+    const head = `<span class="hc-rb">${esc(nm(r.pid))}</span> <span class="hc-meta">${esc(r.team || '')}${r.order ? ` RB${r.order}` : ''}</span>`;
+    const tail = r.why === 'no-depth' ? '<span class="hc-meta">not on the depth chart</span>'
+      : r.why === 'none-below' ? '<span class="hc-meta">nobody listed below him</span>'
+        : `→ ${esc(nm(r.cuff))} <span class="hc-meta">RB${r.cuffOrder}</span> · ${who(r)}`;
+    return `<li>${head}<br>${tail}</li>`;
+  }).join('');
+  return `<section class="lu-block hc"><div class="lu-head"><h3>Handcuffs</h3></div>
+    <div class="lu-sub">Next back down on Sleeper's depth chart, and who has him</div>
+    <ul class="hc-list">${li}</ul></section>`;
 }
 
 /* ---------- leaders ---------- */
