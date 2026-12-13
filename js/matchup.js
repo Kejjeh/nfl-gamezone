@@ -24,6 +24,8 @@ import { readLine, impliedFor } from './vegas.js';
 import { conditions, weatherText } from './weather.js';
 import * as injuryWatch from './injurywatch-ui.js';
 import * as iw from './injurywatch.js';
+import * as rec from './projrecord-ui.js';
+import { recordsWarning } from './projrecord.js';
 
 // Three states, not two. "Hasn't kicked off" and "on the field right now" are
 // completely different positions to be in when you are reading a scoreline, and
@@ -66,6 +68,7 @@ export function render() {
   // document.body, so it would otherwise outlive the strip it belongs to and
   // stay open with stale swaps (and no way to close it).
   const bail = (html) => { el.innerHTML = html; renderPopover(null); renderPreview(null); };
+  rec.ensure();
 
   if (s.error) {
     bail(`<div class="mu-empty">Sleeper: ${escapeHtml(s.error)}
@@ -441,7 +444,7 @@ function bestHtml(best, name) {
     out.push(`<ol class="ss-list ss-best">${best.changes.map((c) => `<li>`
       + `<span class="ss-swap">${c.moved ? 'Move' : 'Start'} <b>${escapeHtml(name(c.pid))}</b>`
       + `${c.replaces && !c.moved ? ` over ${escapeHtml(name(c.replaces))}` : ''}</span>`
-      + `<span class="ss-slot">${escapeHtml(c.slot)}</span></li>`).join('')}</ol>`);
+      + `<span class="ss-slot">${escapeHtml(c.slot)}</span>${recPair(c.pid, c.moved ? null : c.replaces, name)}</li>`).join('')}</ol>`);
     out.push(`<p class="ss-note">+${best.gain.toFixed(1)} projected points `
       + `(${best.current.toFixed(1)} &rarr; ${best.best.toFixed(1)} in the slots that can still change).</p>`);
   }
@@ -450,6 +453,37 @@ function bestHtml(best, name) {
     out.push(`<p class="ss-note">Left in place, no projection: ${fz.map((f) => escapeHtml(name(f.pid))).join(', ')}.</p>`);
   }
   return out.join('');
+}
+
+/* ---------- record vs projection (projrecord.js) ---------- */
+
+// Under a suggested move: both players' records against their projections
+// this season, and a warning when the record argues against the move (the
+// one projected higher has missed all season, or the other beaten it).
+function recPair(pid, other, name) {
+  const a = rec.recordFor(pid);
+  const b = other && other !== '0' ? rec.recordFor(other) : null;
+  if (!a && !b) return '';
+  const warn = recordsWarning(a, b, { nameA: name(pid), nameB: other ? name(other) : '' });
+  const line = [a && `${escapeHtml(name(pid))} ${rec.badge(pid)}`, b && `${escapeHtml(name(other))} ${rec.badge(other)}`]
+    .filter(Boolean).join(' · ');
+  return `<span class="ss-rec">${line}</span>${warn ? `<span class="ss-rec-warn">⚠ ${escapeHtml(warn)}</span>` : ''}`;
+}
+
+// Every player on my roster whose projection has been chronically wrong this
+// season, so a close call is read against his record before the pick.
+function recordsHtml() {
+  const s = state.sleeper;
+  const roster = (s.rosters || []).find((r) => r.roster_id === s.myRosterId);
+  const ids = [...new Set([...(s.myLineup || []), ...(roster?.players || [])].map(String))]
+    .filter((pid) => pid && pid !== '0');
+  const flagged = ids.map((pid) => ({ pid, r: rec.recordFor(pid) })).filter((x) => x.r?.flag);
+  if (!flagged.length) return '';
+  flagged.sort((a, b) => Math.abs(b.r.gap) - Math.abs(a.r.gap));
+  return '<p class="ss-sub">Projection misses all season</p><ul class="ss-tags">'
+    + flagged.map((x) => `<li>${escapeHtml(sleeper.playerName(x.pid))} ${rec.badge(x.pid)}</li>`).join('')
+    + '</ul><p class="ss-note">History says most of a season-long miss does not carry into the next week, so this is not a correction. '
+    + 'A small projection edge is close to a coin flip either way: check gridiron\'s board and every free agent at the slot (Players → Streamers) before a close call.</p>';
 }
 
 /* ---------- lineup holes: header warning + one notification each ---------- */
@@ -587,6 +621,7 @@ function popoverHtml(fc) {
   }
 
   parts.push(tagChangesHtml());
+  parts.push(recordsHtml());
   parts.push(bestHtml(fc.best, name));
   if (fc.canChange) parts.push(flexHtml(name));
 
@@ -608,7 +643,7 @@ function popoverHtml(fc) {
       parts.push(`<ol class="ss-list">${helps.map((x) => `<li>`
         + `<span class="ss-swap">Start <b>${escapeHtml(name(x.pid))}</b> over ${escapeHtml(name(x.replaces))}</span>`
         + `<span class="ss-slot">${escapeHtml(x.slot)}</span>`
-        + `<span class="ss-delta">${escapeHtml(wp.describeSwap(x, fc.phase))}</span></li>`).join('')}</ol>`);
+        + `<span class="ss-delta">${escapeHtml(wp.describeSwap(x, fc.phase))}</span>${recPair(x.pid, x.replaces, name)}</li>`).join('')}</ol>`);
     } else {
       parts.push('<p class="ss-note">No bench swap improves your chances.</p>');
     }
@@ -723,6 +758,7 @@ function cellHtml(c, phase, theirs) {
   const implied = c.status === 'pre' ? impliedTeamTotal(c.pid) : null;
   const proj = (c.proj == null ? 'no proj' : `proj ${c.proj.toFixed(1)}`)
     + (implied == null ? '' : ` · team total ${implied.toFixed(1)}`);
+  const record = c.pid ? rec.badge(c.pid, { compact: true }) : '';
   const tag = c.tag ? `<span class="pv-tag${c.out ? ' out' : ''}">${escapeHtml(c.tag)}</span>` : '';
   const warn = c.hole
     ? `<div class="pv-warn">⚠ ${escapeHtml(c.hole.why === 'no-game' ? 'no game: scores nothing'
@@ -737,6 +773,7 @@ function cellHtml(c, phase, theirs) {
   return `<div class="pv-cell${c.hole ? ' pv-hole' : ''}${c.status === 'live' ? ' pv-live' : ''}">`
     + `<div class="pv-name"><b>${escapeHtml(name)}</b> <span class="pv-meta">${escapeHtml(meta)}</span></div>`
     + `<div class="pv-line"><span>${proj}</span>${tag}<span class="pv-st">${escapeHtml(status)}</span>${wxTag}</div>`
+    + `${record ? `<div class="pv-line">${record}</div>` : ''}`
     + `${warn}${swing ? `<div>${swing}</div>` : ''}</div>`;
 }
 

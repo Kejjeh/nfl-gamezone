@@ -95,6 +95,10 @@ The week the dashboard shows results for.
 **Projection**:
 Sleeper's pre-game expected fantasy points for a player in one week, scored under the league rules.
 
+**Record vs projection**:
+A player's average miss against his own weekly projection this season, and how often he beat it. Shown beside projections; never a correction (see README).
+_Avoid_: bias (in the UI), overrated
+
 **Win chance**:
 The forecast probability that the manager wins the matchup.
 _Avoid_: win probability (in prose), odds

@@ -20,6 +20,7 @@ import * as push from './push.js';
 import * as gridironFeed from './gridiron-feed-ui.js';
 import * as injuryWatch from './injurywatch-ui.js';
 import * as nextUp from './nextup-ui.js';
+import * as projRecord from './projrecord-ui.js';
 import { redZoneStarters, redZoneLine } from './redzone.js';
 import * as corrections from './corrections-ui.js';
 import { createPoller } from './poller.js';
@@ -990,6 +991,8 @@ async function boot() {
   betsUI.wire(() => { panel.render(); push.syncBets(); });
   panel.wire();
   players.wire();
+  // Records vs projection land after the season loads: redraw the header popover with them.
+  projRecord.onLoaded(() => matchup.render());
   wireViews();
   setView(openRecap ? 'players' : 'feed');
   wireMobile();
