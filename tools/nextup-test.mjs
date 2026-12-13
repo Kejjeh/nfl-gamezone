@@ -1,7 +1,7 @@
 // Tests for js/nextup.js.  node tools/nextup-test.mjs
 // The depth charts below are Sleeper's as read on 2026-12-13 (CLE and DET),
 // cut down; the tags and usage are as they stood that Sunday.
-import { nextUp, downTag, recentOpps, fresh } from '../js/nextup.js';
+import { nextUp, downTag, recentOpps, fresh, markOf } from '../js/nextup.js';
 
 let pass = 0;
 const failures = [];
@@ -70,9 +70,9 @@ check('CLE RB: the healthy backs next on the chart, Sampson taken, Sanders free'
 check('DET RB: the top of the chart out counts as the starter', room('DET:RB')?.down.map((d) => [d.pid, d.why]), [['gibbs', 'starter']]);
 check('DET RB: three backups, one of them yours', room('DET:RB')?.backups.map((b) => [b.pid, b.mine]), [['vaki', false], ['saylors', false], ['pacheco', true]]);
 check('QB: a backup on IR is not a starter down', room('CLE:QB'), undefined);
-check('WR: a fringe slot receiver scratched by the coach does not count', room('CLE:SWR'), undefined);
+check('WR: a fringe slot receiver scratched by the coach does not count', room('CLE:WR:SWR'), undefined);
 check('WR: a concussion on the RWR starter lists the RWR backup only',
-  room('CLE:RWR')?.backups.map((b) => b.pid), ['wallace']);
+  room('CLE:WR:RWR')?.backups.map((b) => b.pid), ['wallace']);
 check('TE: nobody down, no room', room('CLE:TE'), undefined);
 check('free backups ranked by this week\'s projection with no playoff numbers',
   res.free.map((b) => [b.pid, b.proj]), [['saylors', 4], ['wallace', 3], ['sanders', 7], ['haskins', 2]].sort((a, b) => b[1] - a[1]));
@@ -82,13 +82,13 @@ check('a free backup says who he is behind', res.free.find((b) => b.pid === 'san
 // which is why the view says so when the season has not loaded.
 const noUse = nextUp({ players, depth, spots, rows, usage: null, ownerOf, me: 3, scoring });
 check('no usage: the demoted starter is missed (and the view says so)', noUse.rooms.find((r) => r.key === 'CLE:RB'), undefined);
-check('no usage: the chart-top starters still count', noUse.rooms.map((r) => r.key).sort(), ['CLE:RWR', 'DET:RB']);
+check('no usage: the chart-top starters still count', noUse.rooms.map((r) => r.key).sort(), ['CLE:WR:RWR', 'DET:RB']);
 
 // Playoff numbers rank first when there are any.
 const playoff = new Map([['sanders', 30], ['saylors', 10], ['haskins', 5], ['wallace', 12]]);
 const withPo = nextUp({ players, depth, spots, rows, usage, ownerOf, me: 3, scoring, playoff });
 check('playoff-week points rank first', withPo.free.map((b) => b.pid), ['sanders', 'wallace', 'saylors', 'haskins']);
-check('rooms with the best free backup come first', withPo.rooms.map((r) => r.key), ['CLE:RB', 'CLE:RWR', 'DET:RB']);
+check('rooms with the best free backup come first', withPo.rooms.map((r) => r.key), ['CLE:RB', 'CLE:WR:RWR', 'DET:RB']);
 
 // A bye or zero-projection filler row projects 0, a missing row null.
 const rows2 = new Map(rows); rows2.set('sanders', g(5, { gameId: null })); rows2.delete('haskins');
@@ -99,9 +99,22 @@ const rows3 = new Map(rows); rows3.set('sanders', g(0, { injury: 'IR' }));
 check('a backup who is himself down is skipped',
   nextUp({ players, depth, spots, rows: rows3, usage, ownerOf, me: 3, scoring }).rooms.find((r) => r.key === 'CLE:RB').backups.map((b) => b.pid),
   ['sampson', 'haskins']);
+// Sleeper lists a few receivers at RB, TE, KR or PR, or with no spot: they
+// join no room (seen live: a WR at "RB" once pulled Seattle's backs into a
+// receivers' room).
+const odd = nextUp({ players: { ...players, oddwr: ['Odd Wr', 'WR', 'CLE'], nospot: ['No Spot', 'WR', 'CLE'] },
+  depth: { ...depth, oddwr: 1, nospot: 1 }, spots: { ...spots, oddwr: 'RB', nospot: undefined },
+  rows: new Map([...rows, ['oddwr', g(0, { injury: 'IR' })], ['nospot', g(0, { injury: 'IR' })]]), usage, ownerOf, me: 3, scoring });
+check('a receiver at RB stays out of the backs\' room', odd.rooms.find((r) => r.key === 'CLE:RB').down.map((d) => d.pid), ['judkins']);
+check('a receiver with no spot, or an odd one, is in no room', odd.rooms.map((r) => r.key).sort(), ['CLE:RB', 'CLE:WR:RWR', 'DET:RB']);
+// A room where everyone left is down names nobody, so it is not listed.
+const alone = nextUp({ players: { solo: ['Solo', 'TE', 'NYJ'] }, depth: { solo: 1 }, spots: {}, rows: new Map([['solo', g(0, { injury: 'IR' })]]), usage, ownerOf, me: 3, scoring });
+check('a room with no healthy backup is not listed', alone.rooms, []);
 check('kickers are never in a room', res.rooms.some((r) => r.pos === 'K'), false);
 
-check('fresh: only the ones not yet announced', fresh(res.free, ['sanders']).map((b) => b.pid).includes('sanders'), false);
+check('fresh: only the ones not yet announced', fresh(res.free, ['sanders>judkins']).map((b) => b.pid).includes('sanders'), false);
+check('fresh: the same backup behind a newly hurt starter is news again', fresh(res.free, ['sanders>other']).map((b) => b.pid).includes('sanders'), true);
+check('markOf names the backup and who he is behind', markOf({ pid: 'x', behind: ['b', 'a'] }), 'x>a+b');
 check('fresh: with nothing seen, all of them', fresh(res.free, null).length, res.free.length);
 
 if (failures.length) console.log(failures.map((f) => `FAIL ${f}`).join('\n'));

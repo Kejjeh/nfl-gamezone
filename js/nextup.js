@@ -21,8 +21,7 @@
 //     player scratched as a coach's decision matters under neither rule.
 //   - A room is the team and position, and for a receiver his depth-chart
 //     spot (LWR, RWR, SWR): the slot receiver's backup is the next slot
-//     receiver. A receiver with no spot shares one room with the others
-//     without a spot.
+//     receiver. A receiver with no such spot is in no room.
 //   - The backups are the healthy players next on the chart in that room.
 //     Nothing here guesses a backup from names or snaps; a player with no
 //     depth order is not listed.
@@ -53,7 +52,11 @@ export function downTag(row) {
   return null;
 }
 
-const roomKey = (team, pos, spot) => `${team}:${pos === 'WR' ? (spot || 'WR') : pos}`;
+// A receiver's room is his spot; a receiver with no spot, or a return or
+// odd spot (Sleeper lists KR, PR, and a WR at RB or TE), has no room: who
+// is next behind him is not on the chart, so nothing is said about him.
+const WR_SPOTS = new Set(['LWR', 'RWR', 'SWR']);
+const roomKey = (team, pos, spot) => (pos !== 'WR' ? `${team}:${pos}` : WR_SPOTS.has(spot) ? `${team}:WR:${spot}` : null);
 
 // Average targets + carries per game over the given weekly usage tables
 // (season.js `usage`: pid -> 0 | [tgt, att, rzTgt, rzAtt]). null when he
@@ -84,7 +87,8 @@ export function nextUp({ players, depth, spots, rows, usage = null, ownerOf, me 
     const pos = p?.[1], team = p?.[2];
     if (!POSITIONS.has(pos) || !team || !Number.isFinite(depth?.[pid])) continue;
     const k = roomKey(team, pos, spots?.[pid]);
-    if (!rooms.has(k)) rooms.set(k, { key: k, team, pos, spot: pos === 'WR' ? (spots?.[pid] || null) : null, members: [] });
+    if (!k) continue;
+    if (!rooms.has(k)) rooms.set(k, { key: k, team, pos, spot: pos === 'WR' ? spots[pid] : null, members: [] });
     rooms.get(k).members.push({ pid, order: depth[pid] });
   }
 
@@ -120,6 +124,8 @@ export function nextUp({ players, depth, spots, rows, usage = null, ownerOf, me 
         playoff: playoff ? (playoff.get(x.pid) ?? null) : null,
       };
     });
+    // A room with nobody healthy left on the chart has no one to name.
+    if (!backups.length) continue;
     out.push({ key: room.key, team: room.team, pos: room.pos, spot: room.spot, down, backups });
   }
 
@@ -133,8 +139,13 @@ export function nextUp({ players, depth, spots, rows, usage = null, ownerOf, me 
   return { rooms: out, free, rule };
 }
 
-// The free-agent backups not yet announced this week, for the notification.
+// The mark a notification leaves: the backup and who he is behind, so a
+// long injury is announced once, and a second starter going down in the
+// same room is news again.
+export const markOf = (b) => `${b.pid}>${[...b.behind].sort().join('+')}`;
+
+// The free-agent backups not yet announced, for the notification.
 export function fresh(free, seen) {
   const s = new Set(seen || []);
-  return (free || []).filter((b) => !s.has(b.pid));
+  return (free || []).filter((b) => !s.has(markOf(b)));
 }

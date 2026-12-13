@@ -14,13 +14,13 @@ import * as rosUi from './ros-ui.js';
 import { notify, notifyEnabled } from './alerts.js';
 import { SEASON } from './config.js';
 import { ownerIndex } from './handcuffs.js';
-import { nextUp, fresh, NEXTUP_RULE } from './nextup.js';
+import { nextUp, fresh, markOf, NEXTUP_RULE } from './nextup.js';
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const n1 = (v) => (v == null ? '·' : v.toFixed(1));
-const TTL = 10 * 24 * 3600 * 1000;
+const TTL = 200 * 24 * 3600 * 1000;   // the season
 
 const week = () => state.sleeperWeek || state.week;
 
@@ -51,10 +51,11 @@ function compute({ fetchRos = false } = {}) {
   return { ok: true, res, usage, ros };
 }
 
-const seenKey = () => `nextUpSeen:${SEASON}:${state.seasonType}:${week()}:${state.sleeper.leagueId}`;
+const seenKey = () => `nextUpSeen:${SEASON}:${state.sleeper.leagueId}`;
 
 // Called after each projections refresh (main.js pollMatchups). One
-// notification per free backup per week, recorded only once it was shown.
+// notification per free backup and the starters he is behind, for the
+// season, recorded only once it was shown.
 export function check() {
   if (!notifyEnabled()) return [];
   const c = compute();
@@ -66,7 +67,7 @@ export function check() {
   const lines = news.slice(0, 3).map((b) => `${name(b.pid)} (${b.pos}, ${b.team}) behind ${b.behind.map(name).join(', ')}`);
   const more = news.length > 3 ? ` and ${news.length - 3} more` : '';
   if (notify('Starter down: free backup', `${lines.join('; ')}${more}. Players → Next up.`)) {
-    store.set(seenKey(), [...seen, ...news.map((b) => b.pid)], TTL);
+    store.set(seenKey(), [...seen, ...news.map(markOf)].slice(-300), TTL);
   }
   return news;
 }
@@ -106,7 +107,7 @@ export function render(host = $('#pl-tool')) {
     const who = (b) => (b.free ? '<span class="nu-free">free agent</span>'
       : b.mine ? 'yours' : esc(sleeper.rosterLabel(b.owner)));
     const room = (r) => `<div class="nu-room${r.backups.some((b) => b.free) ? ' nu-has-free' : ''}">
-      <div class="nu-head"><b>${esc(r.team)} ${esc(r.pos)}${r.spot && r.spot !== 'WR' ? ` (${esc(r.spot)})` : ''}</b>:
+      <div class="nu-head"><b>${esc(r.team)} ${esc(r.pos)}${r.spot ? ` (${esc(r.spot)})` : ''}</b>:
         ${r.down.map((d) => `${esc(name(d.pid))} <span class="st-tag">${esc(d.tag)}</span>${d.why === 'usage' ? ` <span class="pl-sub">${n1(d.opps)} opps/g, chart #${d.order}</span>` : ''}`).join(', ')}</div>
       <table class="pl-table nu-table"><thead><tr><th>Next on the chart</th><th>Held by</th>
         <th class="pl-c-num" title="Sleeper's projection for this week, under your league's rules">Wk ${esc(week())}</th>
@@ -115,7 +116,7 @@ export function render(host = $('#pl-tool')) {
         <td>${who(b)}</td>
         <td class="pl-c-num">${n1(b.proj)}</td>
         ${byPlayoff ? `<td class="pl-c-num">${n1(b.playoff)}</td>` : ''}
-      </tr>`).join('') || '<tr><td class="pl-sub">nobody else on the chart</td></tr>'}</tbody></table>
+      </tr>`).join('')}</tbody></table>
     </div>`;
     host.innerHTML = `<div class="nu-list">${withFree.map(room).join('')}${
       rooms.length > withFree.length ? `<details class="nu-taken"><summary>${rooms.length - withFree.length} more with every backup taken</summary>${

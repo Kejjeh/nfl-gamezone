@@ -376,8 +376,12 @@ backs.
 - **Ranked** by Sleeper's projection summed over the fantasy playoff weeks
   still to come (the ROS view's numbers) once they are loaded, else this
   week's. Those later weeks may not price the injury in yet; the view says so.
-- One desktop notification per free backup per week (`nextUpSeen:`), recorded
-  only when it was shown. The depth chart is the daily player list, so it can
+- One desktop notification per free backup and the starters he is behind, for
+  the season (`nextUpSeen:<season>:<league>`), so a long injury is announced
+  once and a second starter down in the room is news again; recorded only
+  when it was shown. A receiver with no LWR/RWR/SWR spot (or one Sleeper lists
+  at KR, PR, RB or TE) is in no room, and a room with nobody healthy left on
+  the chart is not listed. The depth chart is the daily player list, so it can
   be a day old; the tags are ten minutes old at most.
 
 ### Vegas lines

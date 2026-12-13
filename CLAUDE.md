@@ -33,7 +33,7 @@ node tools/recap-fixtures-gen.mjs <league_id> <week>   # rebuild the recap fixtu
 node tools/flexorder-test.mjs                   # late kickoff into FLEX (same players, same points); offline. expect: 10 passed, 0 failed
 node tools/injurywatch-test.mjs                 # injury-tag changes on your roster and their starters; offline. expect: 20 passed, 0 failed
 node tools/handcuffs-test.mjs                   # handcuffs: next RB down on Sleeper's depth chart; offline. expect: 13 passed, 0 failed
-node tools/nextup-test.mjs                      # next up: free backups behind NFL starters ruled out, doubtful or concussed; offline. expect: 27 passed, 0 failed
+node tools/nextup-test.mjs                      # next up: free backups behind NFL starters ruled out, doubtful or concussed; offline. expect: 32 passed, 0 failed
 node tools/vegas-test.mjs                       # betting line -> implied team totals; offline. expect: 18 passed, 0 failed
 node tools/weather-test.mjs                     # game-day weather flags (snow, rain, cold; domes none); offline. expect: 15 passed, 0 failed
 node tools/ready-test.mjs                       # the start/sit popover's ready-for-kickoff verdict; offline. expect: 10 passed, 0 failed
