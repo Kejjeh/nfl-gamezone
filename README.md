@@ -342,8 +342,47 @@ free agent (`handcuffs.js`, tested by `tools/handcuffs-test.mjs`). The order
 is Sleeper's; nothing is inferred from snaps or names. A back with no order
 says so, and a team with nobody listed below him says so, rather than naming
 someone. The depth orders ride on the daily player-list fetch as a third
-slim table, `sleeperDepth` (running backs on a team only, a few KB). A cache
-written before it existed refetches the list once, as the teamless table did.
+slim table, `sleeperDepth:v2` (`{ depth, spots }`: QBs, running backs,
+receivers and tight ends on a team, a few KB; the RB-only `sleeperDepth` it
+replaced is no longer read). A cache written before it existed refetches the
+list once, as the teamless table did.
+
+### Next up
+
+The Players view's **Next up** mode lists every NFL room where a starter is
+down, and the healthy players next on Sleeper's depth chart there, marking
+the free agents in your league (`nextup.js`, tested by
+`tools/nextup-test.mjs`; `nextup-ui.js`). Built after week 14 of 2026, when
+Cleveland's lead back was in the concussion protocol on Wednesday and ruled
+out on Friday, and his RB3 was picked up overnight by another team: the usage
+alert needs the touches to have happened, and handcuffs cover only your own
+backs.
+
+- **Down** is Sleeper's live tag on the projection row (every ten minutes):
+  `isOut()` (Out, Doubtful, IR, PUP, Sus...) or any tag on a concussion
+  (`injury_body_part`, carried on the same row). Questionable alone is not.
+- **A starter** is the top of his room on the chart, **or** averaged 10+
+  targets and carries a game (WR 5, TE 4) over his games in the last 3
+  completed weeks. The second rule is needed because Sleeper moves an injured
+  starter down its chart: on 2026-12-13 Judkins read 5th behind Sampson and
+  Sanders. It also keeps a scratched fringe player out (Cleveland had three
+  "Coach's Decision" Outs that day). The thresholds are `NEXTUP_RULE`, the
+  owner's call; the meta line states them. Without the season loaded, only
+  the chart's starters count, and the view says so.
+- **A room** is team and position, and for a receiver his spot (LWR, RWR,
+  SWR), so the slot receiver's backup is the next slot receiver. Measured
+  2026-12-13: 98 QBs, 146 RBs, 151 TEs and 195 WRs carried an order and a
+  spot. Backups listed: RB 3, WR 2, TE 2, QB 1, skipping anyone down himself.
+- **Ranked** by Sleeper's projection summed over the fantasy playoff weeks
+  still to come (the ROS view's numbers) once they are loaded, else this
+  week's. Those later weeks may not price the injury in yet; the view says so.
+- One desktop notification per free backup and the starters he is behind, for
+  the season (`nextUpSeen:<season>:<league>`), so a long injury is announced
+  once and a second starter down in the room is news again; recorded only
+  when it was shown. A receiver with no LWR/RWR/SWR spot (or one Sleeper lists
+  at KR, PR, RB or TE) is in no room, and a room with nobody healthy left on
+  the chart is not listed. The depth chart is the daily player list, so it can
+  be a day old; the tags are ten minutes old at most.
 
 ### Vegas lines
 

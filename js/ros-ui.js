@@ -113,8 +113,12 @@ export function values({ fetch: go = true } = {}) {
     const vals = rosValues({ weeks: got.map((w) => ({ week: w, rows: weeks.get(w).rows })), scoring,
       playoff: h.playoff, schedule: schedule?.error ? null : schedule });
     const perGame = new Map();
-    for (const v of vals.values()) perGame.set(v.pid, v.perGame);
-    valuesMemo = { key, value: { status: 'ready', perGame, weeks: got, champ: h.champ, stamp: key } };
+    // Points over the fantasy playoff weeks still to come, for the next-up
+    // list (nextup-ui.js); only weeks of the horizon that were fetched.
+    const playoff = new Map();
+    for (const v of vals.values()) { perGame.set(v.pid, v.perGame); playoff.set(v.pid, v.playoffPts); }
+    const playoffWeeks = h.playoff.filter((w) => got.includes(w));
+    valuesMemo = { key, value: { status: 'ready', perGame, playoff, playoffWeeks, weeks: got, champ: h.champ, stamp: key } };
   }
   return valuesMemo.value;
 }

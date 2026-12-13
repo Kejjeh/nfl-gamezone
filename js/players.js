@@ -14,6 +14,7 @@ import * as alerts from './alerts.js';
 import * as projView from './projacc-view.js';
 import * as dvpUi from './defvpos-ui.js';
 import * as streamUi from './streamers-ui.js';
+import * as nextUpUi from './nextup-ui.js';
 import * as rosUi from './ros-ui.js';
 import * as usageUi from './usage-ui.js';
 import * as faabUi from './faab-ui.js';
@@ -460,7 +461,7 @@ async function ensureTrending() {
 
 // 'dvp' (Defences: points allowed by position and the playoff schedule) is
 // a tool too, but reads no season file: it is drawn before the season gate.
-const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'usage', 'faab', 'recap', 'ros']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'nextup', 'usage', 'faab', 'recap', 'ros']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -1037,6 +1038,7 @@ export function render() {
   // Streamers reads this week's projections and the rosters, not the season
   // files, so it does not wait behind them either.
   if (mode === 'stream') { if (toolEl) streamUi.render(toolEl); return; }
+  if (mode === 'nextup') { if (toolEl) nextUpUi.render(toolEl); return; }
   // ROS reads future weeks' projections, not the season files.
   if (mode === 'ros') { if (toolEl) rosUi.render(toolEl); return; }
   // FAAB reads the league's transactions, not the season files.
@@ -1093,7 +1095,8 @@ function syncControls() {
   const proj = p.mode === 'proj';
   // Streamers filters by position and search like the table; it is always
   // free agents and always this week, so ownership and scope would do nothing.
-  const stream = p.mode === 'stream';
+  // Next up filters by position and search too (search matches team or name).
+  const stream = p.mode === 'stream' || p.mode === 'nextup';
   // Usage and FAAB filter by position and search too; Usage is always free
   // agents and the latest completed week, FAAB always the whole season.
   const usage = p.mode === 'usage' || p.mode === 'faab';

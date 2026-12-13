@@ -19,6 +19,7 @@ import * as betsUI from './bets-ui.js';
 import * as push from './push.js';
 import * as gridironFeed from './gridiron-feed-ui.js';
 import * as injuryWatch from './injurywatch-ui.js';
+import * as nextUp from './nextup-ui.js';
 import { redZoneStarters, redZoneLine } from './redzone.js';
 import * as corrections from './corrections-ui.js';
 import { createPoller } from './poller.js';
@@ -149,6 +150,8 @@ async function pollMatchups() {
     await projections.ensure(week, state.seasonType);
     // Tag changes on your roster and their starters since the last look.
     injuryWatch.check(week);
+    // Starters around the league newly down, with a free backup (nextup-ui.js).
+    nextUp.check();
   } catch (err) {
     console.warn('[projections] failed', err);
   }
@@ -873,7 +876,7 @@ function wireSettings() {
   });
 
   $('#set-reset').addEventListener('click', () => {
-    for (const k of ['espnTeams', 'espnRosters', 'sleeperPlayers', 'sleeperTeamless', 'sleeperDepth']) store.del(k);
+    for (const k of ['espnTeams', 'espnRosters', 'sleeperPlayers', 'sleeperTeamless', 'sleeperDepth', 'sleeperDepth:v2']) store.del(k);
     location.reload();
   });
 

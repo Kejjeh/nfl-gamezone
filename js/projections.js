@@ -86,6 +86,8 @@ export function slimRows(list) {
     rows.set(String(r.player_id), {
       stats: r.stats,
       injury: pl.injury_status ?? null,
+      // What the tag is for (nextup.js: a concussion counts at any tag).
+      injuryPart: pl.injury_body_part ?? null,
       // For the Streamers view (streamers.js): who and against whom, off
       // the same row, so a free agent outside the slim player cache still
       // has a name. A row with no game_id (bye filler) or no opponent
