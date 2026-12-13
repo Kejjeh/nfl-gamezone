@@ -332,6 +332,8 @@ async function checkPlays(id, summary) {
     // The key must be present on every row; its value is null for a healthy player.
     coverage(ep, 'player.injury_status (key present)', d, (r) => isObj(r.player) && 'injury_status' in r.player);
     need(ep, 'player.injury_status (some tagged)', d.some((r) => isStr(r.player?.injury_status)), 'no row carries a tag');
+    // Next up (nextup.js) reads a concussion off the body part.
+    need(ep, 'player.injury_body_part (some tagged rows)', d.some((r) => isStr(r.player?.injury_status) && isStr(r.player?.injury_body_part)), 'no tagged row names a body part');
     coverage(ep, 'player.position', d, (r) => isStr(r.player?.position));
     coverage(ep, 'player.first_name/last_name', d, (r) => r.player?.position === 'DEF' || isStr(r.player?.last_name));
     // Most rows are zero-projection filler (3,303 rows, 416 projected above 0,
@@ -433,6 +435,14 @@ if (WITH_PLAYERS) {
     // starter per team at the least.
     const rbOrder = active.filter((p) => p.position === 'RB' && Number.isFinite(Number(p.depth_chart_order)) && p.depth_chart_order != null);
     need(ep, 'depth_chart_order on active RBs (>= 32 with one)', rbOrder.length >= 32, `${rbOrder.length}`);
+    // Next up (nextup.js) reads the order at QB, WR and TE too, and a
+    // receiver's room is his depth_chart_position (LWR/RWR/SWR).
+    for (const pos of ['QB', 'WR', 'TE']) {
+      const n = active.filter((p) => p.position === pos && p.depth_chart_order != null && Number.isFinite(Number(p.depth_chart_order))).length;
+      need(ep, `depth_chart_order on active ${pos}s (>= 32 with one)`, n >= 32, `${n}`);
+    }
+    const wrSpots = active.filter((p) => p.position === 'WR' && ['LWR', 'RWR', 'SWR'].includes(p.depth_chart_position)).length;
+    need(ep, 'depth_chart_position LWR/RWR/SWR on active WRs (>= 64)', wrSpots >= 64, `${wrSpots}`);
     const defs = rows.filter((p) => p?.position === 'DEF');
     need(ep, 'team defences (position DEF)', defs.length >= 32, `${defs.length}`);
   }

@@ -36,8 +36,14 @@ const slim = slimPlayers({
   1: { full_name: 'Run Back', position: 'RB', team: 'DET', active: true, depth_chart_order: 2 },
   2: { full_name: 'Wide Out', position: 'WR', team: 'DET', active: true, depth_chart_order: 1 },
   3: { full_name: 'No Order', position: 'RB', team: 'DET', active: true, depth_chart_order: null },
+  4: { full_name: 'Kick Er', position: 'K', team: 'DET', active: true, depth_chart_order: 1 },
 });
-check('slimPlayers keeps RB depth orders only', slim.depth, { 1: 2 });
+check('slimPlayers keeps QB/RB/WR/TE depth orders, not kickers', slim.depth, { 1: 2, 2: 1 });
+check('...and the receivers\' spots', slim.spots, {});
+const slim2 = slimPlayers({ 5: { full_name: 'Slot Guy', position: 'WR', team: 'CLE', active: true, depth_chart_order: 1, depth_chart_position: 'SWR' } });
+check('a receiver keeps his depth-chart spot', slim2.spots, { 5: 'SWR' });
+check('handcuffs still reads running backs only, with WR orders in the table',
+  handcuffs({ mine: ['a'], players: { ...players, x: ['Xa', 'WR', 'DET'] }, depth: { ...depth, x: 5 }, ownerOf })[0].cuff, 'b');
 check('...and the slim rows are unchanged', slim.slim[1], ['Run Back', 'RB', 'DET', null]);
 
 console.log(`${pass} passed, ${failures.length} failed`);
