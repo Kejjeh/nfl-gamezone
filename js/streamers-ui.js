@@ -14,6 +14,7 @@ import * as sleeper from './sleeper.js';
 import * as season from './season.js';
 import * as projections from './projections.js';
 import { slotValues, streamers } from './streamers.js';
+import * as rec from './projrecord-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
@@ -88,8 +89,13 @@ export function render(host = $('#pl-tool')) {
     return !!g && g.state !== 'pre';
   };
   const p = state.players;
+  rec.ensure();
+  // Every viable free agent once a position is picked: a close call is
+  // decided against all of them, not the two that came to mind (week 14,
+  // 2026). "All" stays capped, since it spans every position.
   const res = streamers({
-    rows: pr.rows, owned, values, scoring, pos: p.pos, started, q: p.q, limit: 40,
+    rows: pr.rows, owned, values, scoring, pos: p.pos, started, q: p.q,
+    limit: p.pos === 'all' ? 40 : Infinity,
   });
 
   const slotName = (t) => {
@@ -97,6 +103,9 @@ export function render(host = $('#pl-tool')) {
     const what = t.why === 'empty' ? 'empty' : who ? `${who}${t.why ? ` (${t.why})` : ''}` : '';
     return `${t.slot}${what ? `: ${what}` : ''}`;
   };
+  // The slot holder's own record matters as much as the pickup's: the
+  // week-14 TE Sleeper overrated all season was the one being kept.
+  const slotRec = (t) => (t.pid ? rec.badge(t.pid, { compact: true, flaggedOnly: true }) : '');
 
   if (!res.list.length) {
     host.innerHTML = message('No free agent this week is projected to fill an open slot here.');
@@ -112,14 +121,16 @@ export function render(host = $('#pl-tool')) {
         <th class="pl-c-num" title="His projection minus what the slot he would fill is projected to score now">vs slot</th>
         <th>Would replace</th>
         <th>Game</th>
+        <th title="${esc(rec.ruleText())}">vs proj this season</th>
       </tr></thead>
       <tbody>${res.list.map((x) => `<tr>
         <td class="pl-c-name">${esc(x.name)}${x.injury ? ` <span class="st-tag">${esc(x.injury)}</span>` : ''}</td>
         <td>${esc(x.pos)}</td>
         <td class="pl-c-num">${n1(x.proj)}</td>
         <td class="pl-c-num${x.gain > 0 ? ' st-up' : ''}">${signed(x.gain)}</td>
-        <td>${esc(slotName(x.target))}</td>
+        <td>${esc(slotName(x.target))} ${slotRec(x.target)}</td>
         <td>${esc(x.team || '')} v ${esc(x.opp)}</td>
+        <td>${rec.badge(x.pid, { compact: true }) || '<span class="pl-sub">·</span>'}</td>
       </tr>`).join('')}</tbody>
     </table>`;
   }
@@ -137,6 +148,7 @@ export function render(host = $('#pl-tool')) {
       `${res.total ?? 0} free agent${res.total === 1 ? '' : 's'} could fill an open slot${res.total > res.list.length ? `, top ${res.list.length} shown` : ''}`,
       left.length ? `left out: ${left.join(', ')}` : null,
       'the projection already prices in the opponent',
+      rec.status().loaded ? 'vs proj: his season average minus Sleeper\'s projection, and games he beat it' : 'season records vs projection loading',
     ].filter(Boolean).join(' · ');
   }
 }

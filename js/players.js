@@ -20,6 +20,7 @@ import * as usageUi from './usage-ui.js';
 import * as faabUi from './faab-ui.js';
 import * as trades from './trades.js';
 import * as recapUi from './recap-ui.js';
+import * as rec from './projrecord-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -244,7 +245,7 @@ function compareRow(entry, i, all, selected) {
               aria-pressed="${i === selected}">
         <span class="cm-slot">${esc(slotName(entry.slot))}</span>
         <span class="cm-who"><span class="cm-name">${esc(name)}</span>
-          <span class="cm-sub">${esc(sub)}</span></span>
+          <span class="cm-sub">${esc(sub)}</span>${recLine(entry.id)}</span>
         <span class="cm-n num">${r ? n1(r.shown) : '·'}</span>
         <span class="cm-n num">${r ? n1(r[by]) : '·'}</span>
         ${badge}
@@ -256,6 +257,13 @@ function compareRow(entry, i, all, selected) {
 // dictionary is the fallback for a player no weekly file has scored - a stash
 // who has not played is the one most worth replacing, so leaving him with no
 // candidates would hide the clearest upgrade on the roster.
+// A player's record against his weekly projection this season, as a line
+// under his name (projrecord.js). Empty when there is none yet.
+function recLine(pid) {
+  const b = pid ? rec.badge(pid, { compact: true }) : '';
+  return b ? `<span class="cm-sub cm-rec">vs proj ${b}</span>` : '';
+}
+
 function positionsFor(entry) {
   const pos = entry.row?.pos
     || (entry.id ? state.sleeper.players?.[entry.id]?.[1] : null)
@@ -289,7 +297,10 @@ function renderCompare() {
   const picked = lineup[sel];
   const pos = positionsFor(picked);
   const b = basis();
-  const cands = season.freeAgentsFor(all, pos, { minGames: state.players.minGames, limit: 14, by: b.key });
+  // Every free agent at the slot, not a short list: a close call has to be
+  // made against all of them (week 14, 2026, compared two).
+  rec.ensure();
+  const cands = season.freeAgentsFor(all, pos, { minGames: state.players.minGames, limit: Infinity, by: b.key });
   const mineRow = picked.row;
 
   const left = `<div class="cm-side">
@@ -309,7 +320,7 @@ function renderCompare() {
         return `<li><span class="cm-row is-static">
             <span class="cm-slot num">${c.games}g</span>
             <span class="cm-who"><span class="cm-name">${esc(c.name)}${trendTag(c.id)}</span>
-              <span class="cm-sub">${esc(c.pos)} ${esc(c.team)}</span></span>
+              <span class="cm-sub">${esc(c.pos)} ${esc(c.team)}</span>${recLine(c.id)}</span>
             <span class="cm-n num">${n1(c.shown)}</span>
             <span class="cm-n num">${n1(c[b.key])}</span>
             ${d == null ? '<span class="cm-gap"></span>'
@@ -399,13 +410,20 @@ function renderAlerts(list) {
     const sp = spikes.get(String(a.fa.id));
     return sp ? `<span class="cm-sub wa-usage">Usage: ${esc(usageUi.describe(sp))}</span>` : '';
   };
+  // Each side's record against his weekly projection, flagged ones only:
+  // context, never a ranking input, like usage.
+  const alertRec = (a) => {
+    const one = (id, nm) => { const bd = id ? rec.badge(id, { flaggedOnly: true }) : ''; return bd ? `${esc(nm)} ${bd}` : ''; };
+    const x = [one(a.fa.id, a.fa.name), one(a.beats.id, beatenName(a.beats))].filter(Boolean);
+    return x.length ? `<span class="cm-sub cm-rec">${x.join(' · ')}</span>` : '';
+  };
   const items = list.slice(0, ALERTS_SHOWN).map((a) => `<li>
       <button type="button" class="wa-item" data-alert-slot="${a.beats.index}"
               title="Open Compare at ${esc(slotName(a.beats.slot))}">
         <span class="wa-who"><span class="cm-name">${esc(a.fa.name)}</span>${trendTag(a.fa.id)}
           <span class="cm-sub">${esc(a.fa.pos)} ${esc(a.fa.team)} · ${n1(a.value)} ${b.per}${
             b.key === 'ppg' ? ` over ${a.fa.games}` : ''}
-            · vs ${esc(beatenName(a.beats))} (${esc(slotName(a.beats.slot))}) ${n1(a.beats.value)}</span>${usageLine(a)}</span>
+            · vs ${esc(beatenName(a.beats))} (${esc(slotName(a.beats.slot))}) ${n1(a.beats.value)}</span>${usageLine(a)}${alertRec(a)}</span>
         <span class="cm-gap is-up">+${a.gap.toFixed(1)}</span>
       </button>
     </li>`).join('');
@@ -1003,6 +1021,7 @@ function renderTool(host) {
 }
 
 export function render() {
+  rec.ensure();
   const host = $('#pl-table');
   if (!host) return;
 
@@ -1310,6 +1329,7 @@ export function wire() {
 // When the projections arrive (or fail), the basis changes: rebuild the rows
 // and redraw, which recomputes the alerts and the badge.
 rosUi.onLoaded(() => { invalidate(); finderCache = null; render(); });
+rec.onLoaded(() => render());
 
 export function onSleeperChange() {
   invalidate();                               // ownership, at minimum

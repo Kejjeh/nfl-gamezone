@@ -1248,6 +1248,41 @@ streaming plan for weeks 15-17. A week it could not count says why ("bye",
 is blank. It uses the same numbers as the ROS table, with no new fetch. On a
 phone it drops Owner so the last week fits at 375.
 
+### Record vs projection
+
+Wherever a projection is used to choose a player - the start/sit popover
+(best lineup and single swaps), the matchup preview, Streamers, Compare, the
+waiver alerts and Next up - each player now carries his **record against his
+own projection this season**: his average miss (actual minus Sleeper's
+pre-game projection, under the league's rules) and how many of his projected
+games he beat it, e.g. `−1.8 · 4/11`. The pairs are the Proj mode's own
+(`projacc.pairs()`, same revision guard, same cache), so the two always agree.
+The popover also lists every player on your roster whose record is chronic.
+
+**Why.** Week 14 of 2026: a TE projected 7.2 was started over a free agent
+projected 5.3. He had averaged 5.1 against 6.9 projected and beaten it 4 times
+in 11; he scored 2.7 and the free agent 17. The record was nowhere on screen,
+and only two players had been compared.
+
+**Chronic** (`RECORD_RULE` in `js/projrecord.js`, the owner's call): at least 4
+projected games, a mean miss of at least 1.5 points a game, and a beat share
+that agrees - under 40% for "below proj all year", over 60% for "above". The
+beat share is there so one 30-point game cannot flag a player alone.
+
+**It is shown, never used to re-rank.** gridiron tested exactly this
+correction (`scripts/research/bias_correction_backtest.py`, gridiron PR 53:
+season folds 2019-2025 plus 2026 live, Sleeper's own past projections, the
+shrunk mean miss added to the projection). It fails the every-fold bar at
+every position, against Sleeper and against gridiron's stack, and the stable
+per-player part is tiny (fitted shrinkage k: QB ~10 games, RB ~100, WR ~340,
+TE none at all). Players this rule flags mostly stop missing: flagged below
+had missed by 2.8 a game and missed by 0.2 the next week on average (7
+seasons, -1.2 to +0.2); flagged above, +3.8 then +0.7. The tooltip says so.
+The structural fixes are the other two: **every** viable free agent at a slot
+is now ranked (Streamers with a position chip, and Compare, are no longer
+capped), and the popover's note sends a close call to gridiron's board and
+Streamers rather than to the record.
+
 ### Projection accuracy
 
 The **Proj** arrangement puts Sleeper's pre-game projection for each

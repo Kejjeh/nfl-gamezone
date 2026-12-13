@@ -6,6 +6,7 @@
 // slim player dictionary (sleeper.js, daily), usage on the season's weekly
 // files (season.js, loaded in the background once a league connects) and the
 // playoff-week points on the ROS view's numbers (ros-ui.js values()).
+import * as rec from './projrecord-ui.js';
 import { state } from './state.js';
 import * as store from './store.js';
 import * as sleeper from './sleeper.js';
@@ -87,6 +88,7 @@ export function render(host = $('#pl-tool')) {
   const meta = $('#pl-meta');
   if (meta) meta.textContent = '';
   const c = compute({ fetchRos: true });
+  rec.ensure();
   if (!c.ok) { host.innerHTML = message(c.why); return; }
   const { res, usage, ros } = c;
   const name = (pid) => sleeper.playerName(pid);
@@ -111,11 +113,13 @@ export function render(host = $('#pl-tool')) {
         ${r.down.map((d) => `${esc(name(d.pid))} <span class="st-tag">${esc(d.tag)}</span>${d.why === 'usage' ? ` <span class="pl-sub">${n1(d.opps)} opps/g, chart #${d.order}</span>` : ''}`).join(', ')}</div>
       <table class="pl-table nu-table"><thead><tr><th>Next on the chart</th><th>Held by</th>
         <th class="pl-c-num" title="Sleeper's projection for this week, under your league's rules">Wk ${esc(week())}</th>
-        ${byPlayoff ? `<th class="pl-c-num" title="Sleeper's projections summed over the fantasy playoff weeks still to come">${esc(pwLabel.replace('wk', 'Wk'))}</th>` : ''}</tr></thead><tbody>${r.backups.map((b) => `<tr class="${b.free ? 'nu-row-free' : ''}">
+        ${byPlayoff ? `<th class="pl-c-num" title="Sleeper's projections summed over the fantasy playoff weeks still to come">${esc(pwLabel.replace('wk', 'Wk'))}</th>` : ''}
+        <th title="${esc(rec.ruleText())}">vs proj</th></tr></thead><tbody>${r.backups.map((b) => `<tr class="${b.free ? 'nu-row-free' : ''}">
         <td class="pl-c-name">#${b.order} ${esc(name(b.pid))}</td>
         <td>${who(b)}</td>
         <td class="pl-c-num">${n1(b.proj)}</td>
         ${byPlayoff ? `<td class="pl-c-num">${n1(b.playoff)}</td>` : ''}
+        <td>${rec.badge(b.pid, { compact: true }) || '<span class="pl-sub">·</span>'}</td>
       </tr>`).join('')}</tbody></table>
     </div>`;
     host.innerHTML = `<div class="nu-list">${withFree.map(room).join('')}${
