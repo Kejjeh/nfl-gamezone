@@ -7,6 +7,7 @@
 // fake KV, and the push request is intercepted so its headers can be checked.
 // Whether an iPhone actually buzzes is the one thing only an iPhone can say.
 import { webcrypto as crypto } from 'node:crypto';
+import { sampleGame } from './live-checks.mjs';
 import * as core from '../js/bets-core.js';
 
 // The same suite runs against either the three real modules or the flattened
@@ -127,39 +128,63 @@ const VAPID_PRIVATE_JWK = JSON.stringify(await crypto.subtle.exportKey('jwk', pa
 /* ------------------------------------------- statsFromSummary, live data */
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl';
-const sb = await (await fetch(`${ESPN}/scoreboard`)).json();
-const games = normalizeGames(sb);
-ok('scoreboard normalises', games.length > 0, `${games.length} games`);
+async function espnJson(path) {
+  const res = await fetch(`${ESPN}/${path}`);
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+}
 
-const live = games.filter((g) => g.state === 'in');
-const sample = live[0] || games.find((g) => g.state === 'post');
-const summary = await (await fetch(`${ESPN}/summary?event=${sample.id}`)).json();
-const flat = core.statsFromSummary(summary, sample.id);
-const ids = Object.keys(flat);
-ok('statsFromSummary returns players', ids.length > 10, `${ids.length} players`);
+let sb;
+let sample, target;
+try {
+  sb = await espnJson('scoreboard');
+  ({ sample, target } = await checkGame(sb));
+} catch (error) {
+  ok('ESPN game sample', false, error.message);
+}
 
-{
-  const withRec = ids.find((id) => flat[id].cats.receiving?.receivingYards);
-  ok('a receiving line is readable', !!withRec);
-  if (withRec) {
-    const yds = core.MARKETS.rec_yds.read(flat[withRec].cats);
-    ok('rec_yds reads a number', Number.isFinite(yds), `got ${yds}`);
+async function checkGame(board) {
+  // normalizeGames defaults a missing state to 'pre'. Do not hide feed drift.
+  if (board.events?.some(e => !['pre', 'in', 'post'].includes(e.status?.type?.state))) {
+    throw new Error('missing or unknown ESPN game state');
   }
-  const withDef = ids.find((id) => flat[id].cats.defensive?.totalTackles);
-  ok('a defensive line is readable', !!withDef);
+  const games = normalizeGames(board);
+  ok('scoreboard normalises', games.length > 0, `${games.length} games`);
+  const sample = await sampleGame(games, mod.weekOf(board), async ({ season, type, week }) => {
+    console.log(`pregame slate: sampling ${season} ${type} week ${week} for player stats`);
+    return normalizeGames(await espnJson(
+      `scoreboard?dates=${season}&seasontype=${type === 'regular' ? 2 : 3}&week=${week}`));
+  });
+  if (!/^\d+$/.test(sample.id)) throw new Error('invalid ESPN game id');
+  const summary = await espnJson(`summary?event=${sample.id}`);
+  const flat = core.statsFromSummary(summary, sample.id);
+  const ids = Object.keys(flat);
+  ok('statsFromSummary returns players', ids.length > 10, `${ids.length} players`);
+
+  {
+    const withRec = ids.find((id) => flat[id].cats.receiving?.receivingYards);
+    ok('a receiving line is readable', !!withRec);
+    if (withRec) {
+      const yds = core.MARKETS.rec_yds.read(flat[withRec].cats);
+      ok('rec_yds reads a number', Number.isFinite(yds), `got ${yds}`);
+    }
+    const withDef = ids.find((id) => flat[id].cats.defensive?.totalTackles);
+    ok('a defensive line is readable', !!withDef);
+  }
+
+  // Build a real bet on a real player who already has yards, then rewind the
+  // baseline so the tick has something to report.
+  const target = ids
+    .map((id) => ({ id, yds: Number(flat[id].cats.receiving?.receivingYards) }))
+    .filter((x) => Number.isFinite(x.yds) && x.yds > 25)
+    .sort((a, b) => b.yds - a.yds)[0];
+
+  ok('found a player with receiving yards to test against', !!target,
+    target ? `athlete ${target.id} at ${target.yds}` : 'none in this game');
+  return { sample, target };
 }
 
 /* --------------------------------------------------------- the cron tick */
-
-// Build a real bet on a real player who already has yards, then rewind the
-// baseline so the tick has something to report.
-const target = ids
-  .map((id) => ({ id, yds: Number(flat[id].cats.receiving?.receivingYards) }))
-  .filter((x) => Number.isFinite(x.yds) && x.yds > 25)
-  .sort((a, b) => b.yds - a.yds)[0];
-
-ok('found a player with receiving yards to test against', !!target,
-  target ? `athlete ${target.id} at ${target.yds}` : 'none in this game');
 
 if (target) {
   const KV = makeKV();
@@ -613,6 +638,9 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
   const ENDPOINT = 'https://fake.push.test/swing-1';
   const pushes = [];
   const calls = { matchups: 0, league: 0, projections: 0 };
+  // tick() samples its clock before fetching. A freshly generated kickoff
+  // can be a millisecond ahead and trigger an unrelated lineup fetch.
+  const laterKickoff = new Date(Date.now() + 3 * 3600000).toISOString();
   const world = { mine: 10, theirs: 10, state: 'in', period: 3, clock: '7:30', starters: ['1001', 'WAS'] };
 
   globalThis.fetch = async (url) => {
@@ -629,7 +657,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
           ] }],
         }, {
           // Sleeper's WAS is ESPN's WSH; not kicked off yet.
-          id: '401998', date: new Date().toISOString(),
+          id: '401998', date: laterKickoff,
           status: { type: { state: 'pre' }, period: 0, displayClock: '0:00' },
           competitions: [{ competitors: [
             { homeAway: 'home', team: { abbreviation: 'WSH' }, score: '0' },
@@ -1322,7 +1350,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
 // rows instead of the 14.6 MB player dictionary. That is only safe while the
 // rows carry them, so check the live endpoint for this week every run.
 {
-  const wk = mod.weekOf(sb);
+  const wk = sb && mod.weekOf(sb);
   if (!wk) {
     ok('upstream: ESPN scoreboard names a week (offseason: nothing to check)', true);
   } else {

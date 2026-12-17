@@ -20,6 +20,7 @@
 // Set GZ_LEAGUE_ID to also check the league endpoints (league, rosters,
 // matchups). The id is never printed. Unset, those checks are reported as
 // skipped, not passed.
+import { validPointsAllowed } from './live-checks.mjs';
 import { fetchSummary } from '../js/espn.js';
 import { parseTrending, TRENDING_PATH } from '../js/season.js';
 import { SEASON, ESPN_SITE, ESPN_CORE, SLEEPER } from '../js/config.js';
@@ -368,9 +369,9 @@ async function checkPlays(id, summary) {
     }
     const teams = Object.keys(d).filter((k) => /^[A-Z]{2,3}$/.test(k));
     need(ep, 'team defence rows keyed by abbreviation', teams.length >= 28, `${teams.length}`);
-    // Sleeper leaves a zero stat out of the row, so only the keys that are
-    // never zero are asserted per row; the rest must appear somewhere.
-    coverage(ep, 'team defence key pts_allow', teams.map((t) => d[t]), (r) => isObj(r) && 'pts_allow' in r);
+    const invalid = teams.filter(t => !validPointsAllowed(d[t]));
+    need(ep, 'team defence key pts_allow', teams.length > 0 && !invalid.length,
+      `week ${doneWeek}: invalid total or unconfirmed zero for ${invalid.join(', ')}`);
     for (const k of ['sack', 'int', 'yds_allow']) {
       need(ep, `team defence key ${k}`, teams.some((t) => isObj(d[t]) && k in d[t]), 'in no team row');
     }
