@@ -8,6 +8,7 @@
 // Whether an iPhone actually buzzes is the one thing only an iPhone can say.
 import { webcrypto as crypto } from 'node:crypto';
 import * as core from '../js/bets-core.js';
+import { sampleGame } from './live-sample.mjs';
 
 // The same suite runs against either the three real modules or the flattened
 // single-file bundle the Cloudflare dashboard needs:
@@ -131,8 +132,18 @@ const sb = await (await fetch(`${ESPN}/scoreboard`)).json();
 const games = normalizeGames(sb);
 ok('scoreboard normalises', games.length > 0, `${games.length} games`);
 
-const live = games.filter((g) => g.state === 'in');
-const sample = live[0] || games.find((g) => g.state === 'post');
+const originalFetch = globalThis.fetch;
+try {
+const sample = await sampleGame(sb, games, async (year, week) => {
+  const response = await fetch(`${ESPN}/scoreboard?dates=${year}&seasontype=2&week=${week}`);
+  if (!response.ok) throw Error('prior scoreboard HTTP ' + response.status);
+  const previous = await response.json();
+  if (previous.season?.year !== year || previous.season?.type !== 2 || previous.week?.number !== week)
+    throw Error('prior scoreboard returned a different week');
+  console.log('Box score sample from completed week', year, week);
+  return normalizeGames(previous);
+});
+if (!sample) throw Error('no started game available for box score checks');
 const summary = await (await fetch(`${ESPN}/summary?event=${sample.id}`)).json();
 const flat = core.statsFromSummary(summary, sample.id);
 const ids = Object.keys(flat);
@@ -279,6 +290,12 @@ if (target) {
     }
   }
   globalThis.fetch = realFetch;
+}
+
+} catch (error) {
+  ok('live box score and push checks', false, error.message);
+} finally {
+  globalThis.fetch = originalFetch;
 }
 
 /* ------------------------------------------------------------- CORS etc */
