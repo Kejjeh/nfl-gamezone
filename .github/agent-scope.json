@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "repository": "Kejjeh/nfl-gamezone",
+  "repositoryId": 1450553855,
+  "visibility": "public",
+  "defaultBranch": "main",
+  "mode": "manual",
+  "writeEnabled": false,
+  "releaseEnabled": false,
+  "maxCorrectionRounds": 2
+}
