@@ -888,6 +888,8 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 
 ## Before you finish any task
 
+Run the `verify` skill first (`node .claude/skills/verify/verify.mjs`, ~10 s, offline): it boots the real page and uses it. Expect `VERIFY PASSED`. The steps below cover what it cannot see. What to build, how it should look and what is worth protecting: `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/SECURITY.md`.
+
 1. `for f in js/*.js; do node --check "$f"; done` -> no output. Touched bets, the season layer, team-defence counting, win probability, playoff odds, points allowed or the Worker? `npm test` -> every script `0 failed` (bar worker-live's one slate-dependent assertion, under Commands).
 2. Serve (`gamezone` launch config or `python -m http.server 8765`), load `/` and `/?week=8`:
    the feed fills, the browser console shows no errors. For layout changes also check 375x812 and 812x375
