@@ -160,20 +160,37 @@ async function loadPlayers() {
   return stale || {};
 }
 
-async function resolveLeague(username) {
+// The NFL season and week, never read off the calendar: week 17 of the 2026
+// season is played on both sides of New Year, and Sleeper files its leagues
+// under 2026 throughout. Sleeper says first, then the scoreboard already in
+// hand. With neither the week is unknown, and saying so beats showing another
+// week's matchup.
+async function currentWeek(scoreboard) {
+  try {
+    const st = await getJSON(`${SLEEPER}/state/nfl`);
+    if (Number(st.season) && st.season_type) {
+      return { season: Number(st.season), week: Number(st.week), regular: st.season_type === 'regular' };
+    }
+  } catch (e) { /* ask the scoreboard instead */ }
+
+  const espn = (scoreboard || {}).season || {};
+  if (!Number(espn.year)) throw new Error('Could not tell which NFL week it is');
+  return {
+    season: Number(espn.year),
+    week: Number(((scoreboard || {}).week || {}).number),
+    regular: espn.type === 2,
+  };
+}
+
+async function resolveLeague(username, scoreboard) {
   const cached = readCache(CACHE_LEAGUE, LEAGUE_TTL);
-  if (cached && cached.username === username) return cached;
+  // An entry without a season is from before the widget kept one.
+  if (cached && cached.username === username && cached.season) return cached;
 
   const user = await getJSON(`${SLEEPER}/user/${encodeURIComponent(username)}`);
   if (!user || !user.user_id) throw new Error(`No Sleeper user "${username}"`);
 
-  let week = 1;
-  try {
-    const st = await getJSON(`${SLEEPER}/state/nfl`);
-    week = st.week || 1;
-  } catch (e) { /* fall through with week 1 */ }
-
-  const season = new Date().getFullYear();
+  const { season, week, regular } = await currentWeek(scoreboard);
   const leagues = await getJSON(`${SLEEPER}/user/${user.user_id}/leagues/nfl/${season}`);
   if (!leagues || !leagues.length) throw new Error('No leagues this season');
   const league = leagues[0];
@@ -186,15 +203,19 @@ async function resolveLeague(username) {
     leagueId: league.league_id,
     leagueName: league.name,
     rosterId: mine ? mine.roster_id : null,
-    week,
+    season,
+    // The NFL playoffs and the preseason count their weeks from 1 again, and
+    // Sleeper would answer with the league's own week 1. No week, no matchup.
+    week: regular && week >= 1 ? week : null,
   };
   writeCache(CACHE_LEAGUE, value);
   return value;
 }
 
-async function loadFantasy(username, games, players) {
-  const cfg = await resolveLeague(username);
+async function loadFantasy(username, games, players, scoreboard) {
+  const cfg = await resolveLeague(username, scoreboard);
   if (!cfg.rosterId) return null;
+  if (!cfg.week) return { leagueName: cfg.leagueName, week: null, noMatchup: true };
 
   const matchups = await getJSON(`${SLEEPER}/league/${cfg.leagueId}/matchups/${cfg.week}`);
   const mine = (matchups || []).find((m) => m.roster_id === cfg.rosterId);
@@ -252,7 +273,7 @@ async function loadData(username) {
   if (username) {
     try {
       players = await loadPlayers();
-      fantasy = await loadFantasy(username, games, players);
+      fantasy = await loadFantasy(username, games, players, scoreboard);
     } catch (e) {
       error = e.message || String(e);
     }

@@ -82,6 +82,21 @@ Scriptable's menu wording has changed between versions, and these steps were
 written from its documentation rather than from a device — if a label differs,
 the field you want is still the one that sets the script's *parameter*.
 
+## Updating
+
+The phone keeps its own copy of the script, so a change here reaches it only when
+you paste it again:
+
+1. Open <https://github.com/Kejjeh/nfl-gamezone/blob/main/ios/gamezone-widget.js>
+   on the phone and copy all of it with the copy button.
+2. In Scriptable, open your `GameZone` script, select everything, paste over it
+   and tap **Done**.
+3. Tap the script once to run it. The widget on the screen keeps its settings and
+   picks the new version up at its next refresh.
+
+**Copies from before 2026-12-25 lose your matchup on January 1**: they took the
+season from the calendar year and asked Sleeper for next season's leagues.
+
 ## What each size shows
 
 | Family | Content |
@@ -99,6 +114,9 @@ and distance rather than being dropped — of seven live games measured, two had
 no `lastPlay`.
 
 ## Checking it without a phone
+
+`node tools/widget-season-test.mjs` runs the script offline against January dates
+and needs no network.
 
 Scriptable only exists on iOS, so the script is written so its data and text
 layers can be exercised from a desktop. `tools/` holds two harnesses that stub

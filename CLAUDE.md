@@ -51,6 +51,7 @@ node tools/redzone-test.mjs                     # starters named in the red-zone
 node tools/need-test.mjs                        # live points-needed line in the header; offline. expect: 10 passed, 0 failed
 node tools/corrections-test.mjs                 # stat corrections on booked weeks (moved teams, flipped results); offline. expect: 13 passed, 0 failed
 node tools/corrections-ui-test.mjs              # the correction watcher when a week's read fails or a score is missing; stubbed; offline. expect: 9 passed, 0 failed
+node tools/widget-season-test.mjs                # the iPhone widget's season and week around New Year and in the NFL playoffs; the real script, stubbed; offline. expect: 20 passed, 0 failed
 node tools/projrecord-ui-test.mjs               # record vs projection: a week that failed to load is asked for again; stubbed; offline. expect: 8 passed, 0 failed
 node tools/playswing-test.mjs                   # what each play did to the fantasy win chance; offline. expect: 54 passed, 0 failed
 node tools/usage-test.mjs                       # usage spikes; offline. expect: 61 passed, 0 failed
@@ -779,6 +780,11 @@ npm test                                        # the same, then tools/worker-li
   push, not the last poll - that is what makes one swing one push. The Worker
   reads position, team and injury off Sleeper's projection rows, not the player
   dictionary; `worker-live.mjs` checks the live rows still carry them.
+- **The iPhone widget never reads the season off the calendar.** Week 17 is
+  played on both sides of New Year. `currentWeek()` in `ios/gamezone-widget.js`
+  asks Sleeper, then ESPN's scoreboard, else shows no matchup. The page and the
+  Worker use `SEASON` in `config.js`, which is changed by hand once a year.
+  Merging does not update a phone: the owner pastes the script again.
 - **The NFL postseason is no fantasy week.** ESPN numbers its rounds from 1
   again and Sleeper's `/matchups/<n>` counts the league's weeks, so the
   Worker's `weekOf()` answers null for any season type but 2 and nothing is

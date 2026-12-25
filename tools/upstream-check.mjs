@@ -121,6 +121,13 @@ console.log(`season ${SEASON}: finished week ${doneWeek}, current week ${liveWee
   const events = Array.isArray(d?.events) ? d.events : [];
   need(ep, 'events[]', events.length >= 10, `${events.length} events for week ${doneWeek}`);
   need(ep, 'week.number', d?.week?.number === doneWeek, `got ${JSON.stringify(d?.week?.number)}`);
+  // The iPhone widget takes the season and week from the plain scoreboard when
+  // Sleeper does not answer, New Year included.
+  const now = await get(`${ep} (as it opens)`, `${ESPN_SITE}/scoreboard`);
+  need(`${ep} (as it opens)`, 'season.year, season.type and week.number, agreeing with Sleeper on the season',
+    now?.season?.year === Number(state?.season) && Number.isInteger(now.season.type) && Number.isInteger(now.week?.number)
+      && (state.season_type !== 'regular' || now.season.type === 2),
+    `got ${JSON.stringify({ season: now?.season, week: now?.week })}, Sleeper ${state?.season} ${state?.season_type}`);
   const comps = events.flatMap((e) => e.competitions?.[0]?.competitors || []);
   coverage(ep, 'competitions[0].competitors[] (2 per event)', events,
     (e) => (e.competitions?.[0]?.competitors || []).length === 2);
