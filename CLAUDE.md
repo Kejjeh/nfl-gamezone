@@ -44,6 +44,8 @@ node tools/ready-test.mjs                       # the start/sit popover's ready-
 node tools/redzone-test.mjs                     # starters named in the red-zone alert; offline. expect: 8 passed, 0 failed
 node tools/need-test.mjs                        # live points-needed line in the header; offline. expect: 10 passed, 0 failed
 node tools/corrections-test.mjs                 # stat corrections on booked weeks (moved teams, flipped results); offline. expect: 13 passed, 0 failed
+node tools/corrections-ui-test.mjs              # the correction watcher when a week's read fails or a score is missing; stubbed; offline. expect: 9 passed, 0 failed
+node tools/projrecord-ui-test.mjs               # record vs projection: a week that failed to load is asked for again; stubbed; offline. expect: 8 passed, 0 failed
 node tools/playswing-test.mjs                   # what each play did to the fantasy win chance; offline. expect: 54 passed, 0 failed
 node tools/usage-test.mjs                       # usage spikes; offline. expect: 61 passed, 0 failed
 node tools/faab-test.mjs                        # FAAB bid guide; offline. expect: 36 passed, 0 failed

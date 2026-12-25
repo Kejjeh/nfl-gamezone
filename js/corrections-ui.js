@@ -26,27 +26,41 @@ export async function check() {
   try {
     const league = await sleeper.getLeague(lid);
     const first = Number(league?.settings?.start_week) || 1;
-    const found = [];
+    let failed = null;
+    // Each week stands alone: what it found is logged in the same step that
+    // moves its baseline. Saving the baseline first and logging after both
+    // weeks lost a correction for good when the other week's read failed.
     for (const week of weeksToWatch(league?.settings?.last_scored_leg, first)) {
-      const snap = snapshot(await sleeper.getMatchups(lid, week));
-      const key = `muSnap:${SEASON}:${lid}:${week}`;
-      const prev = store.get(key);
-      for (const d of diffSnapshots(prev, snap)) found.push({ week, ...d });
-      if (Object.keys(snap).length) store.set(key, snap, KEEP);
+      try {
+        const snap = snapshot(await sleeper.getMatchups(lid, week));
+        const key = `muSnap:${SEASON}:${lid}:${week}`;
+        const prev = store.get(key);
+        record(lid, diffSnapshots(prev, snap).map((d) => ({ week, ...d })));
+        // A team with no score in this read keeps the one it had, so the
+        // correction is still seen when its score comes back.
+        if (Object.keys(snap).length) store.set(key, { ...prev, ...snap }, KEEP);
+      } catch (e) { failed = e; }
     }
+    if (failed) throw failed;
     store.set(stamp, Date.now(), KEEP);
-    if (!found.length) return;
-    const at = Date.now();
-    store.set(logKey(lid), [...found.map((d) => ({ ...d, at })), ...(store.get(logKey(lid)) || [])].slice(0, LOG_MAX), KEEP);
-    const me = state.sleeper.myRosterId;
-    for (const d of found) {
-      if (d.roster !== me && d.opp !== me && !d.flipped) continue;
-      notify(d.flipped ? 'Stat correction flipped a result' : 'Stat correction', describe(d));
-    }
   } catch (e) {
-    console.warn('[corrections] check failed', e);   // retried at the next league poll after the hour
+    console.warn('[corrections] check failed', e);   // not stamped, so the next league poll tries again
   } finally {
     running = false;
+  }
+}
+
+// Log what one week's re-read found, newest first, and notify for my team or a
+// flipped result.
+function record(lid, found) {
+  if (!found.length) return;
+  const at = Date.now();
+  store.set(logKey(lid), [...found.map((d) => ({ ...d, at })), ...(store.get(logKey(lid)) || [])].slice(0, LOG_MAX), KEEP);
+  if (state.sleeper.leagueId !== lid) return;      // the league was switched meanwhile: its names are gone
+  const me = state.sleeper.myRosterId;
+  for (const d of found) {
+    if (d.roster !== me && d.opp !== me && !d.flipped) continue;
+    notify(d.flipped ? 'Stat correction flipped a result' : 'Stat correction', describe(d));
   }
 }
 
