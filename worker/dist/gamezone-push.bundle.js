@@ -3237,6 +3237,32 @@ async function migrateSubs(env) {
   return all;
 }
 
+/* ------------------------------------------------------------- sign-ups */
+
+// Alerts are for the owner's own devices, and the address is public, so a
+// device the Worker has not seen needs the code in the secret SIGNUP_CODE.
+// With no usable code set, no new device can sign up; devices already signed
+// up keep working and can renew without it.
+const MIN_CODE = 12;
+
+const signupCode = (env) => {
+  const code = String(env.SIGNUP_CODE || '').trim();
+  return code.length >= MIN_CODE ? code : null;
+};
+
+// Compare digests, so the time taken says nothing about how much matched.
+async function codeMatches(given, env) {
+  const want = signupCode(env);
+  if (!want || typeof given !== 'string') return false;
+  const digest = (s) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  const [a, b] = await Promise.all([digest(given.trim()), digest(want)]);
+  const x = new Uint8Array(a);
+  const y = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < x.length; i += 1) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
 // Always write, even when the record is empty: an absent key would send the
 // next tick back into migrateSubs and its list().
 const saveSubs = (env, all) => env.GZ.put(SUBS_KEY, JSON.stringify(all));
@@ -3270,11 +3296,15 @@ export default {
       // clean lineup.
       const lk = lockConfig(env);
       const status = env.GZ ? await read(env, LOCK_STATUS_KEY) : null;
+      const devices = env.GZ ? await read(env, SUBS_KEY) : null;
       const sbFail = env.GZ ? await read(env, SCOREBOARD_FAIL_KEY) : null;
       return json({
         ok: true,
         configured: missing.length === 0,
         missing,
+        // New devices need the sign-up code; `code` says whether one is set.
+        // `devices` is a count only, so a sign-up nobody expected shows.
+        signups: { code: signupCode(env) !== null, devices: devices ? Object.keys(devices).length : 0 },
         swing: sw.cfg
           ? {
             on: true, lowPct: pctOf(sw.cfg.low), highPct: pctOf(sw.cfg.high),
@@ -3306,8 +3336,11 @@ export default {
     if (url.pathname === '/subscribe') {
       const sub = body.subscription;
       if (!sub?.endpoint) return json({ error: 'no subscription' }, env, 400);
+      const invited = await codeMatches(body.code, env);
       const all = await loadSubs(env);
-      all[await idFor(sub.endpoint)] = {
+      const id = await idFor(sub.endpoint);
+      if (!all[id] && !invited) return json({ error: 'sign-up code needed' }, env, 403);
+      all[id] = {
         subscription: sub,
         bets: Array.isArray(body.bets) ? body.bets : [],
         // Start from the current numbers, so switching alerts on does not
@@ -4445,4 +4478,4 @@ function normalizeGames(sb) {
   return out;
 }
 
-export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, reserveAllowed, irTraps, irText, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, GRIDIRON_TZ, GRIDIRON_SLOTS, GAMEDAY_EVERY_MIN, GAMEDAY_OFFSET_MIN, GAMEDAY_LEAD_MIN, GAMEDAY_TAIL_MIN, gridironConfig, etParts, gridironDue, dispatchRequest, dispatchOutcome, ALERTS_EVERY_MIN, ALERTS_OFFSET_MIN, ALERT_BOT, ALERT_ISSUE_TITLE, ALERT_MARKER, ALERT_PAGES, LATE_MIN, alertsConfig, alertsSlot, issuesRequest, commentsRequest, pickIssue, newComments, alertTitles, alertCount, alertMessage, nextMark, readOutcome, tick, weekOf, normalizeGames };
+export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, reserveAllowed, irTraps, irText, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, GRIDIRON_TZ, GRIDIRON_SLOTS, GAMEDAY_EVERY_MIN, GAMEDAY_OFFSET_MIN, GAMEDAY_LEAD_MIN, GAMEDAY_TAIL_MIN, gridironConfig, etParts, gridironDue, dispatchRequest, dispatchOutcome, ALERTS_EVERY_MIN, ALERTS_OFFSET_MIN, ALERT_BOT, ALERT_ISSUE_TITLE, ALERT_MARKER, ALERT_PAGES, LATE_MIN, alertsConfig, alertsSlot, issuesRequest, commentsRequest, pickIssue, newComments, alertTitles, alertCount, alertMessage, nextMark, readOutcome, signupCode, tick, weekOf, normalizeGames };

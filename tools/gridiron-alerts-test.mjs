@@ -123,6 +123,7 @@ const secrets = {
   VAPID_PUBLIC_KEY: b64url(await crypto.subtle.exportKey('raw', pair.publicKey)),
   VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
   VAPID_SUBJECT: 'mailto:test@example.com',
+  SIGNUP_CODE: 'a-test-sign-up-code',
 };
 
 let ledger = [];
@@ -165,7 +166,7 @@ const gh = () => calls.filter((c) => c.u.includes('api.github.com'));
   const ENDPOINT = 'https://fake.push.test/gz-1';
   ledger = [comment(90, '2026-12-11T20:00:00Z', ONE)];   // history before the Worker ever looked
 
-  await post(env, '/subscribe', { subscription: { endpoint: ENDPOINT, keys: {} }, bets: [] });
+  await post(env, '/subscribe', { code: 'a-test-sign-up-code', subscription: { endpoint: ENDPOINT, keys: {} }, bets: [] });
   check('subscribe: gridiron alerts off by default', only(KV).gridironAlerts?.on === false);
 
   KV.ops.get = 0; KV.ops.put = 0; calls.length = 0;
@@ -240,7 +241,7 @@ const gh = () => calls.filter((c) => c.u.includes('api.github.com'));
   const KV = makeKV();
   const env = { GZ: KV, ...secrets };
   calls.length = 0;
-  await post(env, '/subscribe', { subscription: { endpoint: 'https://fake.push.test/gz-2', keys: {} }, bets: [], gridironAlerts: true });
+  await post(env, '/subscribe', { code: 'a-test-sign-up-code', subscription: { endpoint: 'https://fake.push.test/gz-2', keys: {} }, bets: [], gridironAlerts: true });
   check('subscribe can opt in at once', only(KV).gridironAlerts.on === true);
   await tick(env, at('2026-12-12T15:02:00Z'));
   check('GRIDIRON_ALERTS unset: no GitHub call', gh().length === 0);

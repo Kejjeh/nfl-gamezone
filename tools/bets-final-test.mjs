@@ -113,6 +113,7 @@ const secrets = {
   VAPID_PUBLIC_KEY: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'),
   VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
   VAPID_SUBJECT: 'mailto:test@example.com',
+  SIGNUP_CODE: 'a-test-sign-up-code',
 };
 // Sunday, off every recap, gridiron-alert and game-day slot.
 const AT = Date.parse('2026-12-20T21:07:00Z');
@@ -137,7 +138,7 @@ async function world(theBet) {
     throw new Error(`unexpected fetch ${u}`);
   };
   await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
-    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/1' }, bets: [theBet] }) }), env);
+    body: JSON.stringify({ code: 'a-test-sign-up-code', subscription: { endpoint: 'https://fake.push.test/1' }, bets: [theBet] }) }), env);
   // One minute: what was pushed, if anything.
   w.minute = async () => (await quietly(() => tick(env, AT))).results?.[0]?.body || null;
   await w.minute();                         // the first tick only primes

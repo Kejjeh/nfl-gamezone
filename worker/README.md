@@ -107,6 +107,10 @@ npx wrangler secret put VAPID_SUBJECT
 ```
 
 ```bash
+npx wrangler secret put SIGNUP_CODE
+```
+
+```bash
 rm .vapid-private.json
 ```
 
@@ -114,6 +118,9 @@ rm .vapid-private.json
 the spec requires — `mailto:you@example.com`, with the `mailto:` prefix
 included. It is a secret rather than a `wrangler.toml` var for one reason only:
 that file is committed to a public repo, and this is an email address.
+
+`SIGNUP_CODE` is a code you make up, at least 12 characters. A new device types
+it once to switch alerts on; see "Who can sign up" below.
 
 **4. Check `ALLOWED_ORIGIN`** in `wrangler.toml` matches where the site is
 served from. It is the only thing left in that file worth changing.
@@ -147,6 +154,41 @@ that could not be read. And `"lock"`: the lineup-lock lead time in force,
 `last` - what the most recent reminder check did (`sent`, `clean` or
 `failed` with the reason, and since when) - and `lastScoreboardFailure`, the
 most recent time ESPN's scoreboard would not load.
+
+## Who can sign up
+
+Only a device that knows the code in the secret `SIGNUP_CODE`. The Worker's
+address is in `push-config.json`, so without a code anyone who read it could
+sign a device up and use the day's free allowance.
+
+- **A new device** types the code once, in Settings under **Phone alerts**. The
+  page keeps it on that device, so switching alerts off and on does not ask
+  again.
+- **A device already signed up** needs nothing. Its sign-up, bets and switches
+  stay as they are.
+- **No code set, or one under 12 characters:** nobody new can sign up.
+- **To change the code**, set the secret again. Signed-up devices stay.
+- **`/health`** shows `"signups":{"code":true,"devices":1}`: whether a code is
+  set, and how many devices are signed up. If the number is higher than the
+  devices you own, delete the key `subs:all` in the `GZ` namespace and switch
+  alerts on again on your own.
+
+`node tools/signup-test.mjs` checks all of this offline.
+
+## Moving to another address
+
+The middle part of `gamezone-push.<subdomain>.workers.dev` belongs to the whole
+Cloudflare account: Workers & Pages, then **Change** next to **Your subdomain**.
+The Worker, its storage, secrets and timer stay, and so do the sign-ups: a phone
+reads the address from `push-config.json` on every push.
+
+1. Change it, then open the new address with `/health`. It can take a few
+   minutes to answer.
+2. Put the new address in `push-config.json` and publish. Until then a push that
+   arrives shows only a general message, because the page still asks the old
+   address.
+3. On the phone, delete the old GameZone calendar and tap **Subscribe in
+   Calendar** again. A calendar keeps the address it was given.
 
 ## In the NFL postseason
 
