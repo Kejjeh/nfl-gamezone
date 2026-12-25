@@ -102,6 +102,9 @@ check('byWeek keeps each week', [...by(1).byWeek.entries()].sort(), [[7, 10], [8
 // A zero week is still a game played: he turned out and produced nothing.
 check('a zero week counts as a game', [by(4).games, by(4).pts, by(4).ppg], [1, 0, 0]);
 check('a negative week still counts', [by('PIT').pts, by('PIT').games], [14, 3]);
+check('a week of 0 is better than a week below it', season.buildRows({
+  weeks: new Map([[8, { 1: 0 }], [9, { 1: -2 }]]), players, owners: new Map(),
+}).find((r) => r.id === '1').best, 0);
 check('best can be negative if every week was', season.buildRows({
   weeks: new Map([[9, { 1: -3 }]]), players, owners: new Map(),
 }).find((r) => r.id === '1').best, -3);
@@ -204,6 +207,8 @@ const best = season.freeAgentsFor(owned, new Set(['WR']), { minGames: 1 });
 check('a gap can be negative', season.upgradeGap(byId.get('3'), best), -16.5);
 check('a gap is positive when the pool is better',
   season.upgradeGap(byId.get('4'), best), 6);
+check('the gap is measured on the basis asked for, on both sides',
+  season.upgradeGap({ ppg: 4, proj: 11 }, [{ ppg: 20, proj: 13.5 }], 'proj'), 2.5);
 check('no candidate means no gap', season.upgradeGap(byId.get('3'), []), null);
 // An empty slot is worth zero, not "unknown": the whole free agent is the gain.
 check('an empty slot compares against zero', season.upgradeGap(null, best), 6);
