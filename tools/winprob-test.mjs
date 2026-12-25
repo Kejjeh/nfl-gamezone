@@ -411,6 +411,7 @@ check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, t
     wp.describe({ p: 0.9996 }, 'live', names).text, '99% to win');
   check('or 0%', wp.describe({ p: 0.0001 }, 'live', names).text, '1% to win');
   check('a settled week says who won', wp.describe({ p: 1, margin: 3 }, 'settled', names).text, 'Won');
+  check('or that nobody did', wp.describe({ p: 0.5, margin: 0 }, 'settled', names).text, 'Tied');
   check('or lost', wp.describe({ p: 0, margin: -3 }, 'settled', names).text, 'Lost');
   check('a missing probability says nothing rather than 50%',
     wp.describe({ p: NaN }, 'live', names).text, '');
@@ -479,6 +480,8 @@ check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, t
   // then is noise the manager can do nothing about.
   check('an Out starter whose game is live is not a hole', holes.some((h) => h.pid === 'liveout'), false);
   check('nor one whose game is over', holes.some((h) => h.pid === 'doneout'), false);
+  check('on IR through his bye: the tag is the reason given',
+    wp.lineupHoles({ starters: [{ pid: 'x', out: true, noGame: true, started: false, tag: 'IR' }] }, ['RB']).map((h) => h.why), ['out']);
   check('no side, no holes', wp.lineupHoles(null, []), []);
 }
 
@@ -768,6 +771,8 @@ check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, t
   const live = side({ ...game, period: 3, clock: '15:00' });
   near('buildSide: a live defence carries its own mu', live.starters[0].mu,
     wp.liveDefenceMu({ stats, scoring: sc, f: 0.5, paNow: 3 }), 1e-12);
+  const zero = side({ ...game, away: { abbr: 'DAL', score: 0 }, period: 3, clock: '15:00' });
+  check('buildSide: a shutout so far is 0 allowed, not unknown', [zero.noOpponent, 'mu' in zero.starters[0]], [[], true]);
   check('buildSide: pre-game keeps proj * f', 'mu' in side({ ...game, state: 'pre' }).starters[0], false);
   const lost = wp.buildSide({ ids: ['NYG'], now: 0, scoring: sc, rowFor, posFor: () => 'DEF',
     gameFor: () => ({ ...game, period: 3, clock: '15:00' }) });

@@ -17,13 +17,13 @@ python -m http.server 8765              # serve; open http://localhost:8765 (fil
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 105 passed, 0 failed
 node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 27 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
-node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 184 passed, 0 failed
+node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 186 passed, 0 failed
 node tools/season-load-test.mjs                 # season loading when Sleeper fails, Sleeper's week outside the season, which weeks are still to come; stubbed; offline. expect: 39 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed
 node tools/forced-fumbles-test.mjs               # forced fumbles + special-teams defence counts, weeks 1-15 against Sleeper, misses pinned; offline. expect: 2248 passed, 0 failed
 node tools/forced-fumbles-fixtures-gen.mjs 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15   # rebuild those fixtures; settled weeks only; LIVE ESPN+Sleeper (free). expect: wrote ..., 224 games
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
-node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 294 passed, 0 failed
+node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 297 passed, 0 failed
 node tools/pwin-source-test.mjs                 # win-probability constants equal gridiron's fitted file (docs/live_pwin_v1.json); offline. expect: 12 passed, 0 failed
 node tools/playoffs-test.mjs                    # playoff and title odds, path to the title, bracket; offline, fixed seed. expect: 135 passed, 0 failed
 node tools/history-test.mjs                     # league history; offline. expect: 81 passed, 0 failed
