@@ -2,11 +2,11 @@
 
 What needs protecting here, what doesn't, and what to check before a change. Read it before deciding that something is too risky or safe enough.
 
-Lines marked **(inferred)** were read from the code, not from anything Josh wrote. Josh: correct or delete them.
+Lines marked **(inferred)** were read from the code, not from anything the owner wrote. Owner: correct or delete them.
 
 ## In short
 
-This is a public page showing public sports data. There is no login, no payment and no database of people. The two things worth real care are the alert Worker's keys and Josh's own identifiers staying out of this public repo.
+This is a public page showing public sports data. There is no login, no payment and no database of people. The two things worth real care are the alert Worker's keys and the owner's own identifiers staying out of this public repo.
 
 ## What matters, in order
 
@@ -14,9 +14,9 @@ This is a public page showing public sports data. There is no login, no payment 
 |---|---|---|
 | The Worker's private push key | Cloudflare secret `VAPID_PRIVATE_JWK` | Never in the repo, a log or a chat. The generator writes a gitignored file, deleted after setup |
 | `GRIDIRON_TOKEN` | Cloudflare secret | One repo, Actions only. Never printed; `/health` says only whether it is set |
-| Josh's Sleeper username and league ids | Josh's browser; optional masked GitHub secrets | Never in code, fixtures, issues, PRs or logs. Fixtures use invented or anonymised leagues |
+| The owner's Sleeper username and league ids | The owner's browser; optional masked GitHub secrets | Never in code, fixtures, issues, PRs or logs. Fixtures use invented or anonymised leagues |
 | Push subscriptions and tracked bets | One record in the Worker's own storage | Used only to send that phone its alerts. Not logged, not shared |
-| Leaguemates' names | Josh's browser | Not in fixtures or screenshots |
+| Leaguemates' names | The owner's browser | Not in fixtures or screenshots |
 
 ## What does not need protecting
 
@@ -46,4 +46,4 @@ Not a concern: someone reading the source, or a visitor changing their own page.
 
 ## If a secret leaks
 
-Replace it first, clean up after. The push key: run `tools/vapid-keygen.mjs`, set the new secrets, then turn phone alerts off and on again. The gridiron token: revoke it on GitHub and make a new one. Both steps are Josh's.
+Replace it first, clean up after. The push key: run `tools/vapid-keygen.mjs`, set the new secrets, then turn phone alerts off and on again. The gridiron token: revoke it on GitHub and make a new one. Both steps are the owner's.
