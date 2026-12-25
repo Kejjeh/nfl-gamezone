@@ -19,8 +19,12 @@ const SKILL = [
   'defensive', 'interceptions', 'kickReturns', 'puntReturns',
 ];
 
+// Three at a time: one after another, ten games cost ten round trips, and one
+// that never answers held up every game behind it.
 export async function refresh(eventIds) {
-  for (const id of eventIds) {
+  const queue = [...eventIds];
+  const next = async () => {
+    const id = queue.shift();
     try {
       // Whether the game was already over when this was asked for. Only then
       // is it the final box score: main.js refetches a finished game until it
@@ -32,7 +36,9 @@ export async function refresh(eventIds) {
     } catch (err) {
       console.warn('[boxscore] failed', id, err);
     }
-  }
+    if (queue.length) await next();
+  };
+  await Promise.all(queue.slice(0, 3).map(next));
   rebuildContext();
   rebuildPlayerTable();
 }

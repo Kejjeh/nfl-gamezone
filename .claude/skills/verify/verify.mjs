@@ -1,9 +1,10 @@
 // Boots the real page - index.html and every js/ module, unmodified - in jsdom
 // against the made-up Sunday in world.mjs, then uses it the way a person would.
 //
-//   node .claude/skills/verify/verify.mjs            both runs, about 10 s
+//   node .claude/skills/verify/verify.mjs            all three runs, about 15 s
 //   node .claude/skills/verify/verify.mjs first      a first visit on a desktop
 //   node .claude/skills/verify/verify.mjs phone      a return visit on a phone
+//   node .claude/skills/verify/verify.mjs badline    a phone where half the answers never come
 //
 // Offline: fetch() is answered by world.mjs and nothing else. jsdom has no layout
 // engine, so this cannot see anything CSS does; SKILL.md step 3 covers that.
@@ -14,12 +15,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createWorld, EXPECTED, USER } from './world.mjs';
+import { createWorld, storedPlayers, EXPECTED, USER } from './world.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..', '..');
 const CACHE = process.env.GZ_VERIFY_DEPS || join(homedir(), '.cache', 'gamezone-verify');
-const RUNS = ['first', 'phone'];
+const RUNS = ['first', 'phone', 'badline'];
 const run = process.argv[2];
 
 if (!run) {
@@ -38,7 +39,8 @@ if (!existsSync(join(CACHE, 'node_modules', 'jsdom'))) {
   process.exit(2);
 }
 const { JSDOM, VirtualConsole } = createRequire(join(CACHE, 'x.js'))('jsdom');
-const phone = run === 'phone';
+const phone = run !== 'first';
+const badline = run === 'badline';
 process.exitCode = 1;       // until the last line says otherwise: a run that dies early has not passed
 
 /* ---------- the browser ---------- */
@@ -64,6 +66,8 @@ const dom = new JSDOM(readFileSync(join(ROOT, 'index.html'), 'utf8'), {
   beforeParse(w) {
     // A return visit: the league is remembered, so no setup dialog.
     if (phone) w.localStorage.setItem('gamezone:sleeperUser', JSON.stringify({ v: USER, exp: 0 }));
+    // And yesterday's player list, without the mark that says it is today's.
+    if (badline) for (const [k, v] of Object.entries(storedPlayers())) w.localStorage.setItem(`gamezone:${k}`, JSON.stringify({ v, exp: 0 }));
     Object.defineProperty(w, 'innerWidth', { value: phone ? 375 : 1440 });
     w.matchMedia = (q) => ({ matches: phone && /max-width: 700px/.test(q), media: q, addEventListener() {}, removeEventListener() {} });
     w.Element.prototype.scrollTo = () => {};
@@ -72,6 +76,10 @@ const dom = new JSDOM(readFileSync(join(ROOT, 'index.html'), 'utf8'), {
 });
 const { window } = dom;
 const { document } = window;
+// Everything the header has said, in order.
+const headerSaid = [];
+new window.MutationObserver(() => headerSaid.push(document.querySelector('#matchup').textContent.replace(/\s+/g, ' ').trim()))
+  .observe(document.querySelector('#matchup'), { childList: true, subtree: true });
 window.addEventListener('error', (e) => problems.push(`page error: ${e.message}`));
 for (const k of ['window', 'document', 'localStorage', 'history', 'location', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'DOMParser', 'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle']) {
   Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
@@ -111,13 +119,20 @@ const quiet = (step) => {
   check(`${step}: no errors, warnings or planted markup`, !p.length, p.slice(0, 4).join(' | '));
 };
 
-log(`\n${phone ? 'Return visit on a phone' : 'First visit on a desktop'}`);
+log(`\n${{ first: 'First visit on a desktop', phone: 'Return visit on a phone', badline: 'Return visit on a bad line' }[run]}`);
+if (badline) {
+  // The live game's plays, every box score and the player list never answer, and
+  // Sleeper refuses the first request.
+  world.silence(/events\/402\/.*\/plays|\/summary|players\/nfl$/);
+  world.refuseUser(1);
+  expectNoise = true;
+}
 let gz;
 try {
   await import(pathToFileURL(join(ROOT, 'js', 'main.js')));
   if (await until('the page finishes booting', () => window.gz)) {
     gz = window.gz;
-    if (phone) await returnVisit(); else await firstVisit();
+    if (badline) await badLine(); else if (phone) await returnVisit(); else await firstVisit();
   }
 } catch (e) {
   check('the run gets to the end', false, e?.message || String(e));
@@ -130,7 +145,7 @@ process.exit(failed ? 1 : 0);
 
 async function firstVisit() {
   check('without a league it offers to connect one', !$('#setup').hidden);
-  check('and the feed already works', cards() === EXPECTED.cards, cards());
+  await until('and the feed already works', () => cards() === EXPECTED.cards);
   $('#su-name').value = 'nobody_by_this_name';
   click('#su-go');
   await until('a wrong username is refused', () => /No Sleeper user/.test(text('#su-err')));
@@ -138,6 +153,7 @@ async function firstVisit() {
   click('#su-go');
   await until('connecting closes the dialog', () => $('#setup').hidden);
   await until('players link and the season table loads', () => gz.state.bridge.ready && gz.state.season.loaded);
+  check('alerts are on once the backlog is in', gz.state.primed);
   quiet('boot and connect');
 
   const pts = $$('#matchup .mu-pts').map((e) => e.textContent.trim());
@@ -251,4 +267,17 @@ async function returnVisit() {
   click('#rail [data-game="402"]');
   check('picking a game goes to its plays', document.body.dataset.mview === 'feed' && cards() === 8, `${document.body.dataset.mview}, ${cards()} cards`);
   quiet('phone');
+}
+
+// The lineup must not wait for the feed. Yesterday's player list is in the browser.
+async function badLine() {
+  check('while it asks, the header says so', headerSaid.some((t) => /Loading your matchup/.test(t)), headerSaid.join(' | '));
+  await until('a refused first request is said', () => /Sleeper: .*503/.test(text('#matchup')));
+  await until('the finished game is in the feed without the live one', () => cards() === 6);
+  await until('the league connects on its own, with the scores and a win chance', () => $$('#matchup .mu-pts').length === 2 && /\d+%/.test(text('#matchup')));
+  check('before the plays, box scores or day\'s player list have come', !gz.state.primed && !gz.state.boxscores.size && !gz.state.bridge.ready);
+  check('and nothing big that is not the header\'s was asked for', !world.asked.some((u) => /trending|\/stats\/|\/roster$|projections\/nfl\/2026\/(?!3\?)/.test(u)), world.asked.join(' '));
+  check('the start/sit button is there to use', !!$('#matchup button'), text('#matchup'));
+  expectNoise = false;
+  quiet('bad line');
 }

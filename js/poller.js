@@ -29,7 +29,14 @@ export function createPoller(name, fn, getInterval) {
     name,
     // Clears the timer like kick(): a poller already kicked, or started twice
     // (a second league connected), would otherwise run two loops for good.
-    start() { stopped = false; clearTimeout(timer); tick(); return this; },
+    // `wait`: the first call was just made elsewhere, so begin one interval on.
+    start({ wait = false } = {}) {
+      stopped = false;
+      clearTimeout(timer);
+      if (!wait) tick();
+      else if (!running) timer = setTimeout(tick, getInterval());
+      return this;
+    },
     stop() { stopped = true; clearTimeout(timer); },
     kick() { clearTimeout(timer); tick(); },
     get failures() { return failures; },

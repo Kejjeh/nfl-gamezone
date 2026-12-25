@@ -7,13 +7,13 @@ description: Prove that a change to GameZone works in the running page, end to e
 
 The tests in `tools/` check the logic one module at a time. Nothing there loads the page, so a broken import, a renamed element or a view that crashes passes all of them. This does load it.
 
-## 1. Use the page offline (about 10 seconds)
+## 1. Use the page offline (about 15 seconds)
 
 ```bash
 node .claude/skills/verify/verify.mjs
 ```
 
-It boots the real `index.html` and every module against an invented Sunday: three games and a four-team league. Then it connects the league, reads the matchup, opens Diagnostics, filters the feed, opens every panel tab and Players view, lets a touchdown arrive, takes ESPN down and brings it back, changes week, and does a return visit on a phone. Any console error or warning fails the step it happened in.
+It boots the real `index.html` and every module against an invented Sunday: three games and a four-team league. Then it connects the league, reads the matchup, opens Diagnostics, filters the feed, opens every panel tab and Players view, lets a touchdown arrive, takes ESPN down and brings it back, changes week, does a return visit on a phone, and one on a bad line, where the lineup has to arrive without the plays, the box scores or the day's player list. Any console error or warning fails the step it happened in.
 
 Pass: the last line is `VERIFY PASSED`. Exit 2 means jsdom is missing; the message has the one command that installs it outside the repo.
 

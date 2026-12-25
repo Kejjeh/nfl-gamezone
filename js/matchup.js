@@ -77,6 +77,10 @@ export function render() {
       <button id="mu-connect">Retry</button></div>`);
     return;
   }
+  if (s.connecting || (s.leagueId && !s.matchupsKey)) {
+    bail('<div class="mu-empty">Loading your matchup…</div>');
+    return;
+  }
   if (!s.leagueId) {
     bail(`<div class="mu-empty">Play feed only
       <button id="mu-connect">Connect Sleeper</button></div>`);

@@ -1347,7 +1347,8 @@ export function wire() {
 rosUi.onLoaded(() => { invalidate(); finderCache = null; render(); });
 rec.onLoaded(() => render());
 
-export function onSleeperChange() {
+// `feedIn` settles once the page's first plays and box scores are in.
+export function onSleeperChange(feedIn = null) {
   invalidate();                               // ownership, at minimum
   if (!faabUi.isFor(state.sleeper.leagueId)) faabUi.reset();
   // A different league has different matchups. A fresh object also orphans
@@ -1366,16 +1367,18 @@ export function onSleeperChange() {
   }
   season.pruneCache(tag);
 
-  if (state.view === 'players') ensureLoaded();
-  else if (state.sleeper.leagueId && state.sleeper.myRosterId) {
-    // The waiver badge has to be right before the view is ever opened, so a
-    // connected league loads the season in the background, after the feed's
-    // first polls. Scored weeks are cached, so after the first load this is
-    // the current week's file (~70 KB gzipped) and the trending list.
-    setTimeout(() => { if (state.sleeper.leagueId) ensureLoaded(); }, 4000);
-  }
-  if (state.sleeper.leagueId) ensureTrending();
-  render();
+  // The waiver badge has to be right before the view is ever opened, so a
+  // connected league loads the season in the background, after the feed's
+  // first polls. Scored weeks are cached, so after the first load this is
+  // the current week's file (~70 KB gzipped) and the trending list. Drawing
+  // the badge also asks for the rest of the season's projections (basis()),
+  // sixteen files as big as the one the header is waiting for.
+  if (state.view === 'players') { ensureLoaded(); render(); }
+  Promise.resolve(feedIn).then(() => {
+    if (state.sleeper.leagueId) ensureTrending();
+    render();
+    setTimeout(() => { if (state.sleeper.leagueId && state.sleeper.myRosterId) ensureLoaded(); }, 4000);
+  });
 }
 
 // The league poller refreshes rosters every ten minutes: a claim, a drop or a

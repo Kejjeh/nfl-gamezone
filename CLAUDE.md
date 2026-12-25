@@ -31,7 +31,8 @@ node tools/projacc-test.mjs                     # projection accuracy; offline. 
 node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 83 passed, 0 failed
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
 node tools/freshness-test.mjs                   # how old the advice's data is, and the header through a Sleeper outage; stubbed; offline. expect: 49 passed, 0 failed
-node tools/poller-test.mjs                      # one poller is one loop, however often started or kicked; offline. expect: 5 passed, 0 failed
+node tools/poller-test.mjs                      # one poller is one loop, however often started or kicked; offline. expect: 8 passed, 0 failed
+node tools/opening-test.mjs                     # opening the page: one player-list download and the stored copy, which connect wins, one silent box score; stubbed; offline. expect: 15 passed, 0 failed
 node tools/scoring-test.mjs                     # points from a box-score line, every tier edge by hand; offline. expect: 38 passed, 0 failed
 node tools/lineup-glue-test.mjs                 # start/sit and Streamers wiring: whose points, who is on the bench, owned or kicked off; Sleeper stubbed; offline. expect: 18 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
@@ -422,8 +423,13 @@ npm test                                        # the same, then tools/worker-li
   `lookback_hours` silently ignores a non-number (measured 2026-11-30);
   `parseTrending()` throws on any other shape rather than returning an empty
   map that reads as "nobody is trending".
+- **Opening the page: scoreboard, then the lineup, with the feed beside it.**
+  `boot()` never makes the header wait for plays, box scores, ESPN rosters or
+  the day's player list (a stored copy up to eight days old does until it lands);
+  anything big that is not the header's waits for `feedIn` (README, "Opening the
+  page"). `verify.mjs badline` pins it.
 - **A connected league loads the season in the background** (`onSleeperChange`,
-  4 s after boot), because the waiver badge must be right before the view is
+  4 s after the feed's first polls), because the waiver badge must be right before the view is
   opened. Without a league it still loads on first open only.
 - **A waiver notification is recorded only when it is shown**
   (`alerts.notifyEnabled()`), once per player per Sleeper transaction week,
@@ -908,7 +914,7 @@ Load these with the Skill tool when the situation comes up; the user does not ne
 
 ## Before you finish any task
 
-Run the `verify` skill first (`node .claude/skills/verify/verify.mjs`, ~10 s, offline): it boots the real page and uses it. Expect `VERIFY PASSED`. The steps below cover what it cannot see. What to build, how it should look and what is worth protecting: `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/SECURITY.md`.
+Run the `verify` skill first (`node .claude/skills/verify/verify.mjs`, ~15 s, offline): it boots the real page and uses it. Expect `VERIFY PASSED`. The steps below cover what it cannot see. What to build, how it should look and what is worth protecting: `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/SECURITY.md`.
 
 1. `for f in js/*.js; do node --check "$f"; done` -> no output. Touched bets, the season layer, team-defence counting, win probability, playoff odds, points allowed or the Worker? `npm test` -> every script `0 failed` (bar worker-live's one slate-dependent assertion, under Commands).
 2. Serve (`gamezone` launch config or `python -m http.server 8765`), load `/` and `/?week=8`:

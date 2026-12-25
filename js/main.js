@@ -31,7 +31,8 @@ const $ = (sel) => document.querySelector(sel);
 
 const liveGames = () => [...state.games.values()].filter((g) => g.state === 'in');
 const anyLive = () => liveGames().length > 0;
-const pace = (key) => (anyLive() ? INTERVALS[key] : INTERVALS.idle);
+// Before the first scoreboard nothing is known to be live: keep the quick pace.
+const pace = (key) => (anyLive() || !state.status.scoreboardAt ? INTERVALS[key] : INTERVALS.idle);
 
 async function pool(items, limit, fn) {
   const queue = items.slice();
@@ -41,7 +42,16 @@ async function pool(items, limit, fn) {
   await Promise.all(workers);
 }
 
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
 /* ---------- polling ---------- */
+
+// Settles on the first scoreboard: the week, the games and their kickoffs, which
+// everything else on the page is asked for by.
+let boardIn;
+const firstBoard = new Promise((r) => { boardIn = r; });
+// Settles when the plays and box scores there were at opening have been read.
+let feedIn = null;
 
 // The starters of yours and theirs on a red-zone drive (redzone.js), for the
 // alert's body. null without a league.
@@ -80,6 +90,7 @@ async function pollScoreboard() {
 
   state.status.lastUpdate = Date.now();
   state.status.scoreboardAt = Date.now();
+  boardIn();
   rail.render();
   renderStatus();
   renderWeekNav();
@@ -116,7 +127,8 @@ async function pollPlays() {
   const games = playTargets();
   if (!games.length) return;
 
-  const batches = [];
+  // Each game goes into the feed as it arrives: one that is slow to answer must
+  // not hold back the others.
   await pool(games, 4, async (g) => {
     try {
       const whole = !fullyLoaded.has(g.id);
@@ -124,14 +136,12 @@ async function pollPlays() {
         ? await espn.fetchAllPlays(g.id)
         : await espn.fetchPlaysTail(g.id);
       if (whole && plays.length) fullyLoaded.add(g.id);
-      batches.push(plays);
+      if (plays.length && state.games.has(g.id)) feed.ingest(plays);   // not after a change of week
     } catch (err) {
       console.warn('[plays] failed', g.shortName, err);
     }
   });
 
-  const all = batches.flat();
-  if (all.length) feed.ingest(all);
   state.status.lastUpdate = Date.now();
   renderStatus();
 }
@@ -139,13 +149,16 @@ async function pollPlays() {
 async function pollMatchups() {
   if (!state.sleeper.leagueId) return;
   const week = state.sleeperWeek || state.week;
-  await sleeper.pollMatchups(week);
   // Projections for the win probability. Refetched every ten minutes, or two
   // near a kickoff (projections.js). A failure never takes the matchup totals
   // down with it: the header keeps the last copy and says how old it is, or
   // says why there is no forecast.
+  const forecast = projections.ensure(week, state.seasonType);
+  forecast.catch(() => {});                 // said below, once the matchup is in
+  await sleeper.pollMatchups(week);
+  if (!state.projections.rows) matchup.render();   // the scores need not wait for it
   try {
-    await projections.ensure(week, state.seasonType);
+    await forecast;
     // Tag changes on your roster and their starters since the last look.
     injuryWatch.check(week);
     // Starters around the league newly down, with a free backup (nextup-ui.js).
@@ -378,6 +391,8 @@ function wireViews() {
 
 async function connectSleeper(username, leagueId) {
   const league = await sleeper.connect(username, leagueId);
+  await firstBoard;
+  state.sleeper.connecting = false;
   store.set('sleeperUser', state.sleeper.username);
   store.set('sleeperLeague', state.sleeper.leagueId);
 
@@ -396,13 +411,17 @@ async function connectSleeper(username, leagueId) {
   // panel can show, so open on it - unless the tab was chosen by hand.
   if (!state.panel.userPicked) state.panel.tab = 'team';
 
+  loadNames();
   await pollMatchups();
-  pollers.league.start();
+  pollers.matchups.start({ wait: true });
+  // Its rosters just came with the league. The rest hangs off this poll - waiver
+  // alerts, sixteen weeks of projections (~4 MB), stat corrections - and waits.
+  Promise.resolve(feedIn).then(() => pollers.league.start());
   // Ownership and the scoring rules both come from the league, so the season
   // table's rows and its points are only right once this has landed. If the
   // weekly files were already scored under the full-PPR defaults, this throws
   // them away and rescores them.
-  players.onSleeperChange();
+  players.onSleeperChange(feedIn);
   // The box scores usually land before the league, so the leaders board and
   // Diagnostics were scored under the defaults. Rescore them under the
   // league's own rules (a half-PPR league read 3/11 exact until this).
@@ -417,12 +436,47 @@ async function initSleeper() {
     matchup.render();
     return;
   }
-  try {
-    await connectSleeper(saved, store.get('sleeperLeague'));
-  } catch (err) {
-    state.sleeper.error = err.message;
+  // A phone that opens the page on a bad line keeps trying: this used to stop at
+  // the first failure and leave the lineup off the page until a reload.
+  for (let wait = 5000; ; wait = Math.min(wait * 2, 60000)) {
+    const s = state.sleeper;
+    s.connecting = true;
     matchup.render();
+    try {
+      await connectSleeper(saved, store.get('sleeperLeague'));
+      return;
+    } catch (err) {
+      console.warn('[sleeper] connect failed', err);
+      if (s.leagueId) return;               // connected by hand in the meantime
+      if (!err.superseded) s.error = err.message;
+      if (err.final) return;
+    } finally {
+      s.connecting = false;
+      matchup.render();
+    }
+    await sleep(wait);
+    if (s.leagueId) return;
   }
+}
+
+// The header and the panel read names, positions and teams from the player
+// list. On a day its cache has expired it lands well after they were first
+// drawn, and with no game live the next matchup poll is slow, so the header said
+// "Forecast waits for the player list" long after it had arrived. Draw them
+// again when it lands. A failure is the bridge's to report: it asks again.
+async function loadNames() {
+  if (state.sleeper.players) return;
+  // An older stored list does for now: initBridge() reads the day's.
+  if (!sleeper.storedPlayers()) {
+    try { await sleeper.loadPlayers(); } catch (err) { return; }
+  }
+  drawNames();
+}
+
+function drawNames() {
+  matchup.render();
+  panel.render();
+  players.invalidate();       // its rows carry names, teams and positions
 }
 
 // The bridge needs ~950 KB of ESPN rosters and the Sleeper player dictionary.
@@ -444,13 +498,7 @@ async function initBridge() {
 
   try {
     await sleeper.loadPlayers();
-    // The header and the panel read names, positions and teams from the
-    // player list. On a day its cache has expired it lands well after they
-    // were first drawn, and with no game live the next matchup poll is slow,
-    // so the header said "Forecast waits for the player list" long after it
-    // had arrived. Draw them again now.
-    matchup.render();
-    panel.render();
+    drawNames();
     await bridge.build((done, total) => {
       state.bridge.progress = `${done}/${total}`;
     });
@@ -888,7 +936,7 @@ function wireSettings() {
   });
 
   $('#set-reset').addEventListener('click', () => {
-    for (const k of ['espnTeams', 'espnRosters', 'sleeperPlayers', 'sleeperTeamless', 'sleeperDepth', 'sleeperDepth:v2']) store.del(k);
+    for (const k of ['espnTeams', 'espnRosters', 'sleeperPlayers', 'sleeperPlayersToday', 'sleeperTeamless', 'sleeperDepth', 'sleeperDepth:v2']) store.del(k);
     location.reload();
   });
 
@@ -975,6 +1023,22 @@ function wireKeys() {
   });
 }
 
+// Ingest what has already been played with alerts suppressed, then go live.
+async function loadBacklog() {
+  const plays = pollPlays().then(() => feed.rebuild());
+  await Promise.race([plays, sleep(5000)]);
+  // Prime the bet baseline from the first box-score pull, so a leg that was
+  // already at 26 yards when the page opened does not announce itself as a
+  // 26-yard gain.
+  await Promise.allSettled([plays, pollBoxscores()]);
+  if (!switching) {                         // else goToWeek() does this when it is done
+    bets.resetAlertBaseline();
+    state.primed = true;
+  }
+  pollers.plays.start({ wait: true });
+  pollers.boxscores.start({ wait: true });
+}
+
 async function boot() {
   loadSettings();
   applyLook();
@@ -1020,34 +1084,14 @@ async function boot() {
   rail.render();            // renders its own skeleton while empty
   panel.render();
 
-  // Ingest the existing backlog with alerts suppressed, then go live.
-  try {
-    await pollScoreboard();
-    await pollPlays();
-  } catch (err) {
-    console.error('[boot] initial load failed', err);
-  }
-  feed.rebuild();
-  renderWeekNav();
-
-  // Prime the bet baseline from the first box-score pull, so a leg that was
-  // already at 26 yards when the page opened does not announce itself as a
-  // 26-yard gain.
-  try {
-    await pollBoxscores();
-  } catch (err) {
-    console.warn('[boot] first box score pull failed', err);
-  }
-  bets.resetAlertBaseline();
-  state.primed = true;
-
+  // The scoreboard first, then your lineup and the feed side by side. The lineup
+  // used to wait for every live game's plays and box score: 5 to 18 seconds on a
+  // phone line with ten games on, 34 with one game that did not answer.
   pollers.scoreboard.start();
-  pollers.plays.start();
-  pollers.matchups.start();
-  pollers.boxscores.start();
-
+  feedIn = firstBoard.then(loadBacklog);
   initSleeper();
-  initBridge();
+  // The bridge only badges plays, and on a first visit it is a big download.
+  Promise.race([feedIn, firstBoard.then(() => sleep(10000))]).then(initBridge);
   initPush();
 
   // console access, and the hook the layout is checked through
