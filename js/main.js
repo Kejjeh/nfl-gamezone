@@ -892,7 +892,8 @@ function wireSettings() {
     // After the repaint, which clears the message: say why it did not take.
     const msg = document.getElementById('push-msg');
     // Blocked notifications keep the repaint's text: it says where to unblock.
-    if (failed && msg && Notification?.permission !== 'denied') { msg.textContent = failed; msg.hidden = false; }
+    const blocked = typeof Notification !== 'undefined' && Notification.permission === 'denied';
+    if (failed && msg && !blocked) { msg.textContent = failed; msg.hidden = false; }
   });
 
   $('#btn-settings').addEventListener('click', () => {

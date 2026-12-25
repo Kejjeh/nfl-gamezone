@@ -147,7 +147,8 @@ curl https://gamezone-push.<your-subdomain>.workers.dev/health
 `"configured":true,"missing":[]` means every secret and the KV binding are
 in place. Anything listed in `missing` is a step that did not take - the Worker
 will still answer and still run its cron, it just will not get a push
-accepted. The same reply carries `"swing"`: the thresholds in force
+accepted. `SIGNUP_CODE` is the exception: without it, signed-up devices still
+get their alerts, and only new ones are refused. The same reply carries `"swing"`: the thresholds in force
 (`{"on":true,"lowPct":30,"highPct":70,"movePct":20,"cooldownMin":3}`), or
 `{"on":false,"invalid":[...]}` naming a `SWING_*` value in `wrangler.toml`
 that could not be read. And `"lock"`: the lineup-lock lead time in force,
