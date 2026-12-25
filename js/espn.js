@@ -382,6 +382,10 @@ function twoPointConversions(d) {
 // cannot be mislabelled), and what KIND of score it was comes from either
 // description.
 const DEF_TD_TYPE = /\b(?:interception\s+return\s+touchdown|fumble\s+return\s+touchdown|sack\s+opp\s+fumble\s+recovery)\b/i;
+// A special-teams touchdown, Sleeper's `def_st_td`: a kick returned, or a
+// blocked one carried in. ESPN types all of them plainly - 9 of 9 on weeks
+// 1-15 of 2026, no false match (tools/forced-fumbles-test.mjs).
+const ST_TD_TYPE = /^\s*(?:(?:kickoff|punt)\s+return|blocked\s+(?:punt|field\s*goal))\s+touchdown\s*$/i;
 const DEF_TD_PLAY = /\b(?:interception|fumble)\s+return\b|\bfumble\s+recovery\s+in\s+end\s+zone\b/i;
 
 // Deliberately NOT matched by either: a kickoff, punt or blocked-punt return
@@ -443,8 +447,9 @@ export function liveText(x) {
   return m ? x.slice(m.index + m[0].length) : String(x || '');
 }
 
-// Every fumble recovery in one play's text that belongs to a defence, as a
-// list of team ids.
+// Every fumble in one play's text: `recovered`, the team ids of the
+// recoveries that belong to a defence, and `forced`, one
+// `{ by, turnover }` for each fumble whose text names the man who forced it.
 //
 // A play is a sequence of events and the ball can change hands several times
 // within it, so neither the play's type nor its end possession can stand in for
@@ -452,9 +457,16 @@ export function liveText(x) {
 // snap; a punt, a kickoff and an interception each hand it over, a FUMBLES or
 // MUFFS records who dropped it, and a recovery credits the recovering side only
 // when that side is not the side that fumbled.
-export function recoveriesIn(live, startTeamId, ids, teamForCode) {
+//
+// "FUMBLES (B.Okereke)" names who forced it; "FUMBLES, and recovers" and
+// "FUMBLES (Aborted)" were forced by nobody. It is credited to the side not
+// holding the ball. `turnover` marks a ball its new owner had only just taken
+// away and then lost, so the man who forced it was on OFFENCE at the snap:
+// Sleeper books that as `ff_misc` and the defence's `ff` does not move.
+export function fumblesIn(live, startTeamId, ids, teamForCode) {
   const other = (id) => ids.find((x) => x !== id);
-  const out = [];
+  const recovered = [];
+  const forced = [];
   let holder = startTeamId;
   let fumbler = null;
 
@@ -462,7 +474,15 @@ export function recoveriesIn(live, startTeamId, ids, teamForCode) {
   for (const m of String(live || '').matchAll(EVENTS)) {
     const tok = m[1];
     if (/^(?:punts?|kicks|INTERCEPTED)/i.test(tok)) { holder = other(holder) || holder; continue; }
-    if (/^(?:FUMBLES|MUFFS)$/i.test(tok)) { fumbler = holder; continue; }
+    if (/^(?:FUMBLES|MUFFS)$/i.test(tok)) {
+      fumbler = holder;
+      const who = /^\s*\(([^)]+)\)/.exec(String(live).slice(m.index + tok.length))?.[1];
+      const by = other(holder);
+      if (/^FUMBLES$/i.test(tok) && who && !/^\s*aborted\s*$/i.test(who) && by) {
+        forced.push({ by, turnover: holder !== startTeamId });
+      }
+      continue;
+    }
     // `holder` is already the fumbler here - FUMBLES sets it from holder and
     // nothing between the two can change hands - so only the reset matters.
     if (/^and recovers/i.test(tok)) { fumbler = null; continue; }
@@ -471,11 +491,11 @@ export function recoveriesIn(live, startTeamId, ids, teamForCode) {
     // An unknown code cannot be credited to anybody. It is left out rather
     // than guessed at, and the harnesses compare counts against Sleeper.
     if (!by) { fumbler = null; continue; }
-    if (fumbler && by !== fumbler) out.push(by);
+    if (fumbler && by !== fumbler) recovered.push(by);
     holder = by;
     fumbler = null;
   }
-  return out;
+  return { recovered, forced };
 }
 
 // The missing-play-by-play warning is worth seeing once, not once per game
@@ -511,6 +531,7 @@ export function teamDefence(d) {
   // is in any stat group, so this list is the only source for both.
   const safeties = new Map();
   const textDefTds = new Map();
+  const stTds = new Map();
   let prevAway = 0, prevHome = 0;
   for (const p of Array.isArray(d?.scoringPlays) ? d.scoringPlays : []) {
     const tid = String(p?.team?.id ?? '');
@@ -537,6 +558,8 @@ export function teamDefence(d) {
     }
     if (isTouchdown && (DEF_TD_TYPE.test(type) || DEF_TD_PLAY.test(play))) {
       textDefTds.set(tid, (textDefTds.get(tid) || 0) + 1);
+    } else if (isTouchdown && ST_TD_TYPE.test(type)) {
+      stTds.set(tid, (stTds.get(tid) || 0) + 1);
     }
   }
 
@@ -632,6 +655,13 @@ export function teamDefence(d) {
   // team-side in weeks 1-12 keeps special-teams recoveries out of `fum_rec`,
   // so counting the muff here would cost more than it fixed. Left alone
   // deliberately; it reads 1 low for Chicago in week 1 and nowhere else.
+  //
+  // FORCED FUMBLES (`ff`), and the special-teams pair (`def_st_ff`,
+  // `def_st_fum_rec`). Measured on the 448 settled team-sides of weeks 1-15 of
+  // 2026: `ff` 439, `def_st_ff` 446, `def_st_fum_rec` 447. Every one of the
+  // misses reads LOW and is a fumble Sleeper credits that ESPN's text gives no
+  // forcer for (or no fumble at all) - there is nothing here to read it from.
+  // tools/forced-fumbles-test.mjs holds all 448 and names each miss.
   const drives = d?.drives;
   const plays = [];
   for (const dr of Array.isArray(drives?.previous) ? drives.previous : []) {
@@ -651,6 +681,10 @@ export function teamDefence(d) {
 
   const fumRecBy = new Map();
   const blkKickBy = new Map();
+  const ffBy = new Map();
+  const stFfBy = new Map();
+  const stFumRecBy = new Map();
+  const bump = (map, id) => map.set(id, (map.get(id) || 0) + 1);
   for (const p of plays) {
     const tt = p?.type?.text || '';
     const from = String(p?.start?.team?.id ?? '');
@@ -661,11 +695,15 @@ export function teamDefence(d) {
       if (by) blkKickBy.set(by, (blkKickBy.get(by) || 0) + 1);
     }
 
-    if (ST_PLAY_TEXT.test(tt)) continue;          // Sleeper: `def_st_fum_rec`
     if (NO_PLAY.test(live)) continue;             // a penalty wiped the play out
-    if (KICK_OPENS_PLAY.test(live)) continue;     // a kick ESPN typed by its result
-    for (const by of recoveriesIn(live, from, ids, teamForCode)) {
-      fumRecBy.set(by, (fumRecBy.get(by) || 0) + 1);
+    // A kick, by its type or by a text that opens with one (ESPN types some
+    // kicks by their result). Sleeper books these under its `def_st_` keys.
+    const kick = ST_PLAY_TEXT.test(tt) || KICK_OPENS_PLAY.test(live);
+    const { recovered, forced } = fumblesIn(live, from, ids, teamForCode);
+    for (const by of recovered) bump(kick ? stFumRecBy : fumRecBy, by);
+    for (const f of forced) {
+      if (kick) bump(stFfBy, f.by);
+      else if (!f.turnover) bump(ffBy, f.by);
     }
   }
 
@@ -677,7 +715,7 @@ export function teamDefence(d) {
   if (!havePlays && ids.length && !warnedNoPlays) {
     warnedNoPlays = true;                    // once a session: a full slate would log 16 of these
     console.warn('[espn] summary carries no play-by-play:'
-      + ' fumble recoveries and blocked kicks unknown for this game');
+      + ' fumbles and blocked kicks unknown for this game');
   }
 
   // A recovery is credited by the team code in the play text, so without both
@@ -726,8 +764,14 @@ export function teamDefence(d) {
       sacks: num(opp.sacksYardsLost),
       ints: acc.ints,
       fumRec: havePlays && haveCodes ? (fumRecBy.get(tid) || 0) : null,
+      // Who holds the ball is followed through the recovering team's code, so
+      // these need the codes for the same reason `fumRec` does.
+      ff: havePlays && haveCodes ? (ffBy.get(tid) || 0) : null,
+      stFf: havePlays && haveCodes ? (stFfBy.get(tid) || 0) : null,
+      stFumRec: havePlays && haveCodes ? (stFumRecBy.get(tid) || 0) : null,
       blkKick: havePlays ? (blkKickBy.get(tid) || 0) : null,
       defTd: defTdOf(tid),
+      stTd: stTds.get(tid) || 0,
       safeties: safeties.get(tid) || 0,
       ptsAllowed: conceded,
       ydsAllowed: num(opp.totalYards),

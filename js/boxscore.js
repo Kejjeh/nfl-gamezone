@@ -316,7 +316,9 @@ export function summaryLine(r) {
     if (d.sacks) parts.push(`${d.sacks} sack${d.sacks === 1 ? '' : 's'}`);
     if (d.ints) parts.push(`${d.ints} INT`);
     if (d.fumRec) parts.push(`${d.fumRec} FR`);
+    if (d.ff) parts.push(`${d.ff} FF`);
     if (d.defTd) parts.push(`${d.defTd} TD`);
+    if (d.stTd) parts.push(`${d.stTd} ST TD`);
     if (d.safeties) parts.push(`${d.safeties} safety`);
     if (d.ptsAllowed != null) parts.push(`${d.ptsAllowed} allowed`);
     return parts.join(' · ') || '—';

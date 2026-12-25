@@ -146,9 +146,9 @@ const normName = (s) => String(s || '')
 // team line is still the better source by a wide margin - 347 of 348 against
 // the player sum's 342 - so it stays.
 //
-// What is still uncounted is the special-teams side of the DEF slot, which
-// full-PPR defaults do not score; defenseGaps() names those keys for a league
-// that does.
+// Forced fumbles (`ff`) and the special-teams side of the slot (`def_st_ff`,
+// `def_st_fum_rec`, `def_st_td`) are scored too, for a league that sets them;
+// the defaults do not. defenseGaps() names what is still off.
 export function defensePoints(def, r = rules()) {
   if (!def) return { pts: 0 };
 
@@ -182,6 +182,10 @@ export function defensePoints(def, r = rules()) {
   const fumRec = num(def.fumRec);
   const blkKick = num(def.blkKick);
   const defTd = num(def.defTd);
+  const ff = num(def.ff);
+  const stFf = num(def.stFf);
+  const stFumRec = num(def.stFumRec);
+  const stTd = num(def.stTd);
   const safeties = num(def.safeties);
 
   const pts = sacks * (r.sack || 0)
@@ -190,40 +194,42 @@ export function defensePoints(def, r = rules()) {
     + blkKick * (r.blk_kick || 0)
     + defTd * (r.def_td || 0)
     + safeties * (r.safe || 0)
+    + ff * (r.ff || 0)
+    + stFf * (r.def_st_ff || 0)
+    + stFumRec * (r.def_st_fum_rec || 0)
+    + stTd * (r.def_st_td || 0)
     + bucket(def.ptsAllowed)
     + yardBucket(num(def.ydsAllowed));
 
-  // `fumRec` and `blkKick` are passed through rather than coerced: both come
-  // only from the play-by-play, and `teamDefence()` reads them as null when the
+  // The fumble counts and `blkKick` are passed through rather than coerced:
+  // they come only from the play-by-play, and `teamDefence()` reads them as null when the
   // payload carries none. A null that arrived here as 0 would be a plausible
   // count nobody could spot, so it stays null for the harnesses to catch.
   return {
-    pts, sacks, ints, defTd, safeties,
+    pts, sacks, ints, defTd, safeties, stTd,
     fumRec: def.fumRec == null ? null : fumRec,
     blkKick: def.blkKick == null ? null : blkKick,
+    ff: def.ff == null ? null : ff,
+    stFf: def.stFf == null ? null : stFf,
+    stFumRec: def.stFumRec == null ? null : stFumRec,
     ptsAllowed: def.ptsAllowed, ydsAllowed: num(def.ydsAllowed),
   };
 }
 
-// What this league scores on a DEF but nothing here counts, phrased for the
-// Leaders board so it says so rather than quietly reading off. Only the keys
-// this league actually sets are listed, so a league on the full-PPR defaults
-// gets no note at all - they score none of these.
+// Where a DEF's points can still differ from Sleeper's in this league, phrased
+// for the Leaders board so it says so rather than quietly reading off. Only the
+// keys this league actually sets are listed, so a league on the full-PPR
+// defaults gets no note at all - they score none of these.
 //
-// Blocked kicks and special-teams fumble recoveries used to be on this list.
-// Both are now counted off the play-by-play; what remains is the rest of the
-// special-teams side of the DEF slot, which no source here reads.
-const DEF_UNCOUNTED = {
-  def_st_fum_rec: 'a fumble recovered on special teams',
-  def_st_td: 'a special-teams touchdown',
-  def_st_ff: 'a fumble forced on special teams',
-  blk_kick_ret_td: 'a blocked kick returned for a touchdown',
+// `ff` is counted (see teamDefence()) but reads one low about once in fifty
+// team-games, because ESPN's text names no forcer; it is said, not hidden.
+const DEF_GAPS = {
+  ff: 'a forced fumble ESPN\'s play text credits to nobody is missed',
+  blk_kick_ret_td: 'a blocked kick returned for a touchdown is not counted',
 };
 
 export function defenseGaps(r = rules()) {
-  return Object.entries(DEF_UNCOUNTED)
-    .filter(([k]) => r[k])
-    .map(([, label]) => `${label} is not counted`);
+  return Object.entries(DEF_GAPS).filter(([k]) => r[k]).map(([, label]) => label);
 }
 
 export function fgForRow(row, teamFgMade, kickingRowCount = 1) {

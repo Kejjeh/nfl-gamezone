@@ -2,7 +2,7 @@ name: tmp-measure
 on:
   push:
     branches: [claude/project-thread-bikr09]
-    paths: [tools/tmp-measure.mjs]
+    paths: [tools/forced-fumbles-fixtures-gen.mjs]
 permissions:
   contents: read
 jobs:
@@ -13,4 +13,4 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: "24" }
-      - run: node tools/tmp-measure.mjs
+      - run: node tools/forced-fumbles-fixtures-gen.mjs 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 --out /tmp/f.mjs && sha256sum /tmp/f.mjs && gzip -9c /tmp/f.mjs | base64 -w 4000 | sed "s/^/@@/"
