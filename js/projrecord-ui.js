@@ -13,7 +13,12 @@ import * as pa from './projacc.js';
 import { projectionsFor } from './projacc-view.js';
 import { records, describe, short, flagWord, explain, RECORD_RULE } from './projrecord.js';
 
-const st = { key: null, loading: false, map: null, weeks: [], withheld: [], failed: [] };
+const st = { key: null, loading: false, at: 0, map: null, weeks: [], withheld: [], failed: [] };
+// A week whose projections did not load is asked for again after this long,
+// at the next render. The weeks that did load are kept in `got`, so a retry
+// costs one request per missing week even when localStorage is full.
+const RETRY = 10 * 60 * 1000;
+const got = new Map();          // `${rulesTag}:${week}` -> proj
 const listeners = new Set();
 
 export function onLoaded(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -24,7 +29,8 @@ function finishedWeeks() {
 }
 
 // Safe to call on every render: it starts a load only when the season, the
-// rules or the finished weeks have moved since the last one.
+// rules or the finished weeks have moved since the last one, or a week failed
+// and its retry is due.
 export function ensure() {
   const s = state.season;
   if (!s.loaded || s.rulesTag !== season.rulesTag()) return;
@@ -32,22 +38,26 @@ export function ensure() {
   if (!weeks.length) return;
   const tag = season.rulesTag();
   const key = `${tag}:${weeks.join(',')}`;
-  if (st.key === key) return;
+  const retry = st.failed.length > 0 && Date.now() - st.at >= RETRY;
+  if (st.key === key && (st.loading || !retry)) return;
   st.key = key;
   st.loading = true;
-  load(key, weeks).finally(() => {
+  load(key, tag, weeks).finally(() => {
     if (st.key !== key) return;
     st.loading = false;
+    st.at = Date.now();
     for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } }
   });
 }
 
-async function load(key, weeks) {
+async function load(key, tag, weeks) {
   const input = [];
   const failed = [];
   for (const w of weeks) {
     try {
-      const { proj } = await projectionsFor(w);
+      const id = `${tag}:${w}`;
+      if (!got.has(id)) got.set(id, (await projectionsFor(w)).proj);
+      const proj = got.get(id);
       input.push({ week: w, proj, actual: state.season.weeks.get(w) || null });
     } catch (e) {
       console.warn(`[projrecord] week ${w} projections failed`, e);

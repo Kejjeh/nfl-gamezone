@@ -18,8 +18,8 @@ Lines marked **(inferred)** were read from the code, not from anything Josh wrot
 
 - One pane at a time, from the bottom bar: Games, Feed, Stats.
 - Move a control for the small screen; never drop it.
-- Anything tappable is at least 38 px. Text inputs are 16 px so Safari doesn't zoom.
-- The phone breakpoint is written in `app.css` and `js/main.js`. Keep the two identical.
+- Chips, filter buttons and tabs are at least 38 px high; aim for that in anything new. The week picker and its arrows are 30 px to fit the header. Text inputs are 16 px so Safari doesn't zoom.
+- The phone breakpoint is written twice in `app.css` and once in `js/main.js`; keep all three identical. `app-v2.css` holds its exact opposite for the desktop layout and its upright half for the phone, so change those with it.
 
 ## Always
 

@@ -667,8 +667,10 @@ listed under the Playoffs tab, and a result that changed is called out.
 Snapshots are kept as `muSnap:<season>:<league>:<week>` for 30 days. A
 desktop notification goes out when your team or your opponent moved, or any
 result flipped. The first read of a week is the baseline. A null score is
-skipped, never 0. A failed read changes nothing and is retried after the
-hour. Sleeper's points are truth: nothing is recomputed.
+skipped, never 0, and that team keeps the score it had, so the correction is
+still found when its score comes back. Each week is logged as soon as it is
+read: a failed read of one week costs the other nothing, and is retried at the
+next league poll (`tools/corrections-ui-test.mjs`). Sleeper's points are truth: nothing is recomputed.
 
 ### Tests
 
