@@ -117,7 +117,7 @@ export function foldLine(line) {
 export function buildICS({ events, now, leadMin, leagueId, rosterId, week, noGame = [], unplaced = [] }) {
   const stamp = icsTime(now);
   const notes = [
-    week ? `Your starters' kickoffs, ${week.type === 'post' ? 'playoff ' : ''}week ${week.week} of ${week.season}.` : 'No NFL week on the scoreboard.',
+    week ? `Your starters' kickoffs, week ${week.week} of ${week.season}.` : 'No regular-season week on the scoreboard.',
     noGame.length ? `No game this week: ${noGame.join(', ')}.` : '',
     unplaced.length ? `Could not place: ${unplaced.join(', ')}.` : '',
   ].filter(Boolean).join(' ');

@@ -148,6 +148,18 @@ that could not be read. And `"lock"`: the lineup-lock lead time in force,
 `failed` with the reason, and since when) - and `lastScoreboardFailure`, the
 most recent time ESPN's scoreboard would not load.
 
+## In the NFL postseason
+
+The swing alert, the lineup-lock reminder and the calendar feed work in the
+regular season only. ESPN numbers the postseason from week 1 again, while
+Sleeper's `/matchups/<n>` counts the league's own weeks, so reading one as the
+other took wild-card weekend for fantasy week 1 and warned about September's
+lineup. Outside the regular season all three fetch nothing: no reminder is due,
+`/health` says `no regular-season week on the scoreboard` for the swing alert,
+and the calendar answers a valid feed with no games in it. Bet-leg alerts are
+about NFL games, not a fantasy week, and keep working.
+`tools/postseason-test.mjs` pins it.
+
 ## Matchup swing alerts
 
 Besides bet legs, the Worker pushes when your live chance of winning your

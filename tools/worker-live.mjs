@@ -23,6 +23,12 @@ const mod = await import(BUNDLE
   : '../worker/src/index.js');
 const worker = mod.default;
 const { tick, normalizeGames } = mod;
+// Kickoffs for the stubbed games that are not about the lineup reminder. Never
+// `new Date()` at fetch time: tick() reads the clock first, so whenever a
+// millisecond passed in between the game kicked off in the future, a lineup
+// window was due, and the KV and projection counts below failed at random.
+const KICKED_OFF = new Date(Date.now() - 2 * 3600e3).toISOString();
+const HOURS_AWAY = new Date(Date.now() + 6 * 3600e3).toISOString();
 // The weekly recap looks on Tuesday and Wednesday every 30 minutes; a test
 // that asserts a quiet tick costs no KV must not run on one of those minutes.
 const { recapSlot } = await import('../js/recapweek.js');
@@ -341,7 +347,8 @@ if (target) {
 
   const scoreboard = (state) => ({
     events: [{
-      id: '401999', date: new Date().toISOString(), status: { type: { state } },
+      // Kicked off hours ago, never "now": see KICKED_OFF.
+      id: '401999', date: KICKED_OFF, status: { type: { state } },
       competitions: [{ competitors: [
         { homeAway: 'home', team: { abbreviation: 'KC' }, score: '7' },
         { homeAway: 'away', team: { abbreviation: 'BUF' }, score: '3' },
@@ -638,7 +645,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
       return new Response(JSON.stringify({
         week: { number: 13 }, season: { year: 2026, type: 2 },
         events: [{
-          id: '401999', date: new Date().toISOString(),
+          id: '401999', date: KICKED_OFF,
           status: { type: { state: world.state }, period: world.period, displayClock: world.clock },
           competitions: [{ competitors: [
             { homeAway: 'home', team: { abbreviation: 'KC' }, score: '7' },
@@ -646,7 +653,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
           ] }],
         }, {
           // Sleeper's WAS is ESPN's WSH; not kicked off yet.
-          id: '401998', date: new Date().toISOString(),
+          id: '401998', date: HOURS_AWAY,
           status: { type: { state: 'pre' }, period: 0, displayClock: '0:00' },
           competitions: [{ competitors: [
             { homeAway: 'home', team: { abbreviation: 'WSH' }, score: '0' },

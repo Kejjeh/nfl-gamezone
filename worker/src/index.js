@@ -418,7 +418,7 @@ export async function tick(env, at = null) {
   // Is a lineup-lock reminder due? Decided from the scoreboard alone, so a
   // quiet minute still costs no KV.
   const lk = lockConfig(env);
-  const lockWin = lk.cfg ? dueWindow(kickoffWindows(games), now, lk.cfg.leadMin) : null;
+  const lockWin = lk.cfg && !outOfSeason(scoreboard) ? dueWindow(kickoffWindows(games), now, lk.cfg.leadMin) : null;
   // Is this a minute to look for a newly booked week? Clock alone, no KV.
   const recapNow = recapSlot(now);
   // gridiron's alert ledger, every ALERTS_EVERY_MIN minutes (clock first, so
@@ -699,15 +699,24 @@ function matchupRef(m) {
   return { leagueId, rosterId };
 }
 
-// The NFL week and season the scoreboard is showing - the week whose games
-// are live, which is the one a swing is about. Sleeper's own state.week is the
+// The fantasy week the scoreboard is showing - the week whose games are live,
+// which is the one a swing is about. Sleeper's own state.week is the
 // transaction week and has already rolled over by Tuesday.
+//
+// Regular season only. ESPN numbers the postseason from 1 again, and Sleeper's
+// /matchups/<n> counts the league's own weeks, so wild-card weekend read as
+// "week 1" fetched September's lineups and warned about them.
 export function weekOf(sb) {
   const week = Number(sb?.week?.number);
   const season = Number(sb?.season?.year);
-  const type = { 2: 'regular', 3: 'post' }[Number(sb?.season?.type)] || null;
-  return Number.isInteger(week) && Number.isInteger(season) && type ? { week, season, type } : null;
+  return Number.isInteger(week) && Number.isInteger(season) && Number(sb?.season?.type) === 2
+    ? { week, season, type: 'regular' } : null;
 }
+const NO_WEEK = 'no regular-season week on the scoreboard';
+
+// ESPN says outright that this is the pre-, post- or off-season. Not the same
+// as a scoreboard whose week cannot be read, which is a failed lineup check.
+const outOfSeason = (sb) => [1, 3, 4].includes(Number(sb?.season?.type));
 
 // Projections move slowly (inactives land about 90 minutes before kickoff),
 // so they are refetched at most every ten minutes - the page's cadence - and
@@ -782,7 +791,7 @@ async function swingTick(env, all, games, wk, now, betPushes = new Set()) {
   if (!linked.length) return [];
   const sw = swingConfig(env);
   if (!sw.cfg) return [{ off: sw.invalid }];
-  if (!wk) return [{ skipped: 'no regular-season or playoff week on the scoreboard' }];
+  if (!wk) return [{ skipped: NO_WEEK }];
 
   const leagues = [...new Set(linked.map(([, r]) => r.matchup.leagueId))].slice(0, MAX_LEAGUES);
   const cache = new Map();
@@ -918,7 +927,7 @@ async function lockTick(env, all, games, wk, win, now, betPushes = new Set()) {
   if (!wk) {
     return {
       window: win.key,
-      status: { window: win.key, outcome: 'failed', detail: 'no regular-season or playoff week on the scoreboard' },
+      status: { window: win.key, outcome: 'failed', detail: NO_WEEK },
     };
   }
 
@@ -1135,7 +1144,7 @@ async function testLineup(env, rec) {
   try {
     const sb = await fetchJSON(`${ESPN}/scoreboard`);
     const wk = weekOf(sb);
-    if (!wk) return { linked: true, text: 'check skipped, no regular-season or playoff week on the scoreboard.' };
+    if (!wk) return { linked: true, text: `check skipped, ${NO_WEEK}.` };
     const games = normalizeGames(sb);
     const list = await fetchJSON(`${SLEEPER_API}/league/${rec.matchup.leagueId}/matchups/${wk.week}`);
     const { mine } = pairFor(list, rec.matchup.rosterId);
@@ -1191,7 +1200,7 @@ async function testForecast(env, rec) {
   try {
     const sb = await fetchJSON(`${ESPN}/scoreboard`);
     const wk = weekOf(sb);
-    if (!wk) return { linked: true, reason: 'no regular-season or playoff week on the scoreboard' };
+    if (!wk) return { linked: true, reason: NO_WEEK };
     const scratch = { ...rec, matchup: { ...rec.matchup } };
     const { mine, theirs } = await leagueWeek(scratch, wk, new Map());
     const rows = await projectionsFor(env, wk, new Set(startersOf(mine, theirs)), Date.now(),
