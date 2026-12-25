@@ -2204,8 +2204,16 @@ settlement is written onto the record and read back from there. The rules:
   a wrong freeze is permanent — so it waits for the whistle.
 - **One dead leg in a finished game freezes the whole bet**, whatever the other
   legs say, because a parlay cannot recover. A *win* needs every game home.
-- **An unmatched leg never freezes.** With no game there is nothing to be sure
-  about.
+- **An unmatched leg never freezes.** With no player or no game there is
+  nothing to be sure about. That holds when the slip's team hint finds a game:
+  the leg used to read the unmatched name as 0 and freeze as a loss.
+- **A player leg waits for the final box score, not just the whistle.** The
+  scoreboard is read every 6 s and the box score every 30, so for up to half a
+  minute a finished game sits beside its last live numbers, and a render in
+  that gap froze a last-drive catch out of the bet for good. A leg is final
+  only when its box score was asked for after the game ended (`box.final`);
+  until then it reads as still open, and the page keeps asking until one read
+  succeeds.
 - A frozen bet is dropped from the athletes the poller watches: it has nothing
   left to learn.
 
@@ -2219,6 +2227,18 @@ never disagree about it, and 25 of the suite's cases cover it.
 Bet alerts ride the box-score poll, since that is where the numbers move. A leg
 hitting or busting chimes and notifies; a leg crossing 90% of its line notifies
 once, not on every carry. A six-leg parlay ticking at once is one buzz, not six.
+
+**A box score that was not read is never a 0.** The Worker reads summaries only
+for the games it needs, so when a game ended while others were live, its
+players had no stats, read as 0, and a leg that had already hit was pushed as
+"Bet leg busted · 0 / 49.5 yds". A summary that failed for one minute did the
+same more quietly: the leg fell to 0, then "hit" again. Now a leg with no box
+score behind it keeps its last number and says nothing, and each finished game
+a player leg depends on is read once more after the whistle, so a line cleared
+on the last drive is still announced. One gap is left as it was: a tick with no
+game live reads nothing, so the last game of a slate gets its final read on
+the next live tick. `tools/bets-final-test.mjs` pins all of this, on the page's
+code and the Worker's.
 
 Adding a bet mid-game never announces the yards that player already had — the
 baseline is taken when the bet appears, not from zero.

@@ -22,7 +22,12 @@ const SKILL = [
 export async function refresh(eventIds) {
   for (const id of eventIds) {
     try {
+      // Whether the game was already over when this was asked for. Only then
+      // is it the final box score: main.js refetches a finished game until it
+      // has one, and a bet settles on nothing else.
+      const final = state.games.get(String(id))?.state === 'post';
       const box = await espn.fetchSummary(id);
+      box.final = final;
       state.boxscores.set(String(id), box);
     } catch (err) {
       console.warn('[boxscore] failed', id, err);

@@ -175,16 +175,15 @@ async function pollLeague() {
 }
 
 // Box scores are ~19 KB gzipped per game. Live games refresh on a slower
-// cadence than plays; finished games are pulled once and then left alone,
-// since their stats will never change again.
-const boxDone = new Set();
-
+// cadence than plays; a finished game is pulled until one read that started
+// after the whistle has succeeded (`box.final`, boxscore.js), then left alone.
+// It used to be marked done before the fetch, so one failure left the last
+// live box score standing as the final one.
 async function pollBoxscores() {
   const live = liveGames().map((g) => g.id);
   const finishedOnce = [...state.games.values()]
-    .filter((g) => g.state === 'post' && !boxDone.has(g.id))
+    .filter((g) => g.state === 'post' && !state.boxscores.get(g.id)?.final)
     .map((g) => g.id);
-  for (const id of finishedOnce) boxDone.add(id);
 
   const targets = [...live, ...finishedOnce];
   if (!targets.length) return;
@@ -320,7 +319,6 @@ async function goToWeek(week) {
   for (const m of [state.games, state.plays, state.playsMeta, state.boxscores,
     state.playerStats, state.winProb, state.drives, state.redZone]) m.clear();
   fullyLoaded.clear();
-  boxDone.clear();
   state.filters.gameId = null;
   feed.clearAway();
 

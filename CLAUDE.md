@@ -16,6 +16,7 @@ Read the relevant README section before changing the behaviour it describes.
 python -m http.server 8765              # serve; open http://localhost:8765 (file:// does NOT work: ES modules)
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 102 passed, 0 failed
+node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 27 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 184 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
@@ -308,6 +309,11 @@ npm test                                        # the same, then tools/worker-li
   game is gone, every leg reads `unknown` and a won bet reads `open` forever.
   `freezable()`/`snapshot()` in `bets-core.js` write it; do not add a code path
   that recomputes a bet carrying `settled`.
+- **A player leg is final only on a box score asked for after the whistle**
+  (`box.final`, set in `boxscore.refresh()`; the Worker's `world.box`). The
+  scoreboard says `post` before the box score catches up, and a box score that
+  was not read is `null`, never 0: reading it as 0 pushed "busted" for legs
+  that had hit. Both callers pass `boxFor()` to `bets-core.js`; keep it.
 - **Win probability joins on the play's own id, and it is free.** It rides in the
   `summary` payload the box-score poll already fetches, and `winprobability[].playId`
   matches the play feed exactly - measured 2,604 of 2,604 on a full slate. Drives come
