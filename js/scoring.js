@@ -225,6 +225,7 @@ export function defensePoints(def, r = rules()) {
 // team-games, because ESPN's text names no forcer; it is said, not hidden.
 const DEF_GAPS = {
   ff: 'a forced fumble ESPN\'s play text credits to nobody is missed',
+  def_st_ff: 'so is one on special teams',
   blk_kick_ret_td: 'a blocked kick returned for a touchdown is not counted',
 };
 

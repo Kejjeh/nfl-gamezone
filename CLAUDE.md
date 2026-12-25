@@ -19,7 +19,7 @@ node tools/bets-test.mjs                        # bet settlement; offline. expec
 node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 27 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 184 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed
-node tools/forced-fumbles-test.mjs               # forced fumbles + special-teams defence counts, weeks 1-15 against Sleeper, misses pinned; offline. expect: 2247 passed, 0 failed
+node tools/forced-fumbles-test.mjs               # forced fumbles + special-teams defence counts, weeks 1-15 against Sleeper, misses pinned; offline. expect: 2248 passed, 0 failed
 node tools/forced-fumbles-fixtures-gen.mjs 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15   # rebuild those fixtures; settled weeks only; LIVE ESPN+Sleeper (free). expect: wrote ..., 224 games
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
 node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 294 passed, 0 failed

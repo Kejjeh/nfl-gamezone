@@ -113,7 +113,8 @@ eq(counts(synth('Rush', 'J.Doe to BBB 24 for 4 yards (B.Jones). FUMBLES (B.Jones
   eq([scored.ff, scored.stFf, scored.stFumRec], [null, null, null], 'no play-by-play: unknown, never 0');
 
   eq(defenseGaps(rules()), [], 'the defaults score none of it, so no note');
-  eq(defenseGaps(r).length, 1, 'a league that scores ff is told it can read low');
+  eq(defenseGaps(r).length, 2, 'a league that scores forced fumbles is told they can read low');
+  eq(defenseGaps({ ...rules(), def_st_td: 6, def_st_fum_rec: 1 }), [], 'and one that scores only what matches is told nothing');
 }
 
 console.log(`${passed} passed, ${failed} failed`);
