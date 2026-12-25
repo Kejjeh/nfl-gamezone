@@ -51,6 +51,7 @@ node tools/recapweek-test.mjs                   # weekly recap push: week logic 
 node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors, playoff-week grid; offline. expect: 36 passed, 0 failed
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
 node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed
+node tools/postseason-test.mjs                  # Worker in the NFL postseason: no reminder, swing or calendar off fantasy week 1; stubbed; offline. expect: 11 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/gridiron-test.mjs                    # Worker's gridiron build trigger (schedule, request, replies); offline. expect: 55 passed, 0 failed
 node tools/gridiron-alerts-test.mjs             # gridiron's alert ledger on web push: who counts, the mark, baseline, outage, /gridiron-alerts; offline. expect: 60 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/gridiron-feed-test.mjs               # gridiron's gamezone.json on the header button (what counts, stale, other week, refusals); offline. expect: 31 passed, 0 failed
@@ -746,6 +747,10 @@ npm test                                        # the same, then tools/worker-li
   push, not the last poll - that is what makes one swing one push. The Worker
   reads position, team and injury off Sleeper's projection rows, not the player
   dictionary; `worker-live.mjs` checks the live rows still carry them.
+- **The NFL postseason is no fantasy week.** ESPN numbers its rounds from 1
+  again and Sleeper's `/matchups/<n>` counts the league's weeks, so the
+  Worker's `weekOf()` answers null for any season type but 2 and nothing is
+  fetched. Never pair ESPN's `week.number` with Sleeper without its type.
 - **The lineup-lock reminder never sends an all-clear and never sends on a
   failed check.** `worker/src/lineup.js` decides; `lockTick()` in
   `worker/src/index.js` fetches. A device is marked done for a window only

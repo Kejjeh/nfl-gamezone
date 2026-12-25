@@ -340,7 +340,7 @@ ok('ICS: lock reminders off means no alarm', !noAlarm.includes('VALARM') && vali
 const empty = buildICS({ events: [], noGame: ['Bea Bye'], unplaced: ['ghost'], now: NOW, leadMin: 60, leagueId: '1234567', rosterId: 1, week: null });
 const ve = validateICS(empty);
 ok('ICS: no week is a valid, empty calendar that says why', ve.errs.length === 0 && ve.events.length === 0
-  && ve.unfolded.some((l) => /^X-WR-CALDESC:No NFL week/.test(l)), JSON.stringify(ve.errs));
+  && ve.unfolded.some((l) => /^X-WR-CALDESC:No regular-season week/.test(l)), JSON.stringify(ve.errs));
 ok('ICS: byes and unplaced starters are in the calendar description',
   ve.unfolded.some((l) => /No game this week: Bea Bye\..*Could not place: ghost\./.test(l)));
 
