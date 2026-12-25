@@ -18,6 +18,7 @@ check('settled: nothing', pointsNeeded({ ...r, settled: true }, mine, 'live'), n
 check('no forecast: nothing', pointsNeeded(null, mine, 'live'), null);
 check('the words', needText(pointsNeeded(r, mine, 'live')), 'Need 40.3 more to pass their projected 120.3 · 2 starters left project 33.4');
 check('ahead already', needText({ need: -3, target: 77, toCome: 10, left: 1 }), 'Already past their projected 77.0');
+check('exactly level is past, not 0.0 more', needText({ need: 0, target: 77, toCome: 10, left: 1 }), 'Already past their projected 77.0');
 check('nobody left', needText({ need: 5, target: 85, toCome: 0, left: 0 }), 'Need 5.0 more to pass their projected 85.0 · none of yours left to play');
 check('one left', needText({ need: 5, target: 85, toCome: 7, left: 1 }), 'Need 5.0 more to pass their projected 85.0 · 1 starter left projects 7.0');
 

@@ -57,9 +57,10 @@ export function describe(c, name) {
 }
 
 // What to do about it, only where it is plain: your starter ruled out with
-// his game still to come, or your bench player cleared.
-export function advice(c) {
-  if (c.side !== 'mine') return null;
+// his game still to come, or your bench player cleared. `started`: his game
+// has kicked off, so Sleeper has locked him and there is nothing to do.
+export function advice(c, started) {
+  if (c.side !== 'mine' || started) return null;
   if (c.starter && isOut(c.to) && !isOut(c.from)) return 'swap him out before his kickoff';
   if (!c.starter && isOut(c.from) && !isOut(c.to)) return 'he is available again';
   return null;

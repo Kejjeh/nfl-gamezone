@@ -49,6 +49,16 @@ const base = { lineup, slots, posFor: (p) => pos[p], kickoffOf: (p) => kick[p] ?
   const m = flexMoves({ lineup: ['q', 'r1', 'w1', 'f1'], slots: sf, posFor: (p) => pos[p], kickoffOf: (p) => kick[p], startedOf: () => false });
   check('a superflex counts as a FLEX (its RB swaps with the RB, not the WR)', m.map((x) => [x.flexLabel, x.late]), [['SUPER_FLEX', 'r1']]);
 }
+{
+  const k = { a: T1, b: T1, c: T4, d: SNF };
+  const run = (lineup, slots, kickoff = k) => flexMoves({ lineup, slots, posFor: () => 'RB', startedOf: () => false,
+    kickoffOf: (p) => kickoff[p] ?? null }).map((x) => [x.early, x.late]);
+  check('of two later players, the latest', run(['a', 'd', 'c'], ['FLEX', 'RB', 'RB']), [['a', 'd']]);
+  check('whichever slot he is in', run(['a', 'c', 'd'], ['FLEX', 'RB', 'RB']), [['a', 'd']]);
+  check('one later player is offered to one FLEX only', run(['a', 'b', 'd'], ['FLEX', 'FLEX', 'RB']), [['a', 'd']]);
+  check('never FLEX for FLEX', run(['a', 'd'], ['FLEX', 'WRRB_FLEX']), []);
+  check('exactly 30 minutes later counts as later', run(['a', 'c'], ['FLEX', 'RB'], { a: T1, c: T1 + H / 2 }), [['a', 'c']]);
+}
 check('mismatched slots: nothing', flexMoves({ ...base, slots: slots.slice(1) }), []);
 check('an empty FLEX is not moved', flexMoves({ ...base, lineup: lineup.map((p) => (p === 'f1' || p === 'f2' ? '0' : p)) }), []);
 

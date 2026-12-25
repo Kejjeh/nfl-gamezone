@@ -5,6 +5,7 @@
 import { state } from './state.js';
 import * as store from './store.js';
 import * as sleeper from './sleeper.js';
+import { gameForTeam } from './espn.js';
 import { notify } from './alerts.js';
 import { SEASON } from './config.js';
 import * as iw from './injurywatch.js';
@@ -47,10 +48,17 @@ export function check(week) {
   store.set(`injLog:${k}`, log, TTL);
   for (const c of [...changes].sort((a, b) => iw.weight(b) - iw.weight(a))) {
     if (iw.weight(c) < 1) continue;
-    const tip = iw.advice(c);
+    const tip = tipFor(c);
     notify('Injury tag changed', iw.describe(c, sleeper.playerName(c.pid)) + (tip ? ` - ${tip}` : ''));
   }
   return changes;
+}
+
+// The advice for one change as things stand now: a player ruled out during his
+// game was told "swap him out before his kickoff".
+export function tipFor(c) {
+  const g = gameForTeam(sleeper.playerTeam(c.pid));
+  return iw.advice(c, !!g && g.state !== 'pre');
 }
 
 // This week's changes, newest first, for the start/sit popover.

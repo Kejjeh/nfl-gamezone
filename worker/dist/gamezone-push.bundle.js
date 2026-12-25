@@ -233,14 +233,18 @@ function resolve(leg, current, game, def, final = game.state === 'post') {
 }
 
 function detailFor(state, need, current, line, unit, side, binary) {
-  if (state === 'hit' || state === 'won') return binary ? 'scored' : 'cleared';
-  if (state === 'busted') return 'already over the line';
-  if (state === 'lost') return binary ? 'did not score' : `finished ${fmt(need)} short`;
   if (state === 'push') return 'landed exactly on the line';
   if (side === 'under' || side === 'no') {
+    // An under loses by going over, so "finished 0 short" said nothing, and a
+    // "no touchdown" leg wins when he does not score.
+    if (state === 'busted') return binary ? 'already scored' : 'already over the line';
+    if (state === 'lost') return binary ? 'scored' : 'finished over the line';
+    if (state === 'won') return binary ? 'did not score' : 'stayed under the line';
     const room = Math.max(0, line - current);
     return binary ? 'no score yet' : `${fmt(room)} ${unit} of room left`;
   }
+  if (state === 'hit' || state === 'won') return binary ? 'scored' : 'cleared';
+  if (state === 'lost') return binary ? 'did not score' : `finished ${fmt(need)} short`;
   return binary ? 'no score yet' : `${fmt(need)} ${unit} to go`;
 }
 

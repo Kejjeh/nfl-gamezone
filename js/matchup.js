@@ -625,7 +625,7 @@ function tagChangesHtml() {
   const time = (t) => new Date(t).toLocaleTimeString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   return '<p class="ss-sub">Injury tags changed</p><ul class="ss-tags">'
     + log.map((c) => {
-      const tip = iw.advice(c);
+      const tip = injuryWatch.tipFor(c);
       return `<li class="${iw.weight(c) >= 2 ? 'ss-tag-hot' : ''}">${escapeHtml(iw.describe(c, sleeper.playerName(c.pid)))}`
         + `${tip ? ` <span class="ss-tag-tip">${escapeHtml(tip)}</span>` : ''}`
         + ` <span class="ss-tag-at">${escapeHtml(time(c.at))}</span></li>`;

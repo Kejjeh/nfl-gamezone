@@ -1,6 +1,8 @@
 // Tests for js/injurywatch.js: what counts as a tag change.
 //   node tools/injurywatch-test.mjs
 import * as iw from '../js/injurywatch.js';
+import { state } from '../js/state.js';
+import { tipFor } from '../js/injurywatch-ui.js';
 
 let pass = 0;
 const failures = [];
@@ -53,7 +55,21 @@ const watch = new Map([
   check('the words', iw.describe(c('mine', true, 'Questionable', 'Out'), 'J. Gibbs'), 'J. Gibbs (your starter): Questionable → Out');
   check('advice: swap a starter ruled out', iw.advice(c('mine', true, 'Questionable', 'Out')), 'swap him out before his kickoff');
   check('advice: a bench player cleared', iw.advice(c('mine', false, 'Out', null)), 'he is available again');
+  check('no advice once his game has kicked off', [
+    iw.advice(c('mine', true, 'Questionable', 'Out'), true), iw.advice(c('mine', false, 'Out', null), true)], [null, null]);
   check('no advice about their team', iw.advice(c('theirs', true, null, 'Out')), null);
+}
+
+// The page's half: whose game it is comes from the scoreboard.
+{
+  const c = { pid: '1', side: 'mine', starter: true, from: 'Questionable', to: 'Out' };
+  state.sleeper.players = { 1: ['Test Back', 'RB', 'KC'] };
+  const at = (s) => {
+    state.games = new Map([['g', { id: 'g', state: s, home: { abbr: 'KC' }, away: { abbr: 'DEN' } }]]);
+    return tipFor(c);
+  };
+  check('ruled out before his kickoff: swap him', at('pre'), 'swap him out before his kickoff');
+  check('ruled out during or after his game: nothing to do', [at('in'), at('post')], [null, null]);
 }
 
 console.log(`${pass} passed, ${failures.length} failed`);

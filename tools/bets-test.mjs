@@ -101,6 +101,13 @@ check('under, final, exceeded',
   B.legProgress(under, ctx(recYds(40), game('post'))).state, 'lost');
 check('under, final, stayed below',
   B.legProgress(under, ctx(recYds(26), game('post'))).state, 'won');
+// It read "finished 0 short" for an under that lost.
+check('under, in words: busted, lost, won',
+  [[40, 'in'], [40, 'post'], [26, 'post']].map(([y, s]) => B.legProgress(under, ctx(recYds(y), game(s))).detail),
+  ['already over the line', 'finished over the line', 'stayed under the line']);
+check('over, in words: cleared, won, lost',
+  [[40, 'in'], [40, 'post'], [26, 'post']].map(([y, s]) => B.legProgress(over, ctx(recYds(y), game(s))).detail),
+  ['cleared', 'cleared', 'finished 14 short']);
 
 /* ------------------------------------------------------- anytime touchdown */
 
@@ -111,6 +118,13 @@ check('anytime TD, scored, live',
   B.legProgress(atd, ctx({ receiving: { receivingTouchdowns: '1' } }, game('in'))).state, 'hit');
 check('anytime TD, none, final',
   B.legProgress(atd, ctx({ receiving: { receivingTouchdowns: '0' } }, game('post'))).state, 'lost');
+// Betting on no touchdown is the same leg the other way round.
+check('no TD, in words: busted, lost, won',
+  [['1', 'in'], ['1', 'post'], ['0', 'post']].map(([n, s]) => {
+    const p = B.legProgress({ ...atd, side: 'no' }, ctx({ receiving: { receivingTouchdowns: n } }, game(s)));
+    return [p.state, p.detail];
+  }),
+  [['busted', 'already scored'], ['lost', 'scored'], ['won', 'did not score']]);
 // A quarterback throwing a touchdown has not scored one.
 check('anytime TD ignores passing TDs',
   B.legProgress(atd, ctx({ passing: { passingTouchdowns: '3' } }, game('in'))).state, 'open');
