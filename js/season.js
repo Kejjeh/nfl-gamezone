@@ -177,14 +177,18 @@ export const usageKey = (week) => `wkuse:${SEASON}:${week}`;
 
 // Every completed week, newest first so the table fills in from the end the
 // user cares about. A week that does not load costs that week, not the view: it
-// is listed in `state.season.missing`, the table says so, and players.js asks
-// again. With no week at all there is no season to show, so that throws.
+// is listed in `state.season.missing` - or in `kept`, when an earlier copy is
+// still there to show - the table says so, and players.js asks again. A copy
+// read while its week was being played is `partial` until it is read again:
+// completedWeeks() leaves it out, or Sunday's half week would stand as final
+// on Tuesday. With no week at all there is no season to show, so that throws.
 export async function loadSeason(onWeek) {
-  const { display } = await nflWeeks();
+  const { week: nflWeek, display } = await nflWeeks();
   const tag = rulesTag();
   const weeks = new Map();
   const usage = new Map();
-  const missing = [];
+  const missing = [], kept = [];
+  const partial = new Set();
   // A reload that cannot get a week keeps the copy already on screen.
   const held = state.season.loaded && state.season.rulesTag === tag ? state.season : null;
 
@@ -199,6 +203,8 @@ export async function loadSeason(onWeek) {
       if (held?.weeks.has(w)) {
         weeks.set(w, held.weeks.get(w));
         if (held.usage.has(w)) usage.set(w, held.usage.get(w));
+        kept.unshift(w);
+        if (held.partial.has(w) || w >= held.nflWeek) partial.add(w);
       } else missing.unshift(w);
     }
   }
@@ -207,8 +213,10 @@ export async function loadSeason(onWeek) {
   state.season.weeks = weeks;
   state.season.usage = usage;
   state.season.through = display;
-  state.season.nflWeek = (await nflWeeks()).week;
+  state.season.nflWeek = nflWeek;     // as it stood when the files were asked for
   state.season.missing = missing;
+  state.season.kept = kept;
+  state.season.partial = partial;
   state.season.at = Date.now();
   state.season.rulesTag = tag;      // what these numbers were scored under
   state.season.loaded = true;
@@ -241,11 +249,12 @@ export function pruneCache(keepTag = null) {
 // which is the next week from Tuesday on and the current one while it is
 // being played, so everything before it is finished; `through` (display_week)
 // caps it because there are no scored stats past that. The bench and luck
-// tools read only these - a week in progress would read as a bad week.
-export function completedWeeks({ through, nflWeek, weeks }) {
+// tools read only these - a week in progress would read as a bad week, and so
+// would a `partial` copy of one that has ended since (loadSeason).
+export function completedWeeks({ through, nflWeek, weeks, partial }) {
   const last = Math.min(through || 0, (nflWeek || 1) - 1);
   const out = [];
-  for (let w = 1; w <= last; w += 1) if (!weeks || weeks.has(w)) out.push(w);
+  for (let w = 1; w <= last; w += 1) if ((!weeks || weeks.has(w)) && !partial?.has(w)) out.push(w);
   return out;
 }
 

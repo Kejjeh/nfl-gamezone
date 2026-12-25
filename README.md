@@ -1193,8 +1193,10 @@ One failed request for Sleeper's week number used to read as "week 1", and the
 table, the waiver alerts and every season tool then ran on a one-week season
 until a reload. It is an error now, and it is asked again with the ten-minute
 roster poll. A week whose file does not load is left out, named in the table's
-caption and asked for again after ten minutes; a week already on screen keeps
-its copy. A page left open reads the week in play again every hour.
+caption and asked for again after ten minutes. A week already on screen keeps
+its copy, is named the same way and is asked for as soon; if that copy was read
+while the week was being played, Bench, Luck, Usage and the other finished-week
+tools leave it out until it is read again. A page left open reads the week in play again every hour.
 
 Outside this season's regular season Sleeper's week counts something else, so
 the season reads as finished: eighteen weeks, all complete. The waiver alerts

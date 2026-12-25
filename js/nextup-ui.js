@@ -31,7 +31,7 @@ const week = () => state.sleeperWeek || state.week;
 function recentUsage() {
   const s = state.season;
   if (!s.loaded || !s.usage) return null;
-  const done = season.completedWeeks({ through: s.through, nflWeek: s.nflWeek, weeks: s.weeks });
+  const done = season.completedWeeks(s);
   return done.slice(-NEXTUP_RULE.recentWeeks).map((w) => s.usage.get(w)).filter(Boolean);
 }
 
