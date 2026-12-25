@@ -482,6 +482,10 @@ check('Phi stays inside 0 and 1 far out', wp.phi(40) <= 1 && wp.phi(-40) >= 0, t
   check('nor one whose game is over', holes.some((h) => h.pid === 'doneout'), false);
   check('on IR through his bye: the tag is the reason given',
     wp.lineupHoles({ starters: [{ pid: 'x', out: true, noGame: true, started: false, tag: 'IR' }] }, ['RB']).map((h) => h.why), ['out']);
+  const off = wp.buildSide({ ids: ['r'], now: 0, scoring: { rec: 1 }, rowFor: () => ({ stats: { rec: 8 }, injury: null }),
+    posFor: () => 'RB', gameFor: () => ({ state: 'post', period: 0, calledOff: true }) });
+  check('a game called off is a hole that can still be fixed',
+    [off.starters[0].started, off.starters[0].f, wp.lineupHoles(off, ['RB']).map((h) => h.why)], [false, 0, ['no-game']]);
   check('no side, no holes', wp.lineupHoles(null, []), []);
 }
 

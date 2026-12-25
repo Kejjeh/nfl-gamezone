@@ -94,6 +94,9 @@ function normalizeGame(e) {
       date: e.date || null,
       state: st.type?.state || 'pre',          // pre | in | post
       detail: st.type?.shortDetail || st.type?.detail || '',
+      // Called off before kickoff. ESPN files it under `post` with `completed`
+      // false (seen on STATUS_CANCELED, week 17 of 2022).
+      calledOff: /POSTPONED|CANCELED/.test(st.type?.name || '') && !(st.period > 0),
       completed: !!st.type?.completed,
       period: st.period ?? null,
       clock: st.displayClock || null,
