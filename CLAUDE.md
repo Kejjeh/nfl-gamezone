@@ -29,7 +29,9 @@ node tools/history-test.mjs                     # league history; offline. expec
 node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
 node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 83 passed, 0 failed
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
-node tools/scoring-test.mjs                     # points from a box-score line, every tier edge by hand; offline. expect: 37 passed, 0 failed
+node tools/freshness-test.mjs                   # how old the advice's data is, and the header through a Sleeper outage; stubbed; offline. expect: 49 passed, 0 failed
+node tools/poller-test.mjs                      # one poller is one loop, however often started or kicked; offline. expect: 5 passed, 0 failed
+node tools/scoring-test.mjs                     # points from a box-score line, every tier edge by hand; offline. expect: 38 passed, 0 failed
 node tools/lineup-glue-test.mjs                 # start/sit and Streamers wiring: whose points, who is on the bench, owned or kicked off; Sleeper stubbed; offline. expect: 18 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
 node tools/streamers-test.mjs                   # this week's free-agent pickups; offline. expect: 28 passed, 0 failed
@@ -42,7 +44,7 @@ node tools/handcuffs-test.mjs                   # handcuffs: next RB down on Sle
 node tools/nextup-test.mjs                      # next up: free backups behind NFL starters ruled out, doubtful or concussed; offline. expect: 32 passed, 0 failed
 node tools/vegas-test.mjs                       # betting line -> implied team totals; offline. expect: 18 passed, 0 failed
 node tools/weather-test.mjs                     # game-day weather flags (snow, rain, cold; domes none); offline. expect: 15 passed, 0 failed
-node tools/ready-test.mjs                       # the start/sit popover's ready-for-kickoff verdict; offline. expect: 10 passed, 0 failed
+node tools/ready-test.mjs                       # the start/sit popover's ready-for-kickoff verdict; offline. expect: 12 passed, 0 failed
 node tools/redzone-test.mjs                     # starters named in the red-zone alert; offline. expect: 8 passed, 0 failed
 node tools/need-test.mjs                        # live points-needed line in the header; offline. expect: 10 passed, 0 failed
 node tools/corrections-test.mjs                 # stat corrections on booked weeks (moved teams, flipped results); offline. expect: 13 passed, 0 failed
@@ -61,7 +63,7 @@ node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + c
 node tools/postseason-test.mjs                  # Worker in the NFL postseason: no reminder, swing or calendar off fantasy week 1; stubbed; offline. expect: 11 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/gridiron-test.mjs                    # Worker's gridiron build trigger (schedule, request, replies); offline. expect: 55 passed, 0 failed
 node tools/gridiron-alerts-test.mjs             # gridiron's alert ledger on web push: who counts, the mark, baseline, outage, /gridiron-alerts; offline. expect: 60 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
-node tools/gridiron-feed-test.mjs               # gridiron's gamezone.json on the header button (what counts, stale, other week, refusals); offline. expect: 31 passed, 0 failed
+node tools/gridiron-feed-test.mjs               # gridiron's gamezone.json on the header button (what counts, withheld, stale, other week, refusals); offline. expect: 35 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-live.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games
@@ -120,6 +122,7 @@ npm test                                        # the same, then tools/worker-li
 | `js/vegas.js` | ESPN's pre-game line (`game.odds`, from the scoreboard) as a tile caption and each starter's implied team total in the matchup preview. Favourite read from `details`, never the `spread` sign. Context only: nothing ranks on it. Pure, tested by `tools/vegas-test.mjs`. Page-only |
 | `js/weather.js` | ESPN's forecast (`game.weather`, `game.indoor`) as a snow/rain/cold flag on pre-game tiles and beside a flagged starter in the matchup preview. A dome has none; no forecast says nothing. Context only. Pure, tested by `tools/weather-test.mjs`. Page-only |
 | `js/ready.js` | the start/sit popover's one-line verdict (fix / can be better / ready) from the trap, holes, best-lineup gain, late-swap moves and unprojected starters; the header button reads "✓ Ready" when ready. Counts only. Pure, tested by `tools/ready-test.mjs`. Page-only |
+| `js/freshness.js`, `js/freshness-ui.js`, `js/net.js` | how old each part of the lineup advice is (injury tags, lineups, ESPN's clocks, rosters), when to ask for tags again, and the words; the UI half reads the times off `state`. `net.js` is the time limit on every ESPN and Sleeper poll. Pure half tested by `tools/freshness-test.mjs`. Page-only |
 | `js/redzone.js` | the red-zone alert's fantasy line: your and their starters on the team with the ball (both teams, said as "in this game", when ESPN gives no possession); defences never named. Pure, tested by `tools/redzone-test.mjs`; called from `main.js` into `alerts.onRedZoneEntry()`. Page-only |
 | `js/need.js` | the live header's points-needed line: their projected final (`pWin().projB`) less your points so far, beside what your starters left project (`muA`). Live only, never pre-game. Pure, tested by `tools/need-test.mjs`; drawn by `matchup.js`. Page-only |
 | `js/corrections.js`, `js/corrections-ui.js` | stat corrections: hourly (league poll) re-read of the newest two booked weeks' matchup points against the last read, in cents; moves and flipped results logged under the Playoffs tab and notified when yours or flipped. First read is a baseline, a null score is skipped. Pure part tested by `tools/corrections-test.mjs`. Page-only |
@@ -684,9 +687,14 @@ npm test                                        # the same, then tools/worker-li
   The desktop notification is once per player or empty slot per week, stored
   under `outAlerts:<season>:<type>:<week>`, and only marked sent when a
   notification can actually be shown.
+- **A failed read keeps the last good copy and says its age.** It never clears
+  the header and never hides behind "Ready". `sleeper.pollMatchups()` and
+  `projections.ensure()` keep only this week's rows for this league;
+  `freshness.js` decides what is old. A new source the advice rests on gets a
+  time in `state`, a limit in `OLD_AFTER` and a word there.
 - **The header bar is P(win) when there is a forecast**, and the old
   points-share split only when there is not. A forecast that cannot be built
-  (projections failed, no player cache, no scoreboard yet) says why in the
+  (projections never loaded, no player cache, no scoreboard yet) says why in the
   caption and never reads 50%: with no player cache every starter has no game,
   every `f` is 0 and the week would read as already decided.
 - **Projections come from `api.sleeper.app/projections/nfl/<season>/<week>`**,
@@ -823,8 +831,8 @@ npm test                                        # the same, then tools/worker-li
   The feed carries no league id, so the page cannot tell whose board it is:
   Settings -> "gridiron's board" (`settings.gridiron`, off by default) turns
   it on. The badge counts only `ACTIONABLE` moves whose urgency is not `INFO`
-  (optional swaps, `CONDITIONAL` claims and `WITHHELD` moves are named as
-  "N more" in the tooltip); an IR trap shows `IR` over any count. A board for
+  (optional swaps and `CONDITIONAL` claims are named as "N more" in the
+  tooltip; `WITHHELD` moves are said, as a grey `?` when nothing else counts); an IR trap shows `IR` over any count. A board for
   a week other than the one shown gets no badge, one older than
   `STALE_HOURS` (12, the owner's call) is greyed, and a feed `readFeed()`
   cannot read shows no badge and says so in the tooltip - never "no moves".

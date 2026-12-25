@@ -14,14 +14,12 @@
 // trap the season table's rules tag exists for.
 import { SEASON } from './config.js';
 import { state } from './state.js';
+import { timeLimit } from './net.js';
+import { tagsMaxAge } from './freshness.js';
+import { kickoffs } from './freshness-ui.js';
 
 const HOST = 'https://api.sleeper.app/projections/nfl';
 const POSITIONS = ['QB', 'RB', 'WR', 'TE', 'K', 'DEF'];
-
-// Projections and injury tags move during a Sunday (inactives land about 90
-// minutes before kickoff), but slowly. Ten minutes is ~0.4 KB/s, a rounding
-// error against the ~34 KB/s the box-score summaries cost.
-const MAX_AGE = 10 * 60 * 1000;
 
 // Postseason projections live under their own season type, like the stats.
 const SEASON_TYPE = { 2: 'regular', 3: 'post' };
@@ -29,9 +27,11 @@ const SEASON_TYPE = { 2: 'regular', 3: 'post' };
 let inflight = null;
 
 // Make sure state.projections holds this week's rows, refetching when they are
-// stale or for another week. Throws on a failed fetch, with the old rows
-// dropped if they were for a different week: a forecast built on last week's
-// projections would look exactly like a real one.
+// stale or for another week: ten minutes, or two when a kickoff is near
+// (freshness.js). Throws on a failed fetch. The old rows stay if they are this
+// week's, and the page says their age; they are dropped if they were for a
+// different week: a forecast built on last week's projections would look
+// exactly like a real one.
 export async function ensure(week, seasonType = 2) {
   const p = state.projections;
   const type = SEASON_TYPE[seasonType];
@@ -41,7 +41,7 @@ export async function ensure(week, seasonType = 2) {
     return p;
   }
   const key = `${type}:${week}`;
-  if (p.key === key && p.rows && Date.now() - p.at < MAX_AGE) return p;
+  if (p.key === key && p.rows && Date.now() - p.at < tagsMaxAge(kickoffs(), Date.now())) return p;
   if (inflight?.key === key) return inflight.promise;
 
   if (p.key !== key) { p.rows = null; p.key = key; p.week = week; }
@@ -69,7 +69,7 @@ export async function ensure(week, seasonType = 2) {
 export async function fetchWeek(week, type = 'regular') {
   const qs = new URLSearchParams({ season_type: type });
   for (const pos of POSITIONS) qs.append('position[]', pos);
-  const res = await fetch(`${HOST}/${SEASON}/${week}?${qs}`, { cache: 'no-store' });
+  const res = await fetch(`${HOST}/${SEASON}/${week}?${qs}`, { cache: 'no-store', signal: timeLimit() });
   if (!res.ok) throw new Error(`Sleeper projections HTTP ${res.status}`);
   const list = await res.json();
   if (!Array.isArray(list)) throw new Error('Sleeper projections: not a list');

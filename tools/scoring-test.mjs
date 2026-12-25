@@ -1,7 +1,7 @@
 // Fantasy points from a box-score line (js/scoring.js): every category, every
 // tier edge, worked out by hand.
 //
-//   node tools/scoring-test.mjs        expect: 37 passed, 0 failed
+//   node tools/scoring-test.mjs        expect: 38 passed, 0 failed
 //
 // Offline and deterministic. The Leaders board and Diagnostics read these.
 import * as sc from '../js/scoring.js';
@@ -61,6 +61,11 @@ for (const [pa, want] of [[0, 10], [1, 7], [6, 7], [7, 4], [13, 4], [14, 1], [20
   eq(`${pa} points allowed`, allowed(pa), want);
 }
 eq('points allowed unknown is not a shutout', allowed(null), 0);
+
+// 3.3 + 4.4 + 1.9 + 5.0 + 6.1 + 2.1 + 0.3 + 1.8 + 5.9 + 4.8
+eq('every defence count under its own key', sc.defensePoints({
+  ptsAllowed: null, sacks: 3, ints: 2, fumRec: 1, blkKick: 2, defTd: 1, ff: 3, stFf: 1, stFumRec: 2, stTd: 1, safeties: 2,
+}, { sack: 1.1, int: 2.2, fum_rec: 1.9, blk_kick: 2.5, def_td: 6.1, ff: 0.7, def_st_ff: 0.3, def_st_fum_rec: 0.9, def_st_td: 5.9, safe: 2.4 }).pts, 35.6);
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

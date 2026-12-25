@@ -7,9 +7,10 @@
 import { SLEEPER, SEASON, TTL } from './config.js';
 import * as store from './store.js';
 import { state } from './state.js';
+import { timeLimit, PLAYERS_MS } from './net.js';
 
-async function get(path) {
-  const res = await fetch(`${SLEEPER}${path}`, { cache: 'no-store' });
+async function get(path, ms) {
+  const res = await fetch(`${SLEEPER}${path}`, { cache: 'no-store', signal: timeLimit(ms) });
   if (!res.ok) throw new Error(`Sleeper HTTP ${res.status} for ${path}`);
   return res.json();
 }
@@ -88,7 +89,7 @@ export async function loadPlayers() {
     return cached;
   }
 
-  const { slim, teamless, depth, spots } = slimPlayers(await get('/players/nfl'));
+  const { slim, teamless, depth, spots } = slimPlayers(await get('/players/nfl', PLAYERS_MS));
   store.set('sleeperPlayers', slim, TTL.sleeperPlayers);
   store.set('sleeperTeamless', teamless, TTL.sleeperPlayers);
   store.set('sleeperDepth:v2', { depth, spots }, TTL.sleeperPlayers);
@@ -110,8 +111,6 @@ export const playerTeam = (id) => state.sleeper.players?.[id]?.[2] || '';
 export async function connect(username, preferredLeagueId) {
   const s = state.sleeper;
   const user = await resolveUser(username);
-  s.username = user.username || username;
-  s.userId = user.user_id;
 
   const leagues = await getLeagues(user.user_id);
   if (!leagues || !leagues.length) {
@@ -119,40 +118,78 @@ export async function connect(username, preferredLeagueId) {
   }
 
   const league = leagues.find((l) => l.league_id === preferredLeagueId) || leagues[0];
+  const [rosters, users] = await Promise.all([
+    getRosters(league.league_id),
+    getUsers(league.league_id).catch(() => []),
+  ]);
+  const mine = rosters.find(
+    (r) => r.owner_id === user.user_id || (r.co_owners || []).includes(user.user_id)
+  );
+
+  // Nothing above touches the page's state, and nothing below waits, so a poll
+  // never sees one league's id beside another's rosters.
+  const was = ownerKey();
+  s.username = user.username || username;
+  s.userId = user.user_id;
   s.leagueId = league.league_id;
   s.league = league;
   s.allLeagues = leagues.map((l) => ({ id: l.league_id, name: l.name }));
-
-  const [rosters, users] = await Promise.all([
-    getRosters(s.leagueId),
-    getUsers(s.leagueId).catch(() => []),
-  ]);
   s.rosters = rosters;
+  s.rostersAt = Date.now();
   // owner_id -> display name. Rosters carry metadata.team_name only when the
   // manager set one, so fall back to the Sleeper display name.
   s.usersById = new Map((users || []).map((u) => [u.user_id, u]));
-
-  const mine = s.rosters.find(
-    (r) => r.owner_id === s.userId || (r.co_owners || []).includes(s.userId)
-  );
   s.myRosterId = mine ? mine.roster_id : null;
+  if (ownerKey() !== was) clearMatchup();
   s.error = null;
   return league;
 }
 
+// The matchup poll. A failed read keeps the last good one when it is for the
+// same league and week: the header says how old it is (freshness.js). Clearing
+// it took the scores and every start/sit warning off the page for one failed
+// request, minutes before a kickoff. With nothing usable, `error` says why.
+export async function pollMatchups(week) {
+  const s = state.sleeper;
+  try {
+    if (await refreshMatchups(week)) s.error = null;
+  } catch (err) {
+    console.warn('[sleeper] matchups failed', err);
+    if (err.superseded) return;
+    s.error = s.matchupsKey === `${ownerKey()}:${week}` ? null : err.message;
+  }
+}
+
+const ownerKey = () => `${state.sleeper.leagueId}:${state.sleeper.myRosterId}`;
+let asks = 0;
+
+// True when the answer was used. One that was overtaken - by a later request,
+// or by a change of league or team while it was on its way - is dropped, and
+// says nothing about the copy on screen, good or bad.
 export async function refreshMatchups(week) {
   const s = state.sleeper;
-  if (!s.leagueId || !week) return;
+  if (!s.leagueId || !week) return false;
 
-  const m = await getMatchups(s.leagueId, week);
+  const ask = ++asks;
+  const owner = ownerKey();
+  const superseded = () => ask !== asks || owner !== ownerKey();
+  let m;
+  try {
+    m = await getMatchups(s.leagueId, week);
+  } catch (err) {
+    err.superseded = superseded();
+    throw err;
+  }
+  if (superseded()) return false;
   s.matchups = m;
   // When these numbers arrived. A play-swing window runs from one poll's
   // arrival to the next (playswing.js), so it is stamped here, once per
   // fetch, and not on every re-render of the header.
   s.matchupsAt = Date.now();
+  s.matchupsKey = `${owner}:${week}`;
 
   const mine = m.find((x) => x.roster_id === s.myRosterId);
-  if (!mine) { s.myPoints = null; s.oppPoints = null; return; }
+  if (!mine) { s.myPoints = null; s.oppPoints = null; return true; }
 
   const opp = mine.matchup_id != null
     ? m.find((x) => x.matchup_id === mine.matchup_id && x.roster_id !== s.myRosterId)
@@ -183,6 +220,29 @@ export async function refreshMatchups(week) {
 
   s.myName = rosterLabel(s.myRosterId);
   s.oppName = opp ? rosterLabel(opp.roster_id) : null;
+  return true;
+}
+
+// Another league or team: nothing of the old one's matchup may stay on screen
+// under the new name, not even until the first answer.
+function clearMatchup() {
+  Object.assign(state.sleeper, {
+    matchups: null, matchupsAt: 0, matchupsKey: null,
+    myPoints: null, oppPoints: null, oppRosterId: null, myName: null, oppName: null,
+    myLineup: [], oppLineup: [], myStarters: new Set(), oppStarters: new Set(),
+    slotLabels: [], pointsByPlayer: new Map(),
+  });
+}
+
+// The rosters poll. As above: an answer for the league just left is dropped.
+export async function refreshRosters() {
+  const s = state.sleeper;
+  const owner = ownerKey();
+  const rosters = await getRosters(s.leagueId);
+  if (owner !== ownerKey()) return false;
+  s.rosters = rosters;
+  s.rostersAt = Date.now();
+  return true;
 }
 
 export function rosterLabel(rosterId) {

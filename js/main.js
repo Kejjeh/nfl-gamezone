@@ -79,6 +79,7 @@ async function pollScoreboard() {
   }
 
   state.status.lastUpdate = Date.now();
+  state.status.scoreboardAt = Date.now();
   rail.render();
   renderStatus();
   renderWeekNav();
@@ -138,15 +139,11 @@ async function pollPlays() {
 async function pollMatchups() {
   if (!state.sleeper.leagueId) return;
   const week = state.sleeperWeek || state.week;
-  try {
-    await sleeper.refreshMatchups(week);
-    state.sleeper.error = null;
-  } catch (err) {
-    state.sleeper.error = err.message;
-  }
-  // Projections for the win probability. Refetched at most every ten minutes
-  // (projections.js); a failure leaves the header saying there is no
-  // forecast and why, and never takes the matchup totals down with it.
+  await sleeper.pollMatchups(week);
+  // Projections for the win probability. Refetched every ten minutes, or two
+  // near a kickoff (projections.js). A failure never takes the matchup totals
+  // down with it: the header keeps the last copy and says how old it is, or
+  // says why there is no forecast.
   try {
     await projections.ensure(week, state.seasonType);
     // Tag changes on your roster and their starters since the last look.
@@ -165,8 +162,7 @@ async function pollMatchups() {
 async function pollLeague() {
   if (!state.sleeper.leagueId) return;
   try {
-    state.sleeper.rosters = await sleeper.getRosters(state.sleeper.leagueId);
-    players.onRostersChange();
+    if (await sleeper.refreshRosters()) players.onRostersChange();
   } catch (err) {
     console.warn('[sleeper] roster refresh failed', err);
   }
@@ -248,6 +244,23 @@ function renderStatus() {
   el.textContent = live ? `${age}s` : 'idle';
 }
 setInterval(renderStatus, 1000);
+
+// The header is redrawn after a poll. When the polls stop, nothing redraws it
+// and "Ready" would stand on data that is going old.
+setInterval(matchup.renderIfAged, 15000);
+
+// Coming back to the page (from the Sleeper app, or a locked phone) or back
+// online: ask again now. Timers stop in the background and a failing poll backs
+// off to minutes, so the first look back used to show the old lineup.
+function refreshNow() {
+  if (document.hidden || switching) return;
+  pollers.scoreboard.kick();
+  if (!state.sleeper.leagueId) return;
+  pollers.matchups.kick();
+  pollers.league.kick();
+}
+document.addEventListener('visibilitychange', refreshNow);
+window.addEventListener('online', refreshNow);
 
 /* ---------- views and week navigation ---------- */
 

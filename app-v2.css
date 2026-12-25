@@ -250,6 +250,7 @@ html.ui-v2 .switch[aria-pressed="true"] { background: var(--mine); }
   html.ui-v2 .mu-wp { font-size: var(--t-md); color: var(--fg); font-weight: 600; cursor: help; }
   html.ui-v2 .mu-wp-none { color: var(--fg-2); font-weight: 500; }
   html.ui-v2 .mu-most, html.ui-v2 .mu-need { font-size: var(--t-sm); color: var(--fg-2); }
+  html.ui-v2 .mu-old { font-size: var(--t-sm); white-space: normal; }
   html.ui-v2 .mu-ss { max-width: 220px; padding: 5px 12px; font-size: var(--t-sm); background: var(--surface-2); }
   html.ui-v2 .mu-meta { display: block; }
 
@@ -373,6 +374,8 @@ html.ui-v2 .switch[aria-pressed="true"] { background: var(--mine); }
 @media (max-width: 700px) and (min-height: 501px) {
   html.ui-v2 .mu {
     display: grid;
+    /* A flex item, so without this it is only as wide as its words. */
+    width: 100%;
     grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
     grid-template-areas:
       "me  me  them them"
@@ -412,7 +415,8 @@ html.ui-v2 .switch[aria-pressed="true"] { background: var(--mine); }
   html.ui-v2 .mu-bar i { border-radius: 3px; }
   html.ui-v2 .mu-wp,
   html.ui-v2 .mu-most,
-  html.ui-v2 .mu-need { white-space: normal; }
+  html.ui-v2 .mu-need,
+  html.ui-v2 .mu-old { white-space: normal; }
   html.ui-v2 .mu-wp { font-size: var(--t-sm); color: var(--fg); }
   /* There is room for the words now; the one-glyph forms were for one row. */
   html.ui-v2 .mu-ss-long { display: inline; }

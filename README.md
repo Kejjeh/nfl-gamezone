@@ -422,6 +422,47 @@ Starters with no projection are listed as "check by hand" under any verdict,
 and never make a lineup ready on their own. When the verdict is ready, the
 header button reads "✓ Ready". It decides nothing the pieces did not.
 
+### When Sleeper or ESPN stops answering
+
+One failed request used to clear the header: a missed projections refresh took
+the forecast, start/sit and the IR-slot check with it, and a missed lineups poll
+took the scores as well. The last good copy now stays, because advice from
+twenty minutes ago beats none just before a kickoff, but only with its age said
+and never under "Ready". `js/freshness.js` holds the rules.
+
+| What | Asked for | Called old after |
+|---|---|---|
+| Injury tags and projections | every 10 minutes; every 2 from 100 minutes before a kickoff | 21 minutes; 6 near a kickoff |
+| Lineups and scores | every 25 s live, 60 s otherwise | 4 minutes |
+| Game clocks and kickoffs (ESPN) | every 6 s live, 60 s otherwise | 4 minutes |
+| League rosters | every 10 minutes | 25 minutes |
+
+Sleeper serves projections, tags included, from a cached copy it renews every
+10 minutes (`s-maxage=600`), so a tag can be that much older than the time shown.
+The popover says so. At one moment on 2026-12-25 the tags on the projection rows
+matched Sleeper's own player list for all 885 players who had a row, of 894 on a
+team; the daily live check repeats that count.
+
+Each limit is at least two missed reads, so one slow answer never raises it.
+The 6-minute limit starts 94 minutes before a kickoff, not 100: at 100 the last
+copy may be ten minutes old by the slower rule, and that is not a missed read.
+When something is old, the header says which part and from when, the start/sit
+button reads "Old data" and the verdict tells you to check in Sleeper. If a
+kickoff time has gone by since the last scoreboard, it adds that Sleeper may
+have locked those players. The popover always says when each part was read, and
+Streamers and Next up carry the same warning. A copy for another week, league or
+team is never shown: changing league clears the old matchup at once, and an
+answer still on its way for the old one is dropped.
+
+Three smaller causes of old data went with it. A request that never answers now
+fails after 30 seconds instead of freezing its poll. The header checks its own
+age every 15 seconds, because with no poll nothing else redraws it. Coming back
+to the page, or back online, asks for everything again at once.
+
+The two-minute refresh costs about 2 KB/s in that window, against about 34 KB/s
+for a full slate. Pinned offline by `tools/freshness-test.mjs`
+and, for the page's own timers and events, by the `verify` skill.
+
 ### Red-zone alerts name your starters
 
 The red-zone notification (one per drive, on the rising edge) adds a line with
@@ -1758,8 +1799,10 @@ ADR-0002). Hover or long-press for the titles.
 What it counts is gridiron's own verdict, never recomputed here: an
 `ACTIONABLE` move whose urgency is `NOW`, `TODAY`, `THIS WEEK` or `UNKNOWN`
 (an empty slot). Optional swaps (`INFO`), claims that depend on a player still
-being free (`CONDITIONAL`) and moves gridiron withheld on stale inputs are left
-off the count and named as "N more on the board".
+being free (`CONDITIONAL`) are left off the count and named as "N more on the
+board". Moves gridiron is holding back because its inputs are too old are never
+counted either, but the tooltip says so, and with nothing else to count the
+badge is a grey "?": an empty button would read as "no moves".
 
 It is off by default because the feed carries no league id: the page cannot
 tell whether the board is for the league connected here. It also fails loud:

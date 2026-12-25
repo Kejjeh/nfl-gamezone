@@ -118,7 +118,7 @@ eq('a finished week gives no advice', [fc.canChange, fc.holes, fc.ss, fc.best, f
 
 for (const [what, breakIt] of [
   ['no projections yet', () => { state.projections.rows = null; }],
-  ['projections failed', () => { state.projections.error = 'HTTP 503'; }],
+  ['projections failed', () => { state.projections.rows = null; state.projections.error = 'HTTP 503'; }],
   ['no player list', () => { state.sleeper.players = null; }],
   ['no scoreboard', () => { state.games = new Map(); }],
 ]) {
