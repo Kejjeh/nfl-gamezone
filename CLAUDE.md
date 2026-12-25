@@ -29,7 +29,8 @@ node tools/history-test.mjs                     # league history; offline. expec
 node tools/projacc-test.mjs                     # projection accuracy; offline. expect: 44 passed, 0 failed
 node tools/defvpos-test.mjs                     # points allowed by position + playoff schedule; offline. expect: 83 passed, 0 failed
 node tools/boxscore-test.mjs                    # leaders board follows the league's rules; offline. expect: 8 passed, 0 failed
-node tools/freshness-test.mjs                   # how old the advice's data is, and the header through a Sleeper outage; stubbed; offline. expect: 35 passed, 0 failed
+node tools/freshness-test.mjs                   # how old the advice's data is, and the header through a Sleeper outage; stubbed; offline. expect: 49 passed, 0 failed
+node tools/poller-test.mjs                      # one poller is one loop, however often started or kicked; offline. expect: 5 passed, 0 failed
 node tools/scoring-test.mjs                     # points from a box-score line, every tier edge by hand; offline. expect: 38 passed, 0 failed
 node tools/lineup-glue-test.mjs                 # start/sit and Streamers wiring: whose points, who is on the bench, owned or kicked off; Sleeper stubbed; offline. expect: 18 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed

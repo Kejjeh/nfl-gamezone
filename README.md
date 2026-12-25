@@ -444,12 +444,15 @@ matched Sleeper's own player list for all 885 players who had a row, of 894 on a
 team; the daily live check repeats that count.
 
 Each limit is at least two missed reads, so one slow answer never raises it.
+The 6-minute limit starts 94 minutes before a kickoff, not 100: at 100 the last
+copy may be ten minutes old by the slower rule, and that is not a missed read.
 When something is old, the header says which part and from when, the start/sit
 button reads "Old data" and the verdict tells you to check in Sleeper. If a
 kickoff time has gone by since the last scoreboard, it adds that Sleeper may
 have locked those players. The popover always says when each part was read, and
-Streamers and Next up carry the same warning. A copy for another week or
-another league is never shown.
+Streamers and Next up carry the same warning. A copy for another week, league or
+team is never shown: changing league clears the old matchup at once, and an
+answer still on its way for the old one is dropped.
 
 Three smaller causes of old data went with it. A request that never answers now
 fails after 30 seconds instead of freezing its poll. The header checks its own
@@ -457,7 +460,8 @@ age every 15 seconds, because with no poll nothing else redraws it. Coming back
 to the page, or back online, asks for everything again at once.
 
 The two-minute refresh costs about 2 KB/s in that window, against about 34 KB/s
-for a full slate. Pinned offline by `tools/freshness-test.mjs`.
+for a full slate. Pinned offline by `tools/freshness-test.mjs`
+and, for the page's own timers and events, by the `verify` skill.
 
 ### Red-zone alerts name your starters
 

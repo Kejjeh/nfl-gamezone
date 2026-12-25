@@ -2,7 +2,7 @@
 // js/freshness.js, and the outage paths of js/sleeper.js, js/projections.js,
 // js/matchup.js and js/streamers-ui.js.
 //
-//   node tools/freshness-test.mjs        expect: 35 passed, 0 failed
+//   node tools/freshness-test.mjs        expect: 49 passed, 0 failed
 //
 // Offline and deterministic: a made-up league, Sleeper stubbed, the clock set.
 import * as fr from '../js/freshness.js';
@@ -39,6 +39,11 @@ eq('everything just read: nothing is old', keys(fr.freshness({ at: all(NOON), ki
 eq('5 min: the minute-by-minute polls are old', keys(fr.freshness({ at: all(NOON - 5 * MIN), kickoffs: [ONE], now: NOON })), ['lineup', 'slate']);
 eq('7 min near a kickoff: so are the tags', keys(fr.freshness({ at: all(NOON - 7 * MIN), kickoffs: [ONE], now: NOON })), ['tags', 'lineup', 'slate']);
 eq('7 min with no kickoff near: they are not', keys(fr.freshness({ at: all(NOON - 7 * MIN), kickoffs: [], now: NOON })), ['lineup', 'slate']);
+// Tags read at 109 min by the ten-minute rule are not late at 100, where the
+// faster asking begins: it has had no time to work.
+const tagsAt = (read, left) => keys(fr.freshness({ at: { tags: ONE - read * MIN }, kickoffs: [ONE], now: ONE - left * MIN }));
+eq('no false alarm as the faster asking begins', [tagsAt(109, 101), tagsAt(109, 100), tagsAt(109, 95)], [[], [], []]);
+eq('once it has missed its reads, they are old', tagsAt(109, 94), ['tags']);
 eq('26 min: all four', keys(fr.freshness({ at: all(NOON - 26 * MIN), kickoffs: [], now: NOON })), ['tags', 'lineup', 'slate', 'rosters']);
 eq('one that never arrived is not called old', fr.freshness({ at: { tags: 0, lineup: null, slate: undefined }, now: NOON }), { sources: [], old: [], passed: 0 });
 
@@ -139,6 +144,21 @@ matchup.renderIfAged();
 has('no poll for 7 min: the header says so with no poll to redraw it', el.innerHTML, />⚠ Old data</);
 eq('and Ready is gone', /✓ Ready/.test(el.innerHTML), false);
 
+// Each of the four reads reaches the verdict: any one of them alone going old
+// takes "Ready" away and is named.
+good(); state.sleeper.matchupsAt = state.projections.at = now;
+matchup.render();
+has('all four current: ready', el.innerHTML, /✓ Ready/);
+for (const [what, holder, key] of [['injury tags', state.projections, 'at'], ['scores', state.sleeper, 'matchupsAt'],
+  ['game clocks', state.status, 'scoreboardAt'], ['rosters', state.sleeper, 'rostersAt']]) {
+  const was = holder[key];
+  holder[key] = now - 30 * MIN;
+  matchup.render();
+  eq(`only the ${what} are old: not ready, and named`,
+    [/✓ Ready/.test(el.innerHTML), new RegExp(`⚠ Old data: ${what} [\\d:]+ .M<`).test(el.innerHTML)], [false, true]);
+  holder[key] = was;
+}
+
 // The win-chance line is drawn from readings; old totals are not one.
 Object.assign(state.games.get('g1'), { state: 'in', period: 2, clock: '10:00' });
 const readings = () => Object.values(Object.fromEntries(store)).filter((v) => /^\{"v":\[\[/.test(v)).map((v) => JSON.parse(v).v.length);
@@ -159,6 +179,51 @@ eq('back on the week it has: shown again', state.sleeper.error, null);
 state.sleeper.leagueId = 'L2';
 await sleeper.pollMatchups(16);
 eq('another league: an error', state.sleeper.error, 'Sleeper HTTP 503 for /league/L2/matchups/16');
+
+// Changing league with a request on its way: the old league's answer, good or
+// bad, is not the new league's.
+const answers = [];
+const plainFetch = globalThis.fetch;
+globalThis.fetch = (url) => new Promise((resolve) => answers.push({ url: String(url), say: (body, status = 200) => resolve(new Response(JSON.stringify(body), { status })) }));
+const until = async (n) => { while (answers.length < n) await new Promise((r) => setImmediate(r)); };
+const scoring77 = [{ ...MATCHUPS[0], points: 77 }, MATCHUPS[1]];
+const people = (league) => [[{ roster_id: 1, owner_id: 'u1', players: [] }, { roster_id: 2, owner_id: 'u2', players: [] }], [{ user_id: 'u1', display_name: `Me in ${league}` }]];
+async function connectTo(league) {
+  const from = answers.length;
+  const done = sleeper.connect('me', league);
+  await until(from + 1); answers[from].say({ user_id: 'u1', username: 'me' });
+  await until(from + 2); answers[from + 1].say([{ league_id: 'L1', name: 'One' }, { league_id: 'L2', name: 'Two' }]);
+  await until(from + 4);
+  eq(`nothing on the page is ${league}'s until its rosters are here`, state.sleeper.leagueId === league, false);
+  people(league).forEach((body, i) => answers[from + 2 + i].say(body));
+  await done;
+}
+await connectTo('L1');
+let n = answers.length;
+const late = sleeper.pollMatchups(16);
+const lateRosters = sleeper.refreshRosters();
+await until(n + 2);
+await connectTo('L2');
+eq('a new league starts with no score', [state.sleeper.myPoints, state.sleeper.matchupsAt, state.sleeper.myStarters.size], [null, 0, 0]);
+answers[n].say(scoring77);
+answers[n + 1].say([{ roster_id: 9 }]);
+await late;
+eq('the old league\'s late rosters are dropped', [await lateRosters, state.sleeper.rosters.length], [false, 2]);
+eq('and so are its scores', [state.sleeper.leagueId, state.sleeper.myPoints, state.sleeper.matchupsKey], ['L2', null, null]);
+n = answers.length;
+const fails = sleeper.pollMatchups(16);
+await until(n + 1); answers[n].say('no', 503);
+await fails;
+eq('so a failed read after the change is an error', [state.sleeper.error, state.sleeper.myPoints], ['Sleeper HTTP 503 for /league/L2/matchups/16', null]);
+// Two weeks asked for at once: the one asked for last is on screen.
+n = answers.length;
+const first = sleeper.pollMatchups(16), second = sleeper.pollMatchups(15);
+await until(n + 2);
+answers[n + 1].say(MATCHUPS); await second;
+answers[n].say('no', 503); await first;
+eq('an overtaken read says nothing about the newer one', [state.sleeper.matchupsKey, state.sleeper.error], ['L2:1:15', null]);
+globalThis.fetch = plainFetch;
+
 state.sleeper.leagueId = 'L1'; state.sleeper.error = null;
 await projections.ensure(17, 2).catch(() => {});
 eq('last week\'s projections never stand in for this week\'s', [state.projections.rows, matchup.forecast().reason],

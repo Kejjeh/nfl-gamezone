@@ -36,11 +36,11 @@ const LONG = {
 };
 const SHORT = { tags: 'injury tags', lineup: 'scores', slate: 'game clocks', rosters: 'rosters' };
 
-const kickoffSoon = (kickoffs, now) => (kickoffs || []).some((t) => t > now && t - now <= SOON_MS);
+const kickoffWithin = (ms, kickoffs, now) => (kickoffs || []).some((t) => t > now && t - now <= ms);
 
 // `kickoffs`: epoch ms of the games not known to have started.
 export function tagsMaxAge(kickoffs, now) {
-  return kickoffSoon(kickoffs, now) ? TAGS_EVERY_SOON : TAGS_EVERY;
+  return kickoffWithin(SOON_MS, kickoffs, now) ? TAGS_EVERY_SOON : TAGS_EVERY;
 }
 
 // at: { tags, lineup, slate, rosters } - epoch ms of each last good read, or
@@ -50,7 +50,9 @@ export function tagsMaxAge(kickoffs, now) {
 // `passed` counts the games whose kickoff time went by after the last good
 // scoreboard: they may have started, and the page cannot know.
 export function freshness({ at, kickoffs = [], now }) {
-  const soon = kickoffSoon(kickoffs, now);
+  // The short limit for tags waits until the faster asking has run that long.
+  // At 100 minutes out the last copy may be ten minutes old by the slow rule.
+  const soon = kickoffWithin(SOON_MS - OLD_AFTER.tagsSoon, kickoffs, now);
   const sources = Object.keys(LONG).filter((k) => at[k] > 0).map((key) => {
     const limit = key === 'tags' && soon ? OLD_AFTER.tagsSoon : OLD_AFTER[key];
     return { key, at: at[key], old: now - at[key] > limit };

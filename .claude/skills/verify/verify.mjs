@@ -76,6 +76,10 @@ window.addEventListener('error', (e) => problems.push(`page error: ${e.message}`
 for (const k of ['window', 'document', 'localStorage', 'history', 'location', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'DOMParser', 'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle']) {
   Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
 }
+// The page's own repeating timers, so a check can run one without waiting for it.
+const repeating = [];
+const realInterval = globalThis.setInterval;
+globalThis.setInterval = (fn, ms, ...rest) => { repeating.push(fn); return realInterval(fn, ms, ...rest); };
 globalThis.fetch = window.fetch = (input) => {
   const url = String(input?.url || input);
   if (/^https?:/.test(url)) return world.fetch(url);
@@ -209,6 +213,22 @@ async function firstVisit() {
   gz.pollers.scoreboard.kick(); gz.pollers.matchups.kick();
   await until('and it recovers', () => text('#conn') !== 'reconnecting' && $$('#matchup .mu-pts').length === 2 && !/Old data/.test(text('#matchup')));
   problems.length = 0; expectNoise = false;
+
+  // The phone was locked for half an hour, so no poll ran. Each part of the
+  // advice has a time of its own, and every one has to say it is old.
+  const { status, sleeper, projections } = gz.state;
+  const times = () => [status.scoreboardAt, sleeper.matchupsAt, sleeper.rostersAt, projections.at];
+  const away = Date.now() - 1800000;
+  status.scoreboardAt = sleeper.matchupsAt = sleeper.rostersAt = projections.at = away;
+  expectNoise = true;                     // a reading older than the last one is refused, aloud
+  repeating.forEach((fn) => fn());
+  expectNoise = false;
+  check('with no poll at all the header still says what is old',
+    /Old data: injury tags .*, scores .*, game clocks .*, rosters /.test(text('#matchup')), text('#matchup'));
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  await until('coming back to the page asks for all four again', () => times().every((t) => t > away + 1000));
+  await until('and the warning goes', () => !/Old data/.test(text('#matchup')));
+  quiet('back from a locked phone');
 
   click('#wk-prev');
   await until('the week arrows move the slate', () => $('#wk-select').value === '2' && $$('#rail [data-game]').length === 1 && !$('#wk-next').disabled);

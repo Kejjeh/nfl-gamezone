@@ -162,9 +162,7 @@ async function pollMatchups() {
 async function pollLeague() {
   if (!state.sleeper.leagueId) return;
   try {
-    state.sleeper.rosters = await sleeper.getRosters(state.sleeper.leagueId);
-    state.sleeper.rostersAt = Date.now();
-    players.onRostersChange();
+    if (await sleeper.refreshRosters()) players.onRostersChange();
   } catch (err) {
     console.warn('[sleeper] roster refresh failed', err);
   }
