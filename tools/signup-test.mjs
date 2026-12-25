@@ -35,7 +35,8 @@ const post = (env, path, body) => worker.fetch(new Request(`https://w${path}`, {
 const signUp = async (env, endpoint, extra = {}) =>
   (await post(env, '/subscribe', { subscription: { endpoint }, bets: [], ...extra })).status;
 const count = (env) => Object.keys(JSON.parse(env.m.get('subs:all'))).length;
-const health = async (env) => (await (await worker.fetch(new Request('https://w/health'), env)).json()).signups;
+const wholeHealth = async (env) => (await worker.fetch(new Request('https://w/health'), env)).json();
+const health = async (env) => (await wholeHealth(env)).signups;
 const A = 'https://fake.push.test/a';
 const B = 'https://fake.push.test/b';
 
@@ -43,6 +44,7 @@ const B = 'https://fake.push.test/b';
   const env = makeEnv();
   for (const [name, extra] of [
     ['no code', {}], ['an empty code', { code: '' }], ['a wrong code', { code: `${CODE}x` }],
+    ['a wrong code of the same length', { code: `${CODE.slice(0, -1)}2` }],
     ['the code in another case', { code: CODE.toUpperCase() }], ['a code that is not text', { code: [CODE] }],
   ]) check(`a new device with ${name} is refused`, await signUp(env, A, extra), 403);
   check('a refused sign-up stores nothing', [count(env), env.GZ.puts], [0, 0]);
@@ -50,6 +52,7 @@ const B = 'https://fake.push.test/b';
 
   check('a new device with the code signs up', await signUp(env, A, { code: ` ${CODE} ` }), 200);
   check('health: one device', await health(env), { code: true, devices: 1 });
+  check('health: the code is not listed as missing', (await wholeHealth(env)).missing.some((m) => m.startsWith('SIGNUP')), false);
   check('health never shows the code', JSON.stringify(await health(env)).includes(CODE), false);
   check('the code is not stored', env.m.get('subs:all').includes(CODE), false);
 
@@ -57,11 +60,15 @@ const B = 'https://fake.push.test/b';
   check('a second device still needs it', await signUp(env, B), 403);
   await post(env, '/unsubscribe', { endpoint: A });
   check('after switching off, coming back needs the code', await signUp(env, A), 403);
+  const before = env.GZ.puts;
+  check('switching off a device never seen is accepted', (await post(env, '/unsubscribe', { endpoint: B })).status, 200);
+  check('and costs no write', env.GZ.puts - before, 0);
 }
 for (const [name, bad] of [['no code set', undefined], ['a blank one', '   '], ['one under 12 characters', 'short']]) {
   const env = makeEnv({ SIGNUP_CODE: bad });
   check(`${name}: nobody new can sign up`, await signUp(env, A, { code: bad ?? '' }), 403);
-  check(`${name}: health says so`, (await health(env)).code, false);
+  check(`${name}: health says so`, [(await health(env)).code,
+    (await wholeHealth(env)).missing.includes('SIGNUP_CODE (12 characters or more)')], [false, true]);
 }
 {
   // Devices signed up before the code existed keep working, code or not.

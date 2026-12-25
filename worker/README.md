@@ -164,14 +164,15 @@ sign a device up and use the day's free allowance.
 - **A new device** types the code once, in Settings under **Phone alerts**. The
   page keeps it on that device, so switching alerts off and on does not ask
   again.
-- **A device already signed up** needs nothing. Its sign-up, bets and switches
-  stay as they are.
+- **A device already signed up** needs nothing while alerts stay on. Its
+  sign-up, bets and switches stay as they are. Switching alerts off removes it,
+  so switching on again asks for the code once.
 - **No code set, or one under 12 characters:** nobody new can sign up.
 - **To change the code**, set the secret again. Signed-up devices stay.
 - **`/health`** shows `"signups":{"code":true,"devices":1}`: whether a code is
   set, and how many devices are signed up. If the number is higher than the
-  devices you own, delete the key `subs:all` in the `GZ` namespace and switch
-  alerts on again on your own.
+  devices you own, delete the key `subs:all` in the `GZ` namespace, then
+  switch alerts off and on again on your own.
 
 `node tools/signup-test.mjs` checks all of this offline.
 
@@ -179,6 +180,7 @@ sign a device up and use the day's free allowance.
 
 The middle part of `gamezone-push.<subdomain>.workers.dev` belongs to the whole
 Cloudflare account: Workers & Pages, then **Change** next to **Your subdomain**.
+Do these steps close together, and not during games.
 The Worker, its storage, secrets and timer stay, and so do the sign-ups: a phone
 reads the address from `push-config.json` on every push.
 
@@ -187,7 +189,9 @@ reads the address from `push-config.json` on every push.
 2. Put the new address in `push-config.json` and publish. Until then a push that
    arrives shows only a general message, because the page still asks the old
    address.
-3. On the phone, delete the old GameZone calendar and tap **Subscribe in
+3. Close and reopen the app on the phone: an open page keeps the old address.
+   Then send a test alert.
+4. On the phone, delete the old GameZone calendar and tap **Subscribe in
    Calendar** again. A calendar keeps the address it was given.
 
 ## In the NFL postseason

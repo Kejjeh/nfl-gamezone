@@ -155,6 +155,7 @@ export default {
         !env.VAPID_PUBLIC_KEY && 'VAPID_PUBLIC_KEY',
         !env.VAPID_SUBJECT && 'VAPID_SUBJECT',
         !env.GZ && 'GZ (KV namespace)',
+        !signupCode(env) && `SIGNUP_CODE (${MIN_CODE} characters or more)`,
       ].filter(Boolean);
       // Matchup swing alerts have settings of their own. A threshold that is
       // set but unreadable turns them off, and is named here.
@@ -339,8 +340,12 @@ export default {
 
     if (url.pathname === '/unsubscribe') {
       const all = await loadSubs(env);
-      delete all[await idFor(body.endpoint || '')];
-      await saveSubs(env, all);
+      const id = await idFor(body.endpoint || '');
+      // Write only for a device on record: a stranger must not cost a write.
+      if (all[id]) {
+        delete all[id];
+        await saveSubs(env, all);
+      }
       return json({ ok: true }, env);
     }
 

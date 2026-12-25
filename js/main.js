@@ -891,7 +891,8 @@ function wireSettings() {
     await paintPush();
     // After the repaint, which clears the message: say why it did not take.
     const msg = document.getElementById('push-msg');
-    if (failed && msg) { msg.textContent = failed; msg.hidden = false; }
+    // Blocked notifications keep the repaint's text: it says where to unblock.
+    if (failed && msg && Notification?.permission !== 'denied') { msg.textContent = failed; msg.hidden = false; }
   });
 
   $('#btn-settings').addEventListener('click', () => {

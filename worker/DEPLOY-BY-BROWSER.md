@@ -80,7 +80,7 @@ will deploy the placeholder — that is expected, you replace the code next.
 
 **4. Replace the code.** Open the Worker → **Edit code** (or **< > Edit**).
 
-The file to paste is `worker/dist/gamezone-push.bundle.js` — about 93 KB
+The file to paste is `worker/dist/gamezone-push.bundle.js` — about 190 KB
 since it carries the win-probability model for matchup swing alerts.
 **Do not type it.** Read the file, put its contents on the clipboard, click
 into the editor, select all (`ctrl+a`), paste (`ctrl+v`), then **Deploy**.
@@ -137,7 +137,7 @@ enabled. Enable it if not — without it there is no URL for the phone to reach.
 
 Cloudflare moves this UI around. Treat the labels above as hints, not gospel —
 navigate by what is on screen toward the named goal (a KV namespace, a
-binding called `GZ`, three secrets, a one-minute cron, a workers.dev route).
+binding called `GZ`, four secrets, a one-minute cron, a workers.dev route).
 
 If a step genuinely is not there, say which one and what you saw instead
 rather than improvising a different mechanism. In particular: do not switch to

@@ -320,11 +320,11 @@ if (target) {
   const body = await health.json();
   check('health reports unconfigured when no key is set', body.configured, false);
   check('health names every missing secret', body.missing,
-    ['VAPID_PRIVATE_JWK', 'VAPID_PUBLIC_KEY', 'VAPID_SUBJECT']);
+    ['VAPID_PRIVATE_JWK', 'VAPID_PUBLIC_KEY', 'VAPID_SUBJECT', 'SIGNUP_CODE (12 characters or more)']);
 
   const healthy = await worker.fetch(new Request('https://w/health'), {
     GZ: makeKV(), VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY,
-    VAPID_SUBJECT: 'mailto:test@example.com',
+    VAPID_SUBJECT: 'mailto:test@example.com', SIGNUP_CODE: 'a-test-sign-up-code',
   });
   const hb = await healthy.json();
   check('health is clean once everything is set', [hb.configured, hb.missing], [true, []]);
