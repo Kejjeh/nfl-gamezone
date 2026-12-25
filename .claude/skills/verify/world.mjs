@@ -274,6 +274,13 @@ const dictionary = Object.fromEntries([
   ...DEFS.map((t) => [t, { first_name: t, last_name: NICK[t], position: 'DEF', team: t, active: true }]),
 ]);
 
+// The same list as sleeper.js keeps it between visits.
+export const storedPlayers = () => ({
+  sleeperPlayers: Object.fromEntries([...PEOPLE.map((p) => [p[1], [p[2], p[3], p[4]]]), ...DEFS.map((t) => [t, [`${t} ${NICK[t]}`, 'DEF', t]])]),
+  sleeperTeamless: {},
+  'sleeperDepth:v2': { depth: { PHI: [['5002', 1], ['5005', 2]] }, spots: {} },
+});
+
 const GAMES = { PHI: ['401', 'DAL'], DAL: ['401', 'PHI'], BUF: ['402', 'NYJ'], NYJ: ['402', 'BUF'], KC: ['403', 'DEN'], DEN: ['403', 'KC'] };
 const PROJ = { QB: { pass_yd: 250, pass_td: 1.6, pass_int: 0.7, rush_yd: 15 }, RB: { rush_yd: 60, rush_td: 0.5, rec: 2, rec_yd: 15 }, WR: { rec: 5, rec_yd: 62, rec_td: 0.4 }, TE: { rec: 4, rec_yd: 40, rec_td: 0.3 }, K: { fgm: 1.7, fgm_30_39: 1.7, xpm: 2.2 }, DEF: { sack: 2.2, int: 0.8, pts_allow: 21 } };
 const ACTUAL = { QB: { pass_yd: 230, pass_td: 1, pass_att: 30 }, RB: { rush_yd: 55, rush_att: 14, rec: 2, rec_yd: 11, rec_tgt: 3 }, WR: { rec: 4, rec_yd: 51, rec_tgt: 7 }, TE: { rec: 3, rec_yd: 30, rec_tgt: 4 }, K: { fgm: 2, fgm_30_39: 2, xpm: 2 }, DEF: { sack: 2, int: 1 } };
@@ -294,6 +301,8 @@ for (let week = 1; week <= 18; week += 1) {
 export function createWorld() {
   let td = false;
   let down = false;
+  let silent = null;     // addresses that never answer, as on a dead connection
+  let refuse = 0;        // Sleeper user requests still to be refused
   const asked = [];      // every upstream path, in order
   const unknown = [];    // anything this world has no answer for
 
@@ -349,8 +358,12 @@ export function createWorld() {
     asked, unknown,
     touchdown() { td = true; },
     outage(on) { down = on; },
+    silence(pattern) { silent = pattern; },
+    refuseUser(times) { refuse = times; },
     async fetch(url) {
       asked.push(url);
+      if (silent?.test(url)) return new Promise(() => {});
+      if (refuse && /\/v1\/user\//.test(url)) { refuse -= 1; return new Response('unavailable', { status: 503 }); }
       if (down) return new Response('unavailable', { status: 503 });
       const body = answer(url);
       if (body === undefined) { unknown.push(url); return new Response('not in the made-up world', { status: 404 }); }

@@ -17,9 +17,12 @@ async function get(path, ms) {
 
 export const getNflState = () => get('/state/nfl');
 
+// Sleeper answered, and the answer is no: asking again will not change it.
+const final = (message) => Object.assign(new Error(message), { final: true });
+
 export async function resolveUser(username) {
   const u = await get(`/user/${encodeURIComponent(username.trim())}`);
-  if (!u || !u.user_id) throw new Error(`No Sleeper user "${username}"`);
+  if (!u || !u.user_id) throw final(`No Sleeper user "${username}"`);
   return u;
 }
 
@@ -73,7 +76,19 @@ export function slimPlayers(all) {
   return { slim, teamless, depth, spots };
 }
 
-export async function loadPlayers() {
+// Asked for by the header and by the bridge, whichever comes first: one download.
+let playersAsk = null;
+export function loadPlayers() {
+  playersAsk ||= readPlayers().finally(() => { playersAsk = null; });
+  return playersAsk;
+}
+
+const COPY_TTL = 8 * 864e5;     // Sunday to Sunday
+
+// The last list this browser stored, a day old or a week: names, positions and
+// teams that hardly change, on screen while the day's list (14 MB) loads. Injury
+// tags are not in it (projections.js). True when there is one.
+export function storedPlayers() {
   const cached = store.get('sleeperPlayers');
   const cachedTeamless = store.get('sleeperTeamless');
   // v2 holds every QB/RB/WR/TE and their spots; the old RB-only key would
@@ -86,18 +101,40 @@ export async function loadPlayers() {
     state.sleeper.teamless = cachedTeamless;
     state.sleeper.depth = cachedDepth.depth;
     state.sleeper.spots = cachedDepth.spots;
-    return cached;
+    return true;
   }
+  return false;
+}
 
-  const { slim, teamless, depth, spots } = slimPlayers(await get('/players/nfl', PLAYERS_MS));
-  store.set('sleeperPlayers', slim, TTL.sleeperPlayers);
-  store.set('sleeperTeamless', teamless, TTL.sleeperPlayers);
-  store.set('sleeperDepth:v2', { depth, spots }, TTL.sleeperPlayers);
+let todays = false;           // downloaded by this page, whether or not it could be stored
+
+async function readPlayers() {
+  if (todays && state.sleeper.players) return state.sleeper.players;
+  const held = storedPlayers();
+  if (held && store.get('sleeperPlayersToday')) return state.sleeper.players;
+
+  let raw;
+  try {
+    raw = await get('/players/nfl', PLAYERS_MS);
+  } catch (err) {
+    if (!held) throw err;
+    console.warn('[sleeper] player list failed, keeping the stored one', err);
+    return state.sleeper.players;
+  }
+  const { slim, teamless, depth, spots } = slimPlayers(raw);
+  const kept = [
+    store.set('sleeperPlayers', slim, COPY_TTL),
+    store.set('sleeperTeamless', teamless, COPY_TTL),
+    store.set('sleeperDepth:v2', { depth, spots }, COPY_TTL),
+  ];
+  // Only a list stored whole is today's; else the next visit asks again.
+  if (kept.every(Boolean)) store.set('sleeperPlayersToday', true, TTL.sleeperPlayers);
   store.del('sleeperDepth');
   state.sleeper.players = slim;
   state.sleeper.teamless = teamless;
   state.sleeper.depth = depth;
   state.sleeper.spots = spots;
+  todays = true;
   return slim;
 }
 
@@ -108,13 +145,15 @@ export const playerTeam = (id) => state.sleeper.players?.[id]?.[2] || '';
 
 /* ---------- league + live matchup ---------- */
 
+let connects = 0;
 export async function connect(username, preferredLeagueId) {
   const s = state.sleeper;
+  const ask = ++connects;
   const user = await resolveUser(username);
 
   const leagues = await getLeagues(user.user_id);
   if (!leagues || !leagues.length) {
-    throw new Error('That Sleeper account has no 2026 NFL leagues.');
+    throw final('That Sleeper account has no 2026 NFL leagues.');
   }
 
   const league = leagues.find((l) => l.league_id === preferredLeagueId) || leagues[0];
@@ -125,6 +164,10 @@ export async function connect(username, preferredLeagueId) {
   const mine = rosters.find(
     (r) => r.owner_id === user.user_id || (r.co_owners || []).includes(user.user_id)
   );
+
+  // Typed into the dialog while the remembered league was still loading: the
+  // last one asked for wins.
+  if (ask !== connects) throw Object.assign(new Error('Another league was connected'), { superseded: true });
 
   // Nothing above touches the page's state, and nothing below waits, so a poll
   // never sees one league's id beside another's rosters.

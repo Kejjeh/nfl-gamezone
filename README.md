@@ -463,6 +463,28 @@ The two-minute refresh costs about 2 KB/s in that window, against about 34 KB/s
 for a full slate. Pinned offline by `tools/freshness-test.mjs`
 and, for the page's own timers and events, by the `verify` skill.
 
+### Opening the page
+
+The lineup used to come last: scoreboard, every live game's plays, every box
+score one after another, and only then Sleeper. Now the scoreboard is followed by
+your lineup and the feed side by side. Time until the header gives a win chance
+and its start/sit button, in Chromium against a made-up Sunday with ten live games
+(`verify`'s world, answers delayed and squeezed to the line; 2026-12-25):
+
+| Line | Before | After |
+|---|---|---|
+| 5 Mbps, 120 ms | 5.3 s | 1.5 s |
+| the same, first open of the day | 18.5 s | 1.5 s |
+| the same, one game's plays never answer | 34 s | 1.4 s |
+| 1.5 Mbps, 200 ms | 13.9 s | 4.8 s |
+| 5 Mbps, a browser with no stored player list | 18.5 s | 15.0 s |
+
+The first open of a day waited for Sleeper's player list (assumed 2.5 MB
+compressed here). A copy up to eight days old now serves until the new one lands;
+injury tags never came from it. If Sleeper cannot be reached at all, the page
+keeps trying instead of stopping at the first failure. These are simulated
+lines, not a phone.
+
 ### Red-zone alerts name your starters
 
 The red-zone notification (one per drive, on the rising edge) adds a line with
@@ -837,8 +859,8 @@ above nine), so it is seen from the feed. With no league, no lineup or no
 season loaded yet, there is no badge rather than a 0.
 
 So that the badge is right before the view is ever opened, **a connected
-league now loads the season in the background**, four seconds after the feed's
-first polls. Scored weeks are cached, so after the first load that is the
+league now loads the season in the background**, once the feed's first polls
+are done. Scored weeks are cached, so after the first load that is the
 current week's file and the trending list. Without a league nothing loads
 until the view opens, as before.
 

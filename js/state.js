@@ -19,6 +19,7 @@ export const state = {
     myLineup: [], oppLineup: [], slotLabels: [],
     pointsByPlayer: new Map(),
     error: null,
+    connecting: false,        // a remembered league is being opened (main.js initSleeper)
     // When the lineups and the rosters last arrived, and which league and
     // week the lineups are for (sleeper.js, freshness.js).
     matchupsAt: 0, matchupsKey: null, rostersAt: 0,

@@ -1,6 +1,6 @@
 // One poller is one loop, however often it is started or kicked (js/poller.js).
 //
-//   node tools/poller-test.mjs        expect: 5 passed, 0 failed
+//   node tools/poller-test.mjs        expect: 8 passed, 0 failed
 //
 // Offline and deterministic: timers are a list, run by hand.
 import { createPoller } from '../js/poller.js';
@@ -43,6 +43,15 @@ console.warn = warn;
 
 p.stop();
 eq('stopped, nothing waits', timers.size, 0);
+
+polls = 0;
+p.start({ wait: true }); await settle();
+eq('told to wait, it does not ask at once', [polls, [...timers.values()].map((t) => t.ms)], [0, [100]]);
+p.kick(); p.start({ wait: true }); await settle();   // the start lands on a call already running
+eq('nor add a second loop beside a call that is running', [polls, timers.size], [1, 1]);
+await pass();
+eq('and one interval on it asks', polls, 2);
+p.stop();
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;
