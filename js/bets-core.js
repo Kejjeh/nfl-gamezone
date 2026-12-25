@@ -149,6 +149,13 @@ function shortfall(current, line, cmp) {
 //   open                - live and undecided
 //   pending             - the game has not kicked off
 //   unknown             - no player or game matched; nothing can be said
+//
+// ctx.boxFor(game), when the caller has one, says how the game's box score was
+// read: 'final' (after the game ended), 'live' (before), or null (not read).
+// It matters twice. A player with no stats is on 0 only if the box score was
+// read; and a finished game settles a leg only on a box score read after the
+// whistle, because the last live one can be a drive old. Without boxFor the
+// stats are taken to be as current as the game.
 export function legProgress(leg, ctx) {
   if (isGameMarket(leg.market)) return gameLegProgress(leg, ctx);
 
@@ -157,22 +164,31 @@ export function legProgress(leg, ctx) {
   const def = MARKETS[leg.market];
 
   if (!def) return bare('unknown', 'unsupported market');
-  if (!game) return bare('unknown', leg.athleteId ? 'no game found' : 'player not matched');
+  // Before the game: a slip's team hint can find a game for a name that matched
+  // nobody, and that player's 0 would settle the bet.
+  if (!leg.athleteId) return bare('unknown', 'player not matched');
+  if (!game) return bare('unknown', 'no game found');
 
   if (game.state === 'pre') {
     return { ...bare('pending', kickoffLabel(game)), line: leg.line, current: null, game };
   }
+  const box = ctx.boxFor ? ctx.boxFor(game) : (game.state === 'post' ? 'final' : 'live');
+  if (!cats && !box) {
+    // No box score, so no number: `current` stays null and diffLegs() keeps
+    // the last one seen instead of reading a missing fetch as a fall to 0.
+    return { ...bare('open', 'waiting for the box score'), line: leg.line, game };
+  }
+  const final = game.state === 'post' && box === 'final';
   if (!cats) {
     // The game is on but this player has no line yet - they have not touched
     // the ball. That is 0, not "unknown".
-    return resolve(leg, 0, game, def);
+    return resolve(leg, 0, game, def, final);
   }
   const current = def.read(cats);
-  return resolve(leg, current == null ? 0 : current, game, def);
+  return resolve(leg, current == null ? 0 : current, game, def, final);
 }
 
-function resolve(leg, current, game, def) {
-  const final = game.state === 'post';
+function resolve(leg, current, game, def, final = game.state === 'post') {
   const binary = !!def.binary;
   const line = binary ? 1 : Number(leg.line);
   const cmp = binary ? 'gte' : (leg.cmp || 'gt');
@@ -365,7 +381,9 @@ const snapLeg = ({ leg, prog }) => ({
   pct: prog.pct ?? 0,
 });
 
-const gameOver = (l) => l.prog.game?.state === 'post';
+// `final`, not the game's state: a player leg is final only once its box score
+// was read after the whistle (legProgress).
+const gameOver = (l) => l.prog.final === true;
 
 // Final means final. An under that is already busted is arithmetically decided
 // and the books would settle it, but ESPN revises stat lines during a game and

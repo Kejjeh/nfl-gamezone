@@ -81,11 +81,15 @@ export function updateLeg(betId, legId, patch) {
 
 /* --------------------------------------------------- the live stat context */
 
-// bets-core asks for two things and nothing else, which is what lets the same
+// bets-core asks for three things and nothing else, which is what lets the same
 // file run in a Worker that has no app state.
 export function ctx() {
   return {
     statsFor: (athleteId) => state.playerStats.get(String(athleteId))?.cats || null,
+    boxFor: (game) => {
+      const box = state.boxscores.get(String(game.id));
+      return box ? (box.final ? 'final' : 'live') : null;
+    },
     gameFor: (leg) => {
       if (leg.eventId) return state.games.get(String(leg.eventId)) || null;
       if (leg.athleteId) {
