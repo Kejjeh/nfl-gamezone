@@ -18,6 +18,7 @@ for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 102 passed, 0 failed
 node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 27 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 184 passed, 0 failed
+node tools/season-load-test.mjs                 # season loading when Sleeper fails, Sleeper's week outside the season, which weeks are still to come; stubbed; offline. expect: 24 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed
 node tools/forced-fumbles-test.mjs               # forced fumbles + special-teams defence counts, weeks 1-15 against Sleeper, misses pinned; offline. expect: 2248 passed, 0 failed
 node tools/forced-fumbles-fixtures-gen.mjs 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15   # rebuild those fixtures; settled weeks only; LIVE ESPN+Sleeper (free). expect: wrote ..., 224 games
@@ -359,6 +360,9 @@ npm test                                        # the same, then tools/worker-li
   one.** On a Tuesday it is already the next week, with no stats and no points.
   `display_week` is the one with results, but it lags into a Thursday game.
   The matchup and the season table both follow the week the dashboard shows.
+- **"What is still to come" starts at `ros-ui.fromWeek()`, never at the week on
+  screen**, and Sleeper's week comes from `season.nflWeeks()`, which throws rather
+  than guess week 1 and reads the postseason as a finished season.
 - **Games played is counted, never read from `gp` or `gms_active`.** Over the
   535 players who score more than a point, `gp` agreed with the counted truth
   on 370 and `gms_active` on 474.

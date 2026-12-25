@@ -47,8 +47,18 @@ async function weekClaims(leagueId, week, current) {
   return claims;
 }
 
+let noWeekAt = 0;
 async function ensure(leagueId) {
-  const { week } = await season.nflWeeks();
+  // render() calls this every time, so a failure waits before it asks again.
+  if (Date.now() - noWeekAt < RETRY_MS) return;
+  let week;
+  try { week = Math.min((await season.nflWeeks()).week, season.LAST_WEEK); }
+  catch (e) {
+    noWeekAt = Date.now();
+    load.error = e.message || String(e);
+    render();
+    return;
+  }
   const want = `${leagueId}:${week}`;
   if (load.loadingKey === want) return;
   if (load.key === want && Date.now() - load.at < (load.error ? RETRY_MS : FRESH_MS)) return;
@@ -108,7 +118,9 @@ export function render(host = $('#pl-tool')) {
   if (!load.key?.startsWith(want)) {
     // Not loaded for this league: nothing old may show.
     ensure(s.leagueId);
-    host.innerHTML = message('Loading this league’s waiver claims…');
+    host.innerHTML = message(load.error && !load.loadingKey
+      ? `Could not read this league’s transactions.<br><span class="pl-sub">${esc(load.error)}</span>`
+      : 'Loading this league’s waiver claims…');
     return;
   }
   ensure(s.leagueId);                         // a new transaction week refetches

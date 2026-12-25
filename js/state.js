@@ -76,6 +76,8 @@ export const state = {
     // Sleeper's transaction week: weeks before it are finished (season.js
     // completedWeeks). The bench and luck tools read only those.
     nflWeek: 0,
+    // Weeks that did not load, and when the last load ended (season.js).
+    missing: [], at: 0,
     // Every completed week's league matchups, for the bench and luck tools.
     // `key` is league:weeks, so a new league or a new week refetches.
     matchups: { key: null, loadingKey: null, weeks: new Map(), loading: false, error: null },

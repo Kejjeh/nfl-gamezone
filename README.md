@@ -1187,6 +1187,23 @@ Summing the nine weekly files, each of which was checked against Sleeper, is the
 only total that agrees with what the league actually awarded week by week. It
 also makes games played exact and the weekly breakdown free.
 
+### When Sleeper does not answer
+
+One failed request for Sleeper's week number used to read as "week 1", and the
+table, the waiver alerts and every season tool then ran on a one-week season
+until a reload. It is an error now, and it is asked again with the ten-minute
+roster poll. A week whose file does not load is left out, named in the table's
+caption and asked for again after ten minutes; a week already on screen keeps
+its copy. A page left open reads the week in play again every hour.
+
+Outside this season's regular season Sleeper's week counts something else, so
+the season reads as finished: eighteen weeks, all complete. The waiver alerts
+stop once the league's championship week is over.
+
+What is "still to come" (Compare, the alerts, trades, ROS) follows Sleeper's own
+week, never the week the page is showing. Looking back at week 8 used to count
+the weeks since as future points. All pinned by `tools/season-load-test.mjs`.
+
 ### Games played is counted, not read
 
 Both `gp` and `gms_active` exist on a stats record and neither is the number a

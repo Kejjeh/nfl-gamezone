@@ -20,6 +20,7 @@
 import { SLEEPER, SEASON, LS_PREFIX } from './config.js';
 import * as store from './store.js';
 import { state } from './state.js';
+import { timeLimit } from './net.js';
 import * as scoring from './scoring.js';
 import * as sleeper from './sleeper.js';
 import { TEAMS } from './teams.js';
@@ -87,7 +88,7 @@ export function teamDefName(abbr) {
 }
 
 async function getJson(path) {
-  const res = await fetch(`${SLEEPER}${path}`, { cache: 'no-store' });
+  const res = await fetch(`${SLEEPER}${path}`, { cache: 'no-store', signal: timeLimit() });
   if (!res.ok) throw new Error(`Sleeper HTTP ${res.status} for ${path}`);
   return res.json();
 }
@@ -95,21 +96,38 @@ async function getJson(path) {
 // Sleeper's own idea of where the season is. `week` is the transaction week,
 // which is already 10 while week 10 has no stats at all; `display_week` is the
 // last week with results. Defaulting to `week` shows an empty table.
+//
+// Outside this season's regular season its week number counts something else
+// (the NFL playoffs start again at 1), so the season reads as finished: every
+// week is over and the next one would be 19.
+//
+// A failed read falls back to the last answer, and throws without one. It used
+// to answer "week 1", so one failed request at start showed week 1 as the whole
+// season until a reload.
+export const LAST_WEEK = 18;
+let lastWeeks = null;
+
+export function readNflState(st) {
+  const week = Number(st?.week), display = Number(st?.display_week);
+  const type = st?.season_type || 'regular';
+  if (type === 'post' || type === 'off' || (st?.season && Number(st.season) > SEASON)) {
+    return { week: LAST_WEEK + 1, display: LAST_WEEK };
+  }
+  if (!(week >= 1) && type !== 'pre') throw new Error('Sleeper did not say which week it is');
+  return { week: week >= 1 && type === 'regular' ? week : 1, display: type === 'regular' ? (display >= 1 ? display : week) : 1 };
+}
+
 export async function nflWeeks() {
   const cached = store.get('nflWeeks');
-  if (cached) return cached;
+  if (cached) { lastWeeks = cached; return cached; }
   try {
-    const st = await sleeper.getNflState();
-    const rec = {
-      week: Number(st.week) || 1,
-      display: Number(st.display_week) || Number(st.week) || 1,
-    };
-    store.set('nflWeeks', rec, 3e5);
-    return rec;
+    lastWeeks = readNflState(await sleeper.getNflState());
+    store.set('nflWeeks', lastWeeks, 3e5);
   } catch (e) {
-    console.warn('[season] nfl state failed, assuming week 1', e);
-    return { week: 1, display: 1 };
+    if (!lastWeeks) throw e;
+    console.warn('[season] nfl state failed, keeping the last answer', e);
   }
+  return lastWeeks;
 }
 
 // One week, projected down to { pid: points } the moment it arrives. The raw
@@ -158,13 +176,17 @@ async function loadWeek(week, current, tag) {
 export const usageKey = (week) => `wkuse:${SEASON}:${week}`;
 
 // Every completed week, newest first so the table fills in from the end the
-// user cares about. Failures degrade to a shorter season rather than an empty
-// table: a missing week costs that column, not the view.
+// user cares about. A week that does not load costs that week, not the view: it
+// is listed in `state.season.missing`, the table says so, and players.js asks
+// again. With no week at all there is no season to show, so that throws.
 export async function loadSeason(onWeek) {
   const { display } = await nflWeeks();
   const tag = rulesTag();
   const weeks = new Map();
   const usage = new Map();
+  const missing = [];
+  // A reload that cannot get a week keeps the copy already on screen.
+  const held = state.season.loaded && state.season.rulesTag === tag ? state.season : null;
 
   for (let w = display; w >= 1; w -= 1) {
     try {
@@ -174,13 +196,20 @@ export async function loadSeason(onWeek) {
       onWeek?.(weeks.size, display);
     } catch (e) {
       console.warn(`[season] week ${w} failed`, e);
+      if (held?.weeks.has(w)) {
+        weeks.set(w, held.weeks.get(w));
+        if (held.usage.has(w)) usage.set(w, held.usage.get(w));
+      } else missing.unshift(w);
     }
   }
+  if (!weeks.size) throw new Error("Sleeper's weekly stats did not answer");
 
   state.season.weeks = weeks;
   state.season.usage = usage;
   state.season.through = display;
   state.season.nflWeek = (await nflWeeks()).week;
+  state.season.missing = missing;
+  state.season.at = Date.now();
   state.season.rulesTag = tag;      // what these numbers were scored under
   state.season.loaded = true;
   return weeks;
