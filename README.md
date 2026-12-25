@@ -1504,6 +1504,8 @@ whole season.
 | Interceptions | the `interceptions` group, summed | - |
 | Fumble recoveries | **walk the play's own text**, tracking which side holds the ball, and credit a recovery only when the recovering side is not the side that fumbled | **347 of 348**, and nothing cheaper survives the season. The opponent's team-stat `fumblesLost`, which this replaces, reads **323**: it counts fumbles recovered on special teams, which Sleeper books as the separate `def_st_fum_rec`. Summing the team's own `fumblesRecovered` counts a player falling on his own team's fumble, which is most fumbles. ESPN's `type.text` reads **342** and "possession changed" reads **343** — see [Why a fumble recovery has to be read as a sentence](#why-a-fumble-recovery-has-to-be-read-as-a-sentence) |
 | Blocked kicks | the play **type**, credited to the side that did not have the ball — **plus** the blocked conversion, which ESPN gives no play of its own | **348 of 348**. `Blocked Field Goal`, `Blocked Punt` and `Blocked Punt Touchdown` are typed plays, but a blocked **extra point** is written into the *text of the touchdown play before it*, typed `Passing Touchdown` or `Rushing Touchdown`, in two wordings: `extra point is Blocked (D.Odeyingbo)` and, once, `(Ryan Fitzgerald PAT blocked)`. Four of the 17 blocks in Weeks 1-12 are these, so the play type alone reads **344** and is 2 points low on each. `Illegal Block Above the Waist`, `Chop Block` and `Low Block` are penalties, and far more common than real blocks |
+| Forced fumbles (`ff`) | the name ESPN puts after the word: `FUMBLES (B.Okereke)`, credited to the side without the ball | **439 of 448** team-sides of Weeks 1-15. `(Aborted)` is a bad snap, not a name. When the offence strips the man who just intercepted it, Sleeper books `ff_misc` and not the defence's `ff`: counting those was wrong 7 times. The nine left all read one low, because ESPN's text names no forcer - see [the misses no rule can fix](#the-misses-no-rule-can-fix) |
+| Special teams (`def_st_ff`, `def_st_fum_rec`, `def_st_td`) | the same walk on kicks and punts; touchdowns from `scoringPlays` typed as a kickoff or punt return, or a blocked kick | **446, 447 and 448 of 448**. Scored only by a league that sets the keys |
 | Defensive TDs | the **intersection** of a closed type list and the per-player `defensiveTouchdowns` column — `min(list, column)` | every single source fails on its own. The team-stat `defensiveTouchdowns`: **LV reads 2 having scored none**, its only non-offensive score a 95-yard kickoff return. The player column: it counts that same kickoff return, and PHI's blocked punt in Week 12, as defensive. The play's descriptions: they count a Dallas **tight end** recovering his own offence's fumble in the end zone in Week 8, typed `Fumble Return Touchdown`, which Sleeper scores for nobody's defence. The list knows what kind of score it was; the column knows a defender scored it. **Subtracting** returns from the column instead — which this repo shipped briefly — is not a 1:1 pairing: 3 of the 7 return touchdowns in Weeks 1-12 were scored by a pure returner who is in **no defensive group at all**, so the column never counted them, and a team with such a return *and* a real defensive touchdown would have had the real one silently cancelled |
 | Safeties | `scoringPlays`, by type `SF` **or** a play text ending "Safety" | they are in no stat group at all - the same reason field-goal distance comes from here. The text matters: a Week 2 safety was typed `Pass Incompletion` with no abbreviation, its play text reading simply "Team Safety". Missing it also overcharged the opponent by 2 |
 | Points allowed | the opponent's score, **minus 6 per defensive touchdown and 2 per safety, and nothing else** | the raw score disagreed on 5 of the first 64 team-sides measured. The subtraction is narrower than it looks: the conversion kick after a defensive touchdown still counts against the defence, so Denver read 15 against Pittsburgh's 27 rather than 13, and a special-teams return touchdown is charged in full - the Jets ate all 38 of Las Vegas's Week 8 points, Dylan Laube's 95-yard kickoff return among them. If the deductions ever exceed the score the code **warns and charges the raw score**: clamping to 0 would hand out `pts_allow_0`, worth +10 and the largest single item on the board |
@@ -1611,10 +1613,7 @@ on its own.
 The blocked-kick and fumble-recovery gaps that used to be here are closed, and
 both counts are now asserted against Sleeper rather than excluded. Two
 disagreements remain over Weeks 1-12, and **neither is a missing source** -
-both are upstream, and together they are the audit's 4 failures. What the
-Leaders board still names under the DEF board is the special-teams side of the
-slot (`def_st_fum_rec`, `def_st_td`, `def_st_ff`, `blk_kick_ret_td`), which
-full-PPR defaults do not score at all.
+both are upstream, and together they are the audit's 4 failures.
 
 - **One fumble recovery Sleeper itself counted twice.** Chicago's only Week 1
   recovery was a muffed punt - `Ji.Horn MUFFS catch, RECOVERED by CHI-K.Davis`
@@ -1630,6 +1629,23 @@ full-PPR defaults do not score at all.
   and Sleeper credited Carolina with 2. Nothing in either field distinguishes
   this from the Watt case, where the team line was the right one. The team line
   stays, on the 347-of-348 evidence above.
+
+#### The misses no rule can fix
+
+A league can also score forced fumbles and special teams, which the full-PPR
+defaults do not. Until 2026-12-25 the Leaders board left all four keys out, so
+in a league scoring `ff` a defence read a point low per forced fumble. They
+are counted now, and 12 of 1,792 checks over the 448 team-sides of Weeks 1-15
+still miss, **every one of them low**: nine `ff`, two `def_st_ff` and one
+`def_st_fum_rec`. In each, Sleeper credits a fumble whose ESPN text names no
+forcer, or that the play-by-play does not describe at all. For a league that
+scores `ff`, the DEF board says so in a note.
+
+`tools/forced-fumbles-test.mjs` holds every one of those team-sides offline and
+pins the misses by name, so a rule that adds one or fixes one fails the test.
+`tools/forced-fumbles-fixtures-gen.mjs` rebuilds the data. The live audit
+prints the four as rates and fails under 95%. `blk_kick_ret_td` is still not
+counted: no Sleeper defence row carried it in Weeks 1-15.
 
 Cosmetic and known: `yds_allow` can differ from Sleeper's by a single yard (2
 team-sides in Week 12). This league sets no `yds_allow_*` key, so it scores

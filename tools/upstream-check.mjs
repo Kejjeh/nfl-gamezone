@@ -308,7 +308,7 @@ async function checkPlays(id, summary) {
     for (const t of box.teams) {
       need(ep2, `${t.abbr} categories passing/rushing/receiving`, ['passing', 'rushing', 'receiving'].every((c) => t.categories[c]?.rows?.length));
       const def = t.defense;
-      need(ep2, `${t.abbr} defence counts not null`, def && ['sacks', 'ints', 'fumRec', 'blkKick', 'defTd', 'safeties', 'ptsAllowed']
+      need(ep2, `${t.abbr} defence counts not null`, def && ['sacks', 'ints', 'fumRec', 'blkKick', 'defTd', 'safeties', 'ptsAllowed', 'ff', 'stFf', 'stFumRec', 'stTd']
         .every((k) => def[k] != null), def ? JSON.stringify(def) : 'no defence');
     }
     const kicks = summary.scoringPlays.filter((p) => p.type?.abbreviation === 'FG').length;

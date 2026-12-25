@@ -53,6 +53,15 @@ if (!weeks.length) {
   process.exit(2);
 }
 
+// The defaults score none of these, so they are in no TOTAL, and they cannot
+// all be exact: ESPN's text sometimes names no forcer. They are a rate, held to
+// 95%, rather than named failures; forced-fumbles-test.mjs pins each miss.
+// Measured on weeks 1-15: ff 439/448, def_st_ff 446, def_st_fum_rec 447, def_st_td 448.
+const RATES = { ff: 'ff', def_st_ff: 'stFf', def_st_fum_rec: 'stFumRec', def_st_td: 'stTd' };
+const RATE_MIN = 0.95, RATE_SIDES = 100;
+const agreed = Object.fromEntries(Object.keys(RATES).map((k) => [k, 0]));
+let allSides = 0;
+
 const rules = defaultRules();              // no league connected: full-PPR defaults
 let checks = 0, failed = 0;
 
@@ -79,8 +88,10 @@ for (const week of weeks) {
       const s = sleeper[t.abbr] || sleeper[TEAM_ALIASES[t.abbr]];
       if (!s) { console.log(`  !! no Sleeper row for ${t.abbr}`); continue; }
       sides++;
+      allSides++;
 
       const got = defensePoints(t.defense, rules);
+      for (const [k, ours] of Object.entries(RATES)) if (got[ours] === (s[k] ?? 0)) agreed[k]++;
       // Sleeper's own row under the same rules: Σ stats[key] × rules[key].
       const want = Object.entries(rules)
         .reduce((a, [k, w]) => a + (typeof s[k] === 'number' ? s[k] * w : 0), 0);
@@ -113,6 +124,13 @@ for (const week of weeks) {
     }
   }
   console.log(`  ${sides} team-defences checked`);
+}
+
+console.log('');
+for (const [k, n] of Object.entries(agreed)) {
+  const low = allSides >= RATE_SIDES && n / allSides < RATE_MIN;
+  if (low) failed++;
+  console.log(`  ${low ? '!!' : 'rate'} ${k} agrees with Sleeper on ${n}/${allSides} team-sides${low ? ` (under ${RATE_MIN * 100}%)` : ''}`);
 }
 
 console.log(`\n${checks - failed}/${checks} exact, ${failed} failed`);
