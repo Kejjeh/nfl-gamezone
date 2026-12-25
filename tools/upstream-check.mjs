@@ -71,6 +71,13 @@ async function get(endpoint, url) {
     cacheHeaders.push(`${endpoint}: ${['date', 'age', 'cache-control', 'cf-cache-status', 'last-modified'].map((h) => `${h}=${res.headers.get(h) ?? '-'}`).join(' ')}`);
   }
   timings.push({ endpoint, ms: Date.now() - t0, bytes: text.length });
+  // GitHub allows 60 anonymous reads an hour for each address, and a workflow
+  // runner shares its address with strangers. That refusal says nothing about
+  // the page's data, so it is a named skip; any other 403 still fails.
+  if ([403, 429].includes(res.status) && new URL(url).host === 'api.github.com' && res.headers.get('x-ratelimit-remaining') === '0') {
+    skipped.push(`${endpoint} (GitHub's hourly limit for this runner's address is used up)`);
+    return null;
+  }
   if (!need(endpoint, `HTTP 200`, res.ok, `got HTTP ${res.status}`)) return null;
   try {
     return JSON.parse(text);
@@ -489,6 +496,24 @@ if (WITH_PLAYERS) {
       const keysOf = (pick) => [...new Set(projectionRows.flatMap((r) => timeKeys(pick(r))))];
       for (const k of keysOf((r) => r)) console.log(`  row.${k}: ${stamp((r) => r[k])}`);
       for (const k of keysOf((r) => r.player)) console.log(`  row.player.${k}: ${stamp((r) => r.player?.[k])}`);
+      // Is the tag joined when the request is answered, or frozen with the
+      // week's batch? A week finished long ago tells the two apart: its rows
+      // must carry today's tags. Both repos rely on that.
+      const oldWeek = Math.max(1, doneWeek - 5);
+      const oldRows = oldWeek < doneWeek ? await get('sleeper /projections/nfl (finished week)',
+        `${SL}/projections/nfl/${SEASON}/${oldWeek}?${new URLSearchParams([['season_type', 'regular'], ...FANTASY.map((x) => ['position[]', x])])}`) : null;
+      if (Array.isArray(oldRows)) {
+        const oldTags = new Map(oldRows.filter((r) => isObj(r.player)).map((r) => [String(r.player_id), r.player.injury_status || null]));
+        const both = pool.filter(([id]) => oldTags.has(id));
+        const same = both.filter(([id, p]) => (p.injury_status || null) === oldTags.get(id));
+        const taggedBoth = both.filter(([, p]) => p.injury_status);
+        const taggedSame = taggedBoth.filter(([id, p]) => p.injury_status === oldTags.get(id));
+        const written = Math.max(0, ...oldRows.map((r) => Number(r.updated_at) || 0));
+        console.log(`  week ${oldWeek} rows, last written ${written ? new Date(written).toISOString().slice(0, 16) : 'unknown'}: ${same.length} of ${both.length} tags equal today's; `
+          + `of the ${taggedBoth.length} tagged today, ${taggedSame.length} are tagged the same`);
+        need('sleeper /projections/nfl', "a finished week's rows carry today's injury tags (>= 90% of the tagged)",
+          taggedBoth.length > 0 && taggedSame.length >= 0.9 * taggedBoth.length, `${taggedSame.length} of ${taggedBoth.length}`);
+      }
       console.log(`  read ${Math.round((Date.now() - projectionsReadAt) / 1000)} s apart; ${cacheHeaders.join(' | ')}`);
       need('sleeper /projections/nfl', 'injury tags agree with the player list (>= 90%)',
         withRow.length > 0 && differ.length <= 0.1 * withRow.length, `${differ.length} of ${withRow.length} differ`);

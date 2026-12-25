@@ -78,5 +78,9 @@ export function oldBrief(fresh, clock) {
 // The popover's plain statement of when each part was read, old or not.
 export function readAt(fresh, clock) {
   const parts = fresh.sources.map((s) => `${SHORT[s.key]} ${clock(s.at)}`);
-  return parts.length ? `Read at: ${parts.join(', ')}.` : '';
+  // Sleeper serves projections, tags included, from a copy it renews every
+  // ten minutes (s-maxage=600, measured 2026-12-25), and a page cannot read
+  // how old that copy was.
+  const lag = fresh.sources.some((s) => s.key === 'tags') ? ' Sleeper\'s tags can run 10 minutes behind.' : '';
+  return parts.length ? `Read at: ${parts.join(', ')}.${lag}` : '';
 }

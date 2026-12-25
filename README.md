@@ -437,6 +437,12 @@ and never under "Ready". `js/freshness.js` holds the rules.
 | Game clocks and kickoffs (ESPN) | every 6 s live, 60 s otherwise | 4 minutes |
 | League rosters | every 10 minutes | 25 minutes |
 
+Sleeper serves projections, tags included, from a cached copy it renews every
+10 minutes (`s-maxage=600`), so a tag can be that much older than the time shown.
+The popover says so. At one moment on 2026-12-25 the tags on the projection rows
+matched Sleeper's own player list for all 885 players who had a row, of 894 on a
+team; the daily live check repeats that count.
+
 Each limit is at least two missed reads, so one slow answer never raises it.
 When something is old, the header says which part and from when, the start/sit
 button reads "Old data" and the verdict tells you to check in Sleeper. If a

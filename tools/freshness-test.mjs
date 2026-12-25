@@ -2,7 +2,7 @@
 // js/freshness.js, and the outage paths of js/sleeper.js, js/projections.js,
 // js/matchup.js and js/streamers-ui.js.
 //
-//   node tools/freshness-test.mjs        expect: 34 passed, 0 failed
+//   node tools/freshness-test.mjs        expect: 35 passed, 0 failed
 //
 // Offline and deterministic: a made-up league, Sleeper stubbed, the clock set.
 import * as fr from '../js/freshness.js';
@@ -51,7 +51,7 @@ eq('a late kickoff under a fresh scoreboard is ESPN\'s word, not ours',
 eq('the header\'s few words', fr.oldBrief(fr.freshness({ at: { tags: NOON - 30 * MIN, lineup: NOON - 9 * MIN, slate: NOON }, now: NOON }), utc),
   'Old data: injury tags 16:30, scores 16:51');
 eq('nothing old, nothing said', [fr.oldBrief(fr.freshness({ at: all(NOON), now: NOON }), utc), fr.oldLines(fr.freshness({ at: all(NOON), now: NOON }), utc)], ['', []]);
-eq('when each part was read', fr.readAt(fr.freshness({ at: { tags: NOON, slate: NOON - MIN }, now: NOON }), utc), 'Read at: injury tags 17:00, game clocks 16:59.');
+eq('when each part was read', fr.readAt(fr.freshness({ at: { tags: NOON, slate: NOON - MIN }, now: NOON }), utc), 'Read at: injury tags 17:00, game clocks 16:59. Sleeper\'s tags can run 10 minutes behind.');
 
 /* ----------------------------------------------- the page, through an outage */
 
@@ -138,6 +138,17 @@ now += 7 * MIN;
 matchup.renderIfAged();
 has('no poll for 7 min: the header says so with no poll to redraw it', el.innerHTML, />⚠ Old data</);
 eq('and Ready is gone', /✓ Ready/.test(el.innerHTML), false);
+
+// The win-chance line is drawn from readings; old totals are not one.
+Object.assign(state.games.get('g1'), { state: 'in', period: 2, clock: '10:00' });
+const readings = () => Object.values(Object.fromEntries(store)).filter((v) => /^\{"v":\[\[/.test(v)).map((v) => JSON.parse(v).v.length);
+good();
+await poll();
+const before = readings();
+down = true;
+now += 10 * MIN; good();
+await poll();
+eq('ten minutes of outage adds nothing to the win-chance line', [before, readings()], [[1], [1]]);
 
 // Another week, or another league, never shows the copy that was kept.
 down = true;

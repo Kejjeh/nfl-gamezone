@@ -374,6 +374,8 @@ html.ui-v2 .switch[aria-pressed="true"] { background: var(--mine); }
 @media (max-width: 700px) and (min-height: 501px) {
   html.ui-v2 .mu {
     display: grid;
+    /* A flex item, so without this it is only as wide as its words. */
+    width: 100%;
     grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
     grid-template-areas:
       "me  me  them them"
