@@ -15,7 +15,7 @@ Read the relevant README section before changing the behaviour it describes.
 ```bash
 python -m http.server 8765              # serve; open http://localhost:8765 (file:// does NOT work: ES modules)
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
-node tools/bets-test.mjs                        # bet settlement; offline. expect: 102 passed, 0 failed
+node tools/bets-test.mjs                        # bet settlement; offline. expect: 105 passed, 0 failed
 node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 27 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 184 passed, 0 failed
 node tools/season-load-test.mjs                 # season loading when Sleeper fails, Sleeper's week outside the season, which weeks are still to come; stubbed; offline. expect: 39 passed, 0 failed
@@ -33,24 +33,24 @@ node tools/boxscore-test.mjs                    # leaders board follows the leag
 node tools/freshness-test.mjs                   # how old the advice's data is, and the header through a Sleeper outage; stubbed; offline. expect: 49 passed, 0 failed
 node tools/poller-test.mjs                      # one poller is one loop, however often started or kicked; offline. expect: 8 passed, 0 failed
 node tools/opening-test.mjs                     # opening the page: one player-list download and the stored copy, which connect wins, one silent box score; stubbed; offline. expect: 15 passed, 0 failed
-node tools/scoring-test.mjs                     # points from a box-score line, every tier edge by hand; offline. expect: 38 passed, 0 failed
+node tools/scoring-test.mjs                     # points from a box-score line, every tier edge by hand; offline. expect: 42 passed, 0 failed
 node tools/lineup-glue-test.mjs                 # start/sit and Streamers wiring: whose points, who is on the bench, owned or kicked off; Sleeper stubbed; offline. expect: 18 passed, 0 failed
 node tools/names-test.mjs                       # a teamless starter reads by name; offline. expect: 14 passed, 0 failed
 node tools/streamers-test.mjs                   # this week's free-agent pickups; offline. expect: 28 passed, 0 failed
 node tools/recap-test.mjs                       # weekly league recap; offline. expect: 101 passed, 0 failed
 node tools/recap-fixtures-gen.mjs <league_id> <week>   # rebuild the recap fixture from a public league; calls LIVE Sleeper (free). anonymises every id and name. expect: wrote tools/recap-fixtures.mjs ... N/N players agree with Sleeper
 node tools/projrecord-test.mjs                  # record vs projection beside every projection (chronic rule, warnings); offline. expect: 29 passed, 0 failed
-node tools/flexorder-test.mjs                   # late kickoff into FLEX (same players, same points); offline. expect: 10 passed, 0 failed
-node tools/injurywatch-test.mjs                 # injury-tag changes on your roster and their starters; offline. expect: 20 passed, 0 failed
+node tools/flexorder-test.mjs                   # late kickoff into FLEX (same players, same points); offline. expect: 15 passed, 0 failed
+node tools/injurywatch-test.mjs                 # injury-tag changes on your roster and their starters; offline. expect: 23 passed, 0 failed
 node tools/handcuffs-test.mjs                   # handcuffs: next RB down on Sleeper's depth chart; offline. expect: 13 passed, 0 failed
 node tools/nextup-test.mjs                      # next up: free backups behind NFL starters ruled out, doubtful or concussed; offline. expect: 32 passed, 0 failed
 node tools/vegas-test.mjs                       # betting line -> implied team totals; offline. expect: 18 passed, 0 failed
 node tools/weather-test.mjs                     # game-day weather flags (snow, rain, cold; domes none); offline. expect: 15 passed, 0 failed
 node tools/ready-test.mjs                       # the start/sit popover's ready-for-kickoff verdict; offline. expect: 12 passed, 0 failed
 node tools/redzone-test.mjs                     # starters named in the red-zone alert; offline. expect: 8 passed, 0 failed
-node tools/need-test.mjs                        # live points-needed line in the header; offline. expect: 10 passed, 0 failed
+node tools/need-test.mjs                        # live points-needed line in the header; offline. expect: 11 passed, 0 failed
 node tools/corrections-test.mjs                 # stat corrections on booked weeks (moved teams, flipped results); offline. expect: 13 passed, 0 failed
-node tools/corrections-ui-test.mjs              # the correction watcher when a week's read fails or a score is missing; stubbed; offline. expect: 9 passed, 0 failed
+node tools/corrections-ui-test.mjs              # the correction watcher when a week's read fails or a score is missing; stubbed; offline. expect: 12 passed, 0 failed
 node tools/widget-season-test.mjs                # the iPhone widget's season and week around New Year and in the NFL playoffs; the real script, stubbed; offline. expect: 20 passed, 0 failed
 node tools/projrecord-ui-test.mjs               # record vs projection: a week that failed to load is asked for again; stubbed; offline. expect: 8 passed, 0 failed
 node tools/playswing-test.mjs                   # what each play did to the fantasy win chance; offline. expect: 54 passed, 0 failed

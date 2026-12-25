@@ -35,10 +35,13 @@ export async function check() {
         const snap = snapshot(await sleeper.getMatchups(lid, week));
         const key = `muSnap:${SEASON}:${lid}:${week}`;
         const prev = store.get(key);
-        record(lid, diffSnapshots(prev, snap).map((d) => ({ week, ...d })));
-        // A team with no score in this read keeps the one it had, so the
-        // correction is still seen when its score comes back.
-        if (Object.keys(snap).length) store.set(key, { ...prev, ...snap }, KEEP);
+        // A team with no score in this read keeps the one it had. Its own
+        // correction is still seen when its score comes back, and its
+        // opponent's is judged against it now: read without it, a flipped
+        // result was logged as a plain correction and never said again.
+        const now = { ...prev, ...snap };
+        record(lid, diffSnapshots(prev, now).map((d) => ({ week, ...d })));
+        if (Object.keys(snap).length) store.set(key, now, KEEP);
       } catch (e) { failed = e; }
     }
     if (failed) throw failed;

@@ -83,5 +83,16 @@ points[14] = { 1: 104, 2: 105, 3: 60, 4: 50 };
 await hour();
 eq('and the correction is still found when it comes back', log(), [[14, 1, 110, 104, true]]);
 
+// My score is corrected below my opponent's in a read that has no score for
+// the opponent: the result still changed, and it was never said.
+await start();
+points[14] = { 1: 104, 2: null, 3: 60, 4: 50 };
+await hour();
+eq('a flipped result is seen against the opponent\'s last score', log(), [[14, 1, 110, 104, true]]);
+points[14] = { 1: 104, 2: 105, 3: 60, 4: 50 };
+await hour();
+eq('and is said once', [log().length, shown], [1, [shown[0]]]);
+eq('as a changed result', /flipped a result/.test(shown[0]), true);
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

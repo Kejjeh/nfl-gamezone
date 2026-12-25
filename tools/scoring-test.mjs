@@ -62,6 +62,23 @@ for (const [pa, want] of [[0, 10], [1, 7], [6, 7], [7, 4], [13, 4], [14, 1], [20
 }
 eq('points allowed unknown is not a shutout', allowed(null), 0);
 
+// Yards allowed, for a league that scores them. 0 is "not read", never a band.
+const Y = { yds_allow_0_100: 9, yds_allow_100_199: 8, yds_allow_200_299: 7, yds_allow_300_349: 6, yds_allow_350_399: 5,
+  yds_allow_400_449: 4, yds_allow_450_499: 3, yds_allow_500_549: 2, yds_allow_550p: 1 };
+eq('yards allowed, both sides of every edge',
+  [99, 100, 199, 200, 299, 300, 349, 350, 399, 400, 449, 450, 499, 500, 549, 550, 0].map((y) => sc.defensePoints({ ydsAllowed: y }, Y).pts),
+  [9, 8, 8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 0]);
+
+// A count the play-by-play could not give stays unknown on the board.
+const unread = sc.defensePoints({ ptsAllowed: 10, sacks: 1 }, R);
+eq('an unread count is null, never 0',
+  ['fumRec', 'blkKick', 'ff', 'stFf', 'stFumRec'].map((k) => unread[k]), [null, null, null, null, null]);
+
+// Two kickers on one team: each has his own field goals. One has them all.
+const kicks = [{ name: 'A. Boot', yards: 52 }, { name: 'B. Toe', yards: 31 }];
+eq('two kickers split their field goals by name', sc.fgForRow({ name: 'B Toe' }, kicks, 2), [kicks[1]]);
+eq('a lone kicker has them all, however ESPN spells him', sc.fgForRow({ name: 'Bob Boot' }, kicks.slice(0, 1), 1), [kicks[0]]);
+
 // 3.3 + 4.4 + 1.9 + 5.0 + 6.1 + 2.1 + 0.3 + 1.8 + 5.9 + 4.8
 eq('every defence count under its own key', sc.defensePoints({
   ptsAllowed: null, sacks: 3, ints: 2, fumRec: 1, blkKick: 2, defTd: 1, ff: 3, stFf: 1, stFumRec: 2, stTd: 1, safeties: 2,
