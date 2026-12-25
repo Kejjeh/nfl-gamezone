@@ -11,8 +11,12 @@ export function hasPointsAllowed(row) {
 // run starts hours late often enough to land in one.
 export async function sampleGame(board, normalize, fetchWeek) {
   const valid = g => /^\d+$/.test(String(g?.id));
+  // ESPN files a called-off game as "post" too, with completed: false and an
+  // empty box score.
+  const played = b => normalize({ ...b, events: (b?.events ?? []).filter(e =>
+    !(e.status?.type?.state === 'post' && e.status.type.completed === false)) });
   const finished = b => {
-    const game = normalize(b).find(g => valid(g) && g.state === 'post');
+    const game = played(b).find(g => valid(g) && g.state === 'post');
     return game && { game, board: b };
   };
   const now = finished(board);
@@ -21,7 +25,7 @@ export async function sampleGame(board, normalize, fetchWeek) {
   // score fixture may come from a prior completed week.
   const { year, type } = board?.season ?? {};
   const week = board?.week?.number;
-  const games = normalize(board);
+  const games = played(board);
   if (!Number.isInteger(year) || !Number.isInteger(week) || !games.length ||
       !games.every(g => valid(g) && ['pre', 'in'].includes(g.state))) return;
   // Between playoff rounds the newest certain week is the last regular one.

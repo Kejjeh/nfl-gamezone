@@ -36,6 +36,12 @@ for (const [season, week, expected] of [
   assert.equal(got.game.id, post.id);
   assert.equal(got.board, older);
 }
+// A called-off game is "post" as well, with nothing in its box score.
+const off = {id: '7', status: {type: {state: 'post', completed: false}}};
+assert.equal((await sampleGame(slate(off, post, pre), plain, never)).game.id, post.id);
+for (const events of [[off, pre], [off, live, pre]])
+  assert.equal((await sampleGame(slate(...events), plain, async () => slate(off, post))).game.id, post.id);
+assert.equal(await sampleGame(slate(off), plain, never), undefined);
 assert.equal(await sampleGame(slate(pre), plain, async () => slate(live)), undefined);
 await assert.rejects(sampleGame(slate(pre), plain, async () => { throw Error('offline'); }), /offline/);
 

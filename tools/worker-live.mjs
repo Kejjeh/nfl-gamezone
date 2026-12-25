@@ -1101,7 +1101,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
     const env = { GZ: KV, ...secrets };
     await subscribe(env);
     pushes.length = 0;
-    const off = await tick({ ...env, LOCK_LEAD_MIN: 'off' });
+    const off = await tick({ ...env, LOCK_LEAD_MIN: 'off' }, offSlot());
     check('lock tick: "off" means no check and no KV', [off.skipped, pushes.length], ['no live games', 0]);
     const bad = await health({ ...env, LOCK_LEAD_MIN: 'soon' });
     ok('health: an unreadable lead time reads off and is named', bad.on === false && /LOCK_LEAD_MIN/.test(bad.invalid.join()),
