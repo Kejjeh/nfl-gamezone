@@ -643,8 +643,11 @@ async function alertsHealth(env) {
 async function liveTick(env, all, ids, games, live, week, now, sending, results, swings) {
   const stats = {};
   const eventOf = {};
+  const box = {};       // event id -> 'live' | 'final', only for a box score read this tick
+  const byId = Object.fromEntries(games.map((g) => [g.id, g]));
+  const world = { stats, eventOf, box, byId, games };
   // Free plan allows 50 subrequests per invocation; a full slate is 16.
-  for (const g of live.slice(0, 20)) {
+  for (const g of [...live, ...finalsDue(Object.values(all), world)].slice(0, 20)) {
     try {
       const summary = await fetchJSON(`${ESPN}/summary?event=${g.id}`);
       const flat = core.statsFromSummary(summary, g.id);
@@ -652,14 +655,12 @@ async function liveTick(env, all, ids, games, live, week, now, sending, results,
         stats[id] = v.cats;
         eventOf[id] = g.id;
       }
+      box[g.id] = g.state === 'post' ? 'final' : 'live';
     } catch (err) {
       // One bad game must not cost everyone their alerts.
       console.log('summary failed', g.id, String(err));
     }
   }
-
-  const byId = Object.fromEntries(games.map((g) => [g.id, g]));
-  const world = { stats, eventOf, byId, games };
 
   for (const id of ids) {
     try {
@@ -1205,25 +1206,51 @@ async function testForecast(env, rec) {
   }
 }
 
+// The game a leg is about: by event id, by the box score its player is in, or
+// by his team.
+function legGame(leg, world) {
+  if (leg.eventId) return world.byId[String(leg.eventId)] || null;
+  if (leg.athleteId) {
+    const ev = world.eventOf[String(leg.athleteId)];
+    if (ev) return world.byId[ev] || null;
+  }
+  const abbr = (leg.teamAbbr || leg.team || '').toUpperCase();
+  return abbr ? world.games.find((g) => g.home.abbr === abbr || g.away.abbr === abbr) || null : null;
+}
+
+// Finished games whose final box score some device's player leg still needs.
+// Each is read once per device: evaluate() leaves `final:<event id>` beside
+// the leg baselines, so a finished game costs one KV write, not a fetch every
+// minute for the rest of the slate.
+const finalMark = (id) => `final:${id}`;
+function playerGames(rec, world) {
+  return (rec.bets || []).filter((b) => !b.settled)
+    .flatMap((b) => (b.legs || []).filter((l) => l.athleteId && !core.isGameMarket(l.market)))
+    .map((l) => legGame(l, world)).filter(Boolean);
+}
+function finalsDue(recs, world) {
+  const due = new Set();
+  for (const rec of recs) {
+    for (const g of playerGames(rec, world)) {
+      if (g.state === 'post' && !rec.lastSeen?.[finalMark(g.id)]) due.add(g);
+    }
+  }
+  return [...due];
+}
+
 // Decides what this subscription should be told and moves its baseline on.
 // Deliberately free of KV: every operation for the whole tick lives in tick(),
 // so the per-day budget can be read off one function.
 function evaluate(rec, world) {
   const ctx = {
     statsFor: (athleteId) => world.stats[String(athleteId)] || null,
-    gameFor: (leg) => {
-      if (leg.eventId) return world.byId[String(leg.eventId)] || null;
-      if (leg.athleteId) {
-        const ev = world.eventOf[String(leg.athleteId)];
-        if (ev) return world.byId[ev] || null;
-      }
-      const abbr = (leg.teamAbbr || leg.team || '').toUpperCase();
-      return abbr ? world.games.find((g) => g.home.abbr === abbr || g.away.abbr === abbr) || null : null;
-    },
+    boxFor: (game) => world.box[game.id] || null,
+    gameFor: (leg) => legGame(leg, world),
   };
 
   const { events, next } = core.diffLegs(rec.bets || [], ctx, rec.lastSeen || {});
   rec.lastSeen = next;
+  for (const g of playerGames(rec, world)) if (world.box[g.id] === 'final') next[finalMark(g.id)] = 1;
 
   // The first run after subscribing only records where things stand.
   if (!rec.primed) {
