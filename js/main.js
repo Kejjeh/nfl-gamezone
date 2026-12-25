@@ -775,6 +775,12 @@ async function paintPush() {
   msg.textContent = text;
   msg.hidden = !text;
 
+  // The sign-up code: asked for once, on a device that could switch alerts on.
+  const codeRow = document.getElementById('push-code-row');
+  if (codeRow) {
+    codeRow.hidden = btn.disabled || st.subscribed || st.hasCode || st.needsInstall || st.permission === 'denied';
+  }
+
   // Only offer the test once there is somewhere to send it.
   const test = document.getElementById('push-test');
   if (test) test.hidden = !st.subscribed;
@@ -871,16 +877,23 @@ function wireSettings() {
   document.getElementById('push-toggle')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const on = btn.getAttribute('aria-pressed') === 'true';
+    const code = document.getElementById('push-code');
+    let failed = '';
     btn.disabled = true;
     try {
       if (on) await push.disable();
-      else await push.enable();
+      else await push.enable(code?.value || '');
+      if (code) code.value = '';
     } catch (err) {
-      const msg = document.getElementById('push-msg');
-      if (msg) { msg.textContent = String(err.message || err); msg.hidden = false; }
+      failed = String(err.message || err);
     }
     btn.disabled = false;
-    paintPush();
+    await paintPush();
+    // After the repaint, which clears the message: say why it did not take.
+    const msg = document.getElementById('push-msg');
+    // Blocked notifications keep the repaint's text: it says where to unblock.
+    const blocked = typeof Notification !== 'undefined' && Notification.permission === 'denied';
+    if (failed && msg && !blocked) { msg.textContent = failed; msg.hidden = false; }
   });
 
   $('#btn-settings').addEventListener('click', () => {
