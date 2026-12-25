@@ -77,7 +77,7 @@ export function judgeWorker(out, code) {
   return {
     ok: !real.length,
     failing: real.map((n) => `worker-live: ${n}`),
-    note: summary[0] + (tolerated ? ` (tolerated: "${WORKER_TOLERATED}" - no receiver over 25 yards on today's slate)` : ''),
+    note: summary[0] + (tolerated ? ` (tolerated: "${WORKER_TOLERATED}" - no receiver over 25 yards in the game it read)` : ''),
   };
 }
 

@@ -8,7 +8,7 @@
 // Whether an iPhone actually buzzes is the one thing only an iPhone can say.
 import { webcrypto as crypto } from 'node:crypto';
 import * as core from '../js/bets-core.js';
-import { sampleGame } from './live-sample.mjs';
+import { asLive, sampleGame } from './live-sample.mjs';
 
 // The same suite runs against either the three real modules or the flattened
 // single-file bundle the Cloudflare dashboard needs:
@@ -140,16 +140,17 @@ ok('scoreboard normalises', games.length > 0, `${games.length} games`);
 
 const originalFetch = globalThis.fetch;
 try {
-const sample = await sampleGame(sb, games, async (year, week) => {
+const picked = await sampleGame(sb, normalizeGames, async (year, week) => {
   const response = await fetch(`${ESPN}/scoreboard?dates=${year}&seasontype=2&week=${week}`);
   if (!response.ok) throw Error('prior scoreboard HTTP ' + response.status);
   const previous = await response.json();
   if (previous.season?.year !== year || previous.season?.type !== 2 || previous.week?.number !== week)
     throw Error('prior scoreboard returned a different week');
   console.log('Box score sample from completed week', year, week);
-  return normalizeGames(previous);
+  return previous;
 });
-if (!sample) throw Error('no started game available for box score checks');
+if (!picked) throw Error('no finished game available for box score checks');
+const sample = picked.game;
 const summary = await (await fetch(`${ESPN}/summary?event=${sample.id}`)).json();
 const flat = core.statsFromSummary(summary, sample.id);
 const ids = Object.keys(flat);
@@ -182,13 +183,17 @@ if (target) {
   const KV = makeKV();
   const pushes = [];
   const realFetch = globalThis.fetch;
+  // The box score is ESPN's own; only the scoreboard is narrowed to its game.
+  const liveBoard = JSON.stringify(asLive(picked.board, sample.id));
+  const upstream = (u, url, init) => (u.startsWith(`${ESPN}/scoreboard`)
+    ? new Response(liveBoard) : realFetch(url, init));
   globalThis.fetch = async (url, init) => {
     const u = String(url?.url || url);
     if (u.startsWith('https://fake.push.test/')) {
       pushes.push({ url: u, headers: init?.headers, method: init?.method });
       return new Response('', { status: 201 });
     }
-    return realFetch(url, init);
+    return upstream(u, url, init);
   };
 
   const env = {
@@ -216,45 +221,43 @@ if (target) {
   // first tick only primes
   const t1 = await tick(env);
   ok('first tick primes rather than alerting',
-    t1.skipped === 'no live games' || (t1.results || []).every((r) => r.primed),
+    t1.live === 1 && t1.results.length === 1 && t1.results[0].primed === true,
     JSON.stringify(t1).slice(0, 160));
   check('nothing pushed while priming', pushes.length, 0);
 
-  if (!t1.skipped) {
-    // Rewind the stored baseline so the next tick sees movement.
-    const { all, id, rec } = onlySub(KV);
-    const legKey = Object.keys(rec.lastSeen).find((k) => k.startsWith('b1:'));
-    ok('baseline recorded the leg', !!legKey, JSON.stringify(rec.lastSeen).slice(0, 120));
-    rec.lastSeen[legKey] = Math.max(0, target.yds - 30);
-    all[id] = rec;
-    saveSubsRaw(KV, all);
+  // Rewind the stored baseline so the next tick sees movement.
+  const { all, id, rec } = onlySub(KV);
+  const legKey = Object.keys(rec.lastSeen).find((k) => k.startsWith('b1:'));
+  ok('baseline recorded the leg', !!legKey, JSON.stringify(rec.lastSeen).slice(0, 120));
+  rec.lastSeen[legKey] = Math.max(0, target.yds - 30);
+  all[id] = rec;
+  saveSubsRaw(KV, all);
 
-    const t2 = await tick(env);
-    ok('second tick sent a push', pushes.length === 1, JSON.stringify(t2).slice(0, 200));
+  const t2 = await tick(env);
+  ok('second tick sent a push', pushes.length === 1, JSON.stringify(t2).slice(0, 200));
 
-    if (pushes.length) {
-      const h = pushes[0].headers || {};
-      ok('push carries a VAPID Authorization', /^vapid t=/.test(h.Authorization || ''));
-      check('push is a POST with no body', pushes[0].method, 'POST');
-      ok('push sets a TTL', !!h.TTL, JSON.stringify(h));
-    }
-
-    // and the message the service worker will come back for
-    const pend = await worker.fetch(new Request('https://w/pending', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ endpoint }),
-    }), env);
-    const msg = await pend.json();
-    ok('pending message is about the leg hitting',
-      /hit/i.test(msg.title) && /Test Player/.test(msg.body), JSON.stringify(msg));
-
-    // and it is consumed, so the same message is not shown twice
-    const again = await (await worker.fetch(new Request('https://w/pending', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ endpoint }),
-    }), env)).json();
-    ok('pending is cleared once read', again.body === 'Your bets moved.', JSON.stringify(again));
+  if (pushes.length) {
+    const h = pushes[0].headers || {};
+    ok('push carries a VAPID Authorization', /^vapid t=/.test(h.Authorization || ''));
+    check('push is a POST with no body', pushes[0].method, 'POST');
+    ok('push sets a TTL', !!h.TTL, JSON.stringify(h));
   }
+
+  // and the message the service worker will come back for
+  const pend = await worker.fetch(new Request('https://w/pending', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint }),
+  }), env);
+  const msg = await pend.json();
+  ok('pending message is about the leg hitting',
+    /hit/i.test(msg.title) && /Test Player/.test(msg.body), JSON.stringify(msg));
+
+  // and it is consumed, so the same message is not shown twice
+  const again = await (await worker.fetch(new Request('https://w/pending', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint }),
+  }), env)).json();
+  ok('pending is cleared once read', again.body === 'Your bets moved.', JSON.stringify(again));
 
   // the test route proves the chain on demand, without waiting for a bet
   pushes.length = 0;
@@ -280,7 +283,7 @@ if (target) {
   globalThis.fetch = async (url, init) => {
     const u = String(url?.url || url);
     if (u.startsWith('https://fake.push.test/')) return new Response('', { status: 410 });
-    return realFetch(url, init);
+    return upstream(u, url, init);
   };
   const stored = onlySub(KV);
   if (stored) {
