@@ -935,7 +935,7 @@ Run the `verify` skill first (`node .claude/skills/verify/verify.mjs`, ~15 s, of
 
 ## Lessons from past mistakes
 
-When a review finds a mistake that could happen again, the fix PR adds a test for it. If a test can't catch it, the PR adds one line here instead. Keep this list short, and drop a line once a test covers it.
+When a review finds a mistake that could happen again, the fix PR adds a test for it. If a test can't catch it, the PR adds one line here instead. Keep this list short. Drop a line only when a test would catch the mistake anywhere it could happen again.
 
 - A failed read costs only itself. It never throws away what another read found, never replaces a saved number with nothing, and never turns into a default such as "week 1" (#78, #81, #83).
 - Keep the last good copy when a source is down, but say how old it is. Old data never reads "Ready" (#80).
