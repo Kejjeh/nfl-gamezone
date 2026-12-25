@@ -19,6 +19,8 @@ node tools/bets-test.mjs                        # bet settlement; offline. expec
 node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 27 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 184 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed
+node tools/forced-fumbles-test.mjs               # forced fumbles + special-teams defence counts, weeks 1-15 against Sleeper, misses pinned; offline. expect: 2247 passed, 0 failed
+node tools/forced-fumbles-fixtures-gen.mjs 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15   # rebuild those fixtures; settled weeks only; LIVE ESPN+Sleeper (free). expect: wrote ..., 224 games
 node tools/defence-audit.mjs 1 2 3 4 5 6 7 8 9 10 11 12   # defences vs Sleeper, whole season; calls LIVE ESPN+Sleeper (free). expect: exactly 4 failed, both named below - the ratio itself grows as games settle (3218/3222 on 2026-12-03)
 node tools/winprob-test.mjs                     # live win probability + matchup preview; offline. expect: 294 passed, 0 failed
 node tools/pwin-source-test.mjs                 # win-probability constants equal gridiron's fitted file (docs/live_pwin_v1.json); offline. expect: 12 passed, 0 failed
@@ -252,9 +254,11 @@ npm test                                        # the same, then tools/worker-li
 - **Two disagreements remain over weeks 1-12, and neither is a missing
   source.** Both are upstream, both are named, and together they are the
   audit's 4 failures. The `blk_kick` and `fumblesLost` gaps that used to be
-  here are closed. What the Leaders board still names is the special-teams side
-  of the DEF slot (`def_st_fum_rec`, `def_st_td`, `def_st_ff`,
-  `blk_kick_ret_td`), which full-PPR defaults do not score at all.
+  here are closed. `ff`, `def_st_ff`, `def_st_fum_rec` and `def_st_td` are
+  counted for a league that scores them, and 12 of 1,792 checks over weeks
+  1-15 read low because ESPN's text names no forcer; `forced-fumbles-test.mjs`
+  pins each. An offence stripping the interceptor is Sleeper's `ff_misc`,
+  never the defence's `ff`.
   - one **fumble recovery Sleeper itself counted twice**: Chicago's only week-1
     recovery was a muffed punt, and Sleeper booked that single event under
     **both** `fum_rec` and `def_st_fum_rec`. Every other team-side in weeks

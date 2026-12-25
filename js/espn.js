@@ -728,7 +728,7 @@ export function teamDefence(d) {
   if (havePlays && !haveCodes && !warnedNoCodes) {
     warnedNoCodes = true;
     console.warn('[espn] summary header carries no team abbreviations:'
-      + ' fumble recoveries unknown for this game', { ids, coded: [...byCode.keys()] });
+      + ' fumbles unknown for this game', { ids, coded: [...byCode.keys()] });
   }
 
   const out = new Map();
