@@ -21,7 +21,7 @@ const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toFixed
 // a collapse in usage for every Monday-night player.
 export function latestWeek() {
   const s = state.season;
-  const done = season.completedWeeks({ through: s.through, nflWeek: s.nflWeek, weeks: s.weeks });
+  const done = season.completedWeeks(s);
   return done.length ? done[done.length - 1] : null;
 }
 

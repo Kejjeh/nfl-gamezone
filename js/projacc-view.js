@@ -109,7 +109,7 @@ async function loadStarters(weeks) {
 // says the week is now, and pairs() would read each of them as a zero.
 function finishedWeeks() {
   const s = state.season;
-  return season.completedWeeks({ through: s.through, nflWeek: s.nflWeek, weeks: s.weeks });
+  return season.completedWeeks(s);
 }
 
 // Projections and actuals must be scored under one set of rules. The season

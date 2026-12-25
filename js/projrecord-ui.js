@@ -25,7 +25,7 @@ export function onLoaded(fn) { listeners.add(fn); return () => listeners.delete(
 
 function finishedWeeks() {
   const s = state.season;
-  return season.completedWeeks({ through: s.through, nflWeek: s.nflWeek, weeks: s.weeks });
+  return season.completedWeeks(s);
 }
 
 // Safe to call on every render: it starts a load only when the season, the

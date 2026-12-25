@@ -178,6 +178,14 @@ function meta(total, listed) {
     bits.push(`Week ${state.players.week}`);
   }
 
+  if (state.players.week == null && s.missing.length) {
+    bits.push(`⚠ week${s.missing.length === 1 ? '' : 's'} ${s.missing.join(', ')} did not load and ${s.missing.length === 1 ? 'is' : 'are'} not counted`);
+  }
+
+  if (state.players.week == null ? s.kept.length : s.kept.includes(state.players.week)) {
+    bits.push(`⚠ week${s.kept.length === 1 ? '' : 's'} ${s.kept.join(', ')} could not be read again: an earlier copy is shown`);
+  }
+
   bits.push(listed >= total
     ? `${total} player${total === 1 ? '' : 's'}`
     : `${listed} of ${total} shown — search or filter to narrow`);
@@ -369,6 +377,7 @@ function currentAlerts() {
   if (!s.myRosterId || !s.league) return null;
   const b = basis();                         // starts the projections loading
   if (!b.settled || !state.season.loaded) return null;
+  if (rosUi.leagueOver()) return null;      // nobody left to pick up for
   const roster = myRoster();
   if (!roster) return null;
   const { starters } = season.lineupFor({ roster, slots: slotsOfLeague(), byId: rowsById() });
@@ -507,7 +516,7 @@ function wantedKey() {
   const s = state.season;
   const lid = state.sleeper.leagueId;
   if (!lid || !s.loaded) return null;
-  const weeks = season.completedWeeks({ through: s.through, nflWeek: s.nflWeek, weeks: s.weeks });
+  const weeks = season.completedWeeks(s);
   return { key: `${lid}:${weeks.join(',')}`, lid, weeks };
 }
 
@@ -1153,12 +1162,19 @@ function syncControls() {
 
 /* ---------- loading ---------- */
 
+// A page left open: the week in play and Sleeper's week number are read again
+// hourly (~70 KB; finished weeks come from the cache), a week that did not load
+// after ten minutes. Both hang off the roster poll below.
+const REFRESH_MS = 36e5;
+const RETRY_MS = 6e5;
+
 // Called on first open rather than at boot - the live feed never needs these
 // files, and nine of them is ~600 KB - except that a connected league loads
 // them in the background for the waiver badge (onSleeperChange).
 export async function ensureLoaded() {
   const s = state.season;
-  if (s.loaded || s.loading) return;
+  if (s.loading) return;
+  if (s.loaded && Date.now() - s.at < (s.missing.length || s.kept.length ? RETRY_MS : REFRESH_MS)) return;
   s.loading = true;
   s.error = null;
   render();
@@ -1366,6 +1382,9 @@ export function onSleeperChange() {
 // lineup change moves both ownership and the alerts.
 export function onRostersChange() {
   invalidate();
+  // Read again, or try again after a failure - never the first load, which
+  // onSleeperChange() holds back until the feed's first polls are done.
+  if (state.season.loaded || state.season.error) ensureLoaded();
   if (state.sleeper.leagueId) ensureTrending();
   else render();
 }

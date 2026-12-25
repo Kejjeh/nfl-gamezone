@@ -31,14 +31,26 @@ let sortKey = 'pts';
 // streamers it is meant for.
 let byWeek = false;
 
-// The first week none of whose games has kicked off. The week Sleeper is on
-// is that week until its first kickoff (Thursday night), the next one after.
+// The first week none of whose games has kicked off: the NFL's week until its
+// first kickoff (Thursday night), the next one after. Never the week the page
+// happens to show: looking back at week 8 made Compare, the waiver alerts and
+// trades count weeks already played as still to come. Sleeper's own week
+// (season.js) says where the season is; ESPN's scoreboard only when no week is
+// pinned. null when neither has said yet. A kickoff seen is remembered, since
+// moving to another week clears the scoreboard.
+const kickedOff = new Set();
 export function fromWeek() {
-  const cur = Number(state.sleeperWeek || state.week) || null;
+  const nfl = Number(state.season.nflWeek) || 0;
+  const cur = state.weekOverride ? nfl : Math.max(nfl, Number(state.week) || 0);
   if (!cur) return null;
-  const started = Number(state.week) === cur
-    && [...state.games.values()].some((g) => g.state && g.state !== 'pre');
-  return started ? cur + 1 : cur;
+  if (Number(state.week) === cur && [...state.games.values()].some((g) => g.state && g.state !== 'pre')) kickedOff.add(cur);
+  return kickedOff.has(cur) ? cur + 1 : cur;
+}
+
+// The league's championship week is behind us, by Sleeper's own week.
+export function leagueOver() {
+  const h = state.sleeper.league ? horizon(state.sleeper.league, 1) : null;
+  return !!h?.ok && Number(state.season.nflWeek) > h.champ;
 }
 
 async function loadSchedule() {
@@ -98,7 +110,10 @@ let valuesMemo = null;
 export function values({ fetch: go = true } = {}) {
   const s = state.sleeper;
   if (!s.leagueId || !s.league) return { status: 'unavailable', reason: 'no league connected' };
-  const h = horizon(s.league, fromWeek());
+  const from = fromWeek();
+  // Sleeper's week arrives with the season files; wait for it, not for ever.
+  if (!from && !state.season.error) return { status: 'loading' };
+  const h = horizon(s.league, from);
   if (!h.ok) return { status: 'unavailable', reason: h.reason };
   const pending = h.weeks.filter((w) => !weeks.has(w)).length;
   if (pending || !schedule) {
@@ -138,6 +153,10 @@ export function render(host = $('#pl-tool')) {
     return;
   }
   const from = fromWeek();
+  if (!from && !state.season.error) {
+    host.innerHTML = message('Waiting for Sleeper to say which week it is…');
+    return;
+  }
   const h = horizon(s.league, from);
   if (!h.ok) {
     host.innerHTML = message(`No rest-of-season value: ${esc(h.reason)}.`);
