@@ -1457,7 +1457,10 @@ function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts = CONSTS
     const pos = posFor(pid) || '';
     const tag = row?.injury ?? null;
     const out = !!row && isOut(tag);
-    const game = gameFor(pid);
+    // A game called off before kickoff is no game: read as finished, its
+    // starter looked locked and the lineup read "Ready".
+    const found = gameFor(pid);
+    const game = found?.calledOff ? null : found;
     const f = out ? 0 : remainingFraction(game);
     const proj = row ? projectedPoints(row.stats, scoring) : 0;
     // Sleeper locks a player at his own kickoff, so `started` is what decides
