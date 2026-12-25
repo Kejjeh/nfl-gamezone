@@ -38,6 +38,7 @@ let checks = 0;
 const failures = [];
 const skipped = [];
 const timings = [];
+const cacheHeaders = [];                 // how old an answer says it is: projections and the player list
 
 // One assertion. `endpoint` and `field` together must be enough for someone
 // reading only the issue to know what moved.
@@ -66,6 +67,9 @@ async function get(endpoint, url) {
     return null;
   }
   const text = await res.text();
+  if (/projections|players\/nfl$/.test(url)) {
+    cacheHeaders.push(`${endpoint}: ${['date', 'age', 'cache-control', 'cf-cache-status', 'last-modified'].map((h) => `${h}=${res.headers.get(h) ?? '-'}`).join(' ')}`);
+  }
   timings.push({ endpoint, ms: Date.now() - t0, bytes: text.length });
   if (!need(endpoint, `HTTP 200`, res.ok, `got HTTP ${res.status}`)) return null;
   try {
@@ -321,6 +325,10 @@ async function checkPlays(id, summary) {
 
 // Projections: the win probability, the matchup preview, Streamers, the
 // lineup-lock push. Only this (non-v1) form carries injury_status.
+// For the tag comparison under the player list, below.
+let projectionTags = null;               // player_id -> tag or null
+let projectionRows = [];
+let projectionsReadAt = 0;
 {
   const ep = 'sleeper /projections/nfl';
   const qs = new URLSearchParams({ season_type: 'regular' });
@@ -333,6 +341,9 @@ async function checkPlays(id, summary) {
     // The key must be present on every row; its value is null for a healthy player.
     coverage(ep, 'player.injury_status (key present)', d, (r) => isObj(r.player) && 'injury_status' in r.player);
     need(ep, 'player.injury_status (some tagged)', d.some((r) => isStr(r.player?.injury_status)), 'no row carries a tag');
+    projectionTags = new Map(d.filter((r) => isObj(r.player)).map((r) => [String(r.player_id), r.player.injury_status || null]));
+    projectionsReadAt = Date.now();
+    projectionRows = d;
     // Next up (nextup.js) reads a concussion off the body part.
     need(ep, 'player.injury_body_part (some tagged rows)', d.some((r) => isStr(r.player?.injury_status) && isStr(r.player?.injury_body_part)), 'no tagged row names a body part');
     coverage(ep, 'player.position', d, (r) => isStr(r.player?.position));
@@ -443,6 +454,45 @@ if (WITH_PLAYERS) {
     }
     const wrSpots = active.filter((p) => p.position === 'WR' && ['LWR', 'RWR', 'SWR'].includes(p.depth_chart_position)).length;
     need(ep, 'depth_chart_position LWR/RWR/SWR on active WRs (>= 64)', wrSpots >= 64, `${wrSpots}`);
+    // The page and gridiron take a player's tag off his projection row, not
+    // from here. Both were read within this minute, so they should agree. The
+    // counts are printed; only a source gone blank or wild fails.
+    if (projectionTags) {
+      const FANTASY = ['QB', 'RB', 'WR', 'TE', 'K'];
+      const pool = Object.entries(d).filter(([, p]) => p?.team && FANTASY.includes(p.position));
+      const withRow = pool.filter(([id]) => projectionTags.has(id));
+      const differ = withRow.filter(([id, p]) => (p.injury_status || null) !== projectionTags.get(id));
+      const tagged = pool.filter(([, p]) => p.injury_status);
+      const noRow = tagged.filter(([id]) => !projectionTags.has(id));
+      const by = (list, key) => {
+        const n = {};
+        for (const x of list) n[key(x)] = (n[key(x)] || 0) + 1;
+        return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
+      };
+      console.log(`tags, projection rows against the player list: ${pool.length} players on a team, ${withRow.length} with a row, ${differ.length} differ`);
+      console.log(`  differ (list -> row): ${by(differ, ([id, p]) => `${p.injury_status || 'none'} -> ${projectionTags.get(id) || 'none'}`)}`);
+      console.log(`  tagged in the list: ${tagged.length}; of them with no row: ${noRow.length} (${by(noRow, ([, p]) => p.injury_status)})`);
+      console.log(`  no row, by position: ${by(pool.filter(([id]) => !projectionTags.has(id)), ([, p]) => p.position)}`);
+      const RESERVE = ['Out', 'IR', 'PUP', 'Sus', 'Doubtful', 'Questionable'];
+      const seen = [...new Set([...RESERVE, ...tagged.map(([, p]) => p.injury_status)])];
+      console.log(`  with a row, by tag in the list: ${seen.map((t) => {
+        const at = tagged.filter(([, p]) => p.injury_status === t);
+        return `${t} ${at.filter(([id]) => projectionTags.has(id)).length}/${at.length}`;
+      }).join(', ')}`);
+      // Does a row say when its tag was set?
+      const stamp = (get) => {
+        const ts = projectionRows.map(get).map(Number).filter((t) => t > 1e12).sort((a, b) => a - b);
+        const iso = (t) => new Date(t).toISOString().slice(0, 16);
+        return ts.length ? `${ts.length} rows, ${iso(ts[0])} to ${iso(ts[ts.length - 1])}, median ${iso(ts[ts.length >> 1])}` : 'none';
+      };
+      const timeKeys = (o) => Object.keys(o || {}).filter((k) => /updat|modif|date|_at$/i.test(k));
+      const keysOf = (pick) => [...new Set(projectionRows.flatMap((r) => timeKeys(pick(r))))];
+      for (const k of keysOf((r) => r)) console.log(`  row.${k}: ${stamp((r) => r[k])}`);
+      for (const k of keysOf((r) => r.player)) console.log(`  row.player.${k}: ${stamp((r) => r.player?.[k])}`);
+      console.log(`  read ${Math.round((Date.now() - projectionsReadAt) / 1000)} s apart; ${cacheHeaders.join(' | ')}`);
+      need('sleeper /projections/nfl', 'injury tags agree with the player list (>= 90%)',
+        withRow.length > 0 && differ.length <= 0.1 * withRow.length, `${differ.length} of ${withRow.length} differ`);
+    }
     const defs = rows.filter((p) => p?.position === 'DEF');
     need(ep, 'team defences (position DEF)', defs.length >= 32, `${defs.length}`);
   }

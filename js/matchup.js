@@ -26,6 +26,8 @@ import * as injuryWatch from './injurywatch-ui.js';
 import * as iw from './injurywatch.js';
 import * as rec from './projrecord-ui.js';
 import { recordsWarning } from './projrecord.js';
+import { oldLines, oldBrief, readAt } from './freshness.js';
+import { current as freshNow, clock } from './freshness-ui.js';
 
 // Three states, not two. "Hasn't kicked off" and "on the field right now" are
 // completely different positions to be in when you are reading a scoreline, and
@@ -99,7 +101,9 @@ export function render() {
   const pct = fc?.result
     ? Math.round(fc.result.p * 100)
     : (total > 0 ? Math.round((me / total) * 100) : 50);
-  if (fc?.result) { recordWin(fc); recordSwing(fc); }
+  // Old totals under a running clock are not a reading of the matchup.
+  if (fc?.result && !fc.fresh.old.length) recordWin(fc);
+  if (fc?.result) recordSwing(fc);
 
   el.innerHTML = `
     <div class="mu">
@@ -130,6 +134,16 @@ export function render() {
   if (fc?.result) notifyHoles(fc.holes);
   renderPopover(fc);
   renderPreview(fc);
+  shownAge = ageKey(fc);
+}
+
+let shownAge = '';
+const ageKey = (fc) => (fc?.fresh ? `${oldBrief(fc.fresh, clock)}|${fc.fresh.passed}` : '');
+
+// Redraw only when something on screen has gone old, or stopped being old.
+export function renderIfAged() {
+  if (!state.sleeper.leagueId || state.sleeper.error || state.sleeper.myPoints == null) return;
+  if (ageKey(forecast()) !== shownAge) render();
 }
 
 /* ---------- win chance through the day (new look only) ---------- */
@@ -276,7 +290,7 @@ let lastWarn = '|';
 export function forecast() {
   const s = state.sleeper;
   const pr = state.projections;
-  if (pr.error) return { reason: 'No forecast: ' + pr.error };
+  if (!pr.rows && pr.error) return { reason: 'No forecast: ' + pr.error };
   if (!pr.rows) return { reason: 'Forecast loading…' };
   // With no player cache every starter has no team and no game, so every f
   // would be 0 and the week would read as decided. Wait instead.
@@ -328,7 +342,12 @@ export function forecast() {
   const best = canChange ? bestFor(mine, scoring, posFor, gameFor) : null;
   const traps = canChange ? trapsFor(gameFor) : [];
 
-  return { result, phase, top, missing, odd, holes, ss, best, traps, mine, theirs, canChange };
+  // How old each part is. The tags and rosters only matter while a lineup can
+  // still change; a settled week's scores are not going to move.
+  const fresh = freshNow(phase === 'settled' ? []
+    : canChange ? ['tags', 'lineup', 'slate', 'rosters'] : ['lineup', 'slate']);
+
+  return { result, phase, top, missing, odd, holes, ss, best, traps, mine, theirs, canChange, fresh };
 }
 
 // The best lineup by projection (js/lineup.js): locks, unprojected starters
@@ -537,32 +556,37 @@ function readyFor(fc) {
     gain: best?.gain || 0,
     flex: flexFor().length,
     unprojected: (best?.frozen || []).filter((f) => f.why === 'unprojected').length,
+    old: oldLines(fc.fresh, clock),
   });
 }
 
 function readyHtml(fc) {
   const r = readyFor(fc);
   if (!r) return '';
-  const mark = { fix: '⚠', improve: '↑', check: '?' };
+  const mark = { fix: '⚠', old: '⚠', improve: '↑', check: '?' };
   return `<div class="ss-ready ss-ready-${r.level}"><b>${r.level === 'ready' ? '✓ ' : ''}${escapeHtml(HEADLINE[r.level])}</b>`
     + (r.lines.length ? `<ul>${r.lines.map((l) => `<li class="ss-r-${l.level}">${mark[l.level]} ${escapeHtml(l.text)}</li>`).join('')}</ul>` : '')
+    + `<p class="ss-note">${escapeHtml(readAt(fc.fresh, clock))}</p>`
     + '</div>';
 }
 
 function startSitButton(fc) {
   const n = fc.holes.length + (fc.traps?.length || 0);
   if (!n && !fc.ss && !fc.best) return '';
-  const ready = !n && readyFor(fc)?.level === 'ready';
+  const level = n ? 'fix' : readyFor(fc)?.level;
+  const ready = level === 'ready';
+  const old = level === 'old';
   // Long label on desktop; on a phone the short one, so the button does not
   // squeeze the team names beside it.
   const warnings = [...(fc.traps || []).map(trapText), ...fc.holes.map(holeText)];
-  const long = n ? `⚠ ${n === 1 ? warnings[0] : `${n} holes`}` : ready ? '✓ Ready' : 'Start/sit';
-  const short = n ? `⚠ ${n}` : ready ? '✓' : '⇄';
+  const long = n ? `⚠ ${n === 1 ? warnings[0] : `${n} holes`}` : ready ? '✓ Ready' : old ? '⚠ Old data' : 'Start/sit';
+  const short = n ? `⚠ ${n}` : ready ? '✓' : old ? '⚠' : '⇄';
   const title = n ? `${warnings.join('; ')}. Open start/sit.`
     : ready ? 'Ready for kickoff: no holes, no IR-slot trap, and the best lineup is set. Open start/sit.'
+      : old ? `${oldLines(fc.fresh, clock).join('. ')}. Check in Sleeper. Open start/sit.`
       : 'Bench swaps, ranked by what each does to your chance to win';
-  return `<button type="button" id="mu-ss" class="mu-ss${n ? ' warn' : ''}" aria-expanded="${popOpen}"
-    aria-controls="mu-pop" aria-label="${escapeHtml(n ? title : 'Start/sit')}" title="${escapeHtml(title)}">`
+  return `<button type="button" id="mu-ss" class="mu-ss${n || old ? ' warn' : ''}" aria-expanded="${popOpen}"
+    aria-controls="mu-pop" aria-label="${escapeHtml(n || old ? title : 'Start/sit')}" title="${escapeHtml(title)}">`
     + `<span class="mu-ss-long">${escapeHtml(long)}</span><span class="mu-ss-short" aria-hidden="true">${short}</span></button>`;
 }
 
@@ -831,7 +855,10 @@ function captionHtml(fc) {
   const nd = needText(pointsNeeded(fc.result, fc.mine, fc.phase));
   const need = nd ? `<span class="mu-need" title="Their points so far plus what the model expects from their starters still to play, less yours so far.">${escapeHtml(nd)}</span>` : '';
 
-  return `<span class="mu-wp mu-wp-${fc.phase}" title="${escapeHtml([title, ...notes].join(' '))}">${escapeHtml(text)}${warn}</span>${most}${need}`;
+  const brief = oldBrief(fc.fresh, clock);
+  const aged = brief ? `<span class="mu-old" title="${escapeHtml(oldLines(fc.fresh, clock).join('. '))}">⚠ ${escapeHtml(brief)}</span>` : '';
+
+  return `<span class="mu-wp mu-wp-${fc.phase}" title="${escapeHtml([title, ...notes].join(' '))}">${escapeHtml(text)}${warn}</span>${aged}${most}${need}`;
 }
 
 function escapeHtml(s) {

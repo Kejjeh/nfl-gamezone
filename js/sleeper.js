@@ -7,9 +7,10 @@
 import { SLEEPER, SEASON, TTL } from './config.js';
 import * as store from './store.js';
 import { state } from './state.js';
+import { timeLimit, PLAYERS_MS } from './net.js';
 
-async function get(path) {
-  const res = await fetch(`${SLEEPER}${path}`, { cache: 'no-store' });
+async function get(path, ms) {
+  const res = await fetch(`${SLEEPER}${path}`, { cache: 'no-store', signal: timeLimit(ms) });
   if (!res.ok) throw new Error(`Sleeper HTTP ${res.status} for ${path}`);
   return res.json();
 }
@@ -88,7 +89,7 @@ export async function loadPlayers() {
     return cached;
   }
 
-  const { slim, teamless, depth, spots } = slimPlayers(await get('/players/nfl'));
+  const { slim, teamless, depth, spots } = slimPlayers(await get('/players/nfl', PLAYERS_MS));
   store.set('sleeperPlayers', slim, TTL.sleeperPlayers);
   store.set('sleeperTeamless', teamless, TTL.sleeperPlayers);
   store.set('sleeperDepth:v2', { depth, spots }, TTL.sleeperPlayers);
@@ -128,6 +129,7 @@ export async function connect(username, preferredLeagueId) {
     getUsers(s.leagueId).catch(() => []),
   ]);
   s.rosters = rosters;
+  s.rostersAt = Date.now();
   // owner_id -> display name. Rosters carry metadata.team_name only when the
   // manager set one, so fall back to the Sleeper display name.
   s.usersById = new Map((users || []).map((u) => [u.user_id, u]));
@@ -140,6 +142,21 @@ export async function connect(username, preferredLeagueId) {
   return league;
 }
 
+// The matchup poll. A failed read keeps the last good one when it is for the
+// same league and week: the header says how old it is (freshness.js). Clearing
+// it took the scores and every start/sit warning off the page for one failed
+// request, minutes before a kickoff. With nothing usable, `error` says why.
+export async function pollMatchups(week) {
+  const s = state.sleeper;
+  try {
+    await refreshMatchups(week);
+    s.error = null;
+  } catch (err) {
+    console.warn('[sleeper] matchups failed', err);
+    s.error = s.matchupsKey === `${s.leagueId}:${week}` ? null : err.message;
+  }
+}
+
 export async function refreshMatchups(week) {
   const s = state.sleeper;
   if (!s.leagueId || !week) return;
@@ -150,6 +167,7 @@ export async function refreshMatchups(week) {
   // arrival to the next (playswing.js), so it is stamped here, once per
   // fetch, and not on every re-render of the header.
   s.matchupsAt = Date.now();
+  s.matchupsKey = `${s.leagueId}:${week}`;
 
   const mine = m.find((x) => x.roster_id === s.myRosterId);
   if (!mine) { s.myPoints = null; s.oppPoints = null; return; }

@@ -18,7 +18,10 @@ check('under a cent is a tie, not a gain', readiness({ gain: 0.004 }).level, 're
 check('a late-swap move is an improvement', readiness({ flex: 2 }).lines[0].text, '2 late-swap moves open (same points)');
 check('no projection is a check, and never makes it unready alone', readiness({ unprojected: 1 }), { level: 'ready', lines: [{ level: 'check', text: '1 starter has no projection: check by hand' }] });
 check('order: fixes, improvements, checks', readiness({ unprojected: 1, flex: 1, gain: 1, holes: 1, traps: 1 }).lines.map((l) => l.level), ['fix', 'fix', 'improve', 'improve', 'check']);
-check('every level has a headline', Object.keys(HEADLINE), ['fix', 'improve', 'ready']);
+check('old data is neither ready nor improvable', readiness({ gain: 3, old: ['Tags are from 12:41 PM'] }),
+  { level: 'old', lines: [{ level: 'old', text: 'Tags are from 12:41 PM' }, { level: 'improve', text: 'The best lineup projects +3.0 points' }] });
+check('but a hole is still a hole', readiness({ holes: 1, old: ['x'] }).level, 'fix');
+check('every level has a headline', Object.keys(HEADLINE), ['fix', 'old', 'improve', 'ready']);
 
 console.log(`${pass} passed, ${failures.length} failed`);
 if (failures.length) { for (const f of failures) console.log(`  FAIL  ${f}`); process.exit(1); }

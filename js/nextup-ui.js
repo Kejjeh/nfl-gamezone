@@ -8,6 +8,7 @@
 // playoff-week points on the ROS view's numbers (ros-ui.js values()).
 import * as rec from './projrecord-ui.js';
 import { state } from './state.js';
+import { warning } from './freshness-ui.js';
 import * as store from './store.js';
 import * as sleeper from './sleeper.js';
 import * as season from './season.js';
@@ -39,7 +40,7 @@ function compute({ fetchRos = false } = {}) {
   const s = state.sleeper;
   const pr = state.projections;
   if (!s.leagueId || !s.rosters) return { ok: false, why: 'Connect a Sleeper league to see free backups behind injured starters.' };
-  if (pr.error) return { ok: false, why: `No projections this week, so no injury tags.<br><span class="pl-sub">${esc(pr.error)}</span>` };
+  if (pr.error && !pr.rows) return { ok: false, why: `No projections this week, so no injury tags.<br><span class="pl-sub">${esc(pr.error)}</span>` };
   if (!pr.rows || pr.week !== week()) return { ok: false, why: 'Loading this week’s projections and injury tags…' };
   if (!s.players || !s.depth || !s.spots) return { ok: false, why: 'Waiting for the player list and depth charts…' };
   const usage = recentUsage();
@@ -130,11 +131,12 @@ export function render(host = $('#pl-tool')) {
   if (meta) {
     const r = NEXTUP_RULE;
     meta.textContent = [
+      warning(['tags', 'rosters']),
       `Week ${week()}: Sleeper's live injury tags (out, doubtful, IR or a concussion) and depth charts`,
       `a starter is the top of his room on the chart${usage ? `, or ${r.minOpps.RB}+ targets and carries a game (RB; WR ${r.minOpps.WR}, TE ${r.minOpps.TE}) over his last ${r.recentWeeks} completed weeks` : ' (usage not loaded yet, so a starter Sleeper has moved down the chart is missed)'}`,
       `${res.free.length} free backup${res.free.length === 1 ? '' : 's'}`,
       byPlayoff ? `ranked by Sleeper's playoff-week projection (${pwLabel})` : `ranked by this week's projection${ros.status === 'loading' ? ' (playoff weeks loading)' : ''}`,
       'next week’s projections may not yet price in the injury',
-    ].join(' · ');
+    ].filter(Boolean).join(' · ');
   }
 }

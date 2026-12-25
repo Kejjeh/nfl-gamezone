@@ -61,7 +61,15 @@ const s = buttonState(f, 13);
 eq('badge is the count, in the moves colour', [s.badge, s.level], ['2', 'moves']);
 check('tooltip opens with week and age', s.title.startsWith("gridiron's board for week 13, built 2 h ago"), s.title);
 check('tooltip lists the counted titles', s.title.includes('- K is EMPTY') && s.title.includes('- Start Dee over Eve at WR'));
-check('tooltip counts the rest without listing them', s.title.includes('3 more on the board') && !s.title.includes('Optional: Ann'));
+check('tooltip counts the rest without listing them', s.title.includes('2 more on the board') && !s.title.includes('Optional: Ann'));
+
+check('a withheld move is said, beside the count', s.title.includes('holding back 1 move: the data behind it is too old'), s.title);
+const held = clone(FEED);
+held.actions = [action('swap', 'WITHHELD', 'NOW', 'Start Fay over Gus at RB'), action('swap', 'WITHHELD', 'TODAY', 'x'), action('swap', 'ACTIONABLE', 'INFO', 'Optional')];
+const sh = buttonState(readFeed(held, BUILT), 13);
+eq('only withheld moves: a grey ?, not an empty button', [sh.badge, sh.level], ['?', 'stale']);
+check('and never "no move needed"', sh.title.includes('holding back 2 moves') && !sh.title.includes('No move'), sh.title);
+eq('not on another week', buttonState(readFeed(held, BUILT), 14).badge, '');
 
 const old = buttonState(readFeed(FEED, BUILT + 20 * H), 13);
 eq('a stale board keeps its count, greyed', [old.badge, old.level], ['2', 'stale']);

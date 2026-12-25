@@ -4,9 +4,10 @@ import { ESPN_SITE, ESPN_CORE, SEASON, PLAYS_PAGE_SIZE, TTL, TEAM_ALIASES } from
 import { TEAMS } from './teams.js';
 import * as store from './store.js';
 import { state } from './state.js';
+import { timeLimit } from './net.js';
 
 async function fetchJSON(url) {
-  const res = await fetch(url, { cache: 'no-store' });
+  const res = await fetch(url, { cache: 'no-store', signal: timeLimit() });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return res.json();
 }

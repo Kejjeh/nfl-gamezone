@@ -198,11 +198,16 @@ async function firstVisit() {
   expectNoise = true;
   world.outage(true);
   gz.pollers.scoreboard.kick(); gz.pollers.matchups.kick();
-  await until('an outage says so', () => text('#conn') === 'reconnecting' && /503/.test(text('#matchup')));
+  await until('an outage says so', () => text('#conn') === 'reconnecting');
+  check('and keeps the scores on screen', $$('#matchup .mu-pts').length === 2, text('#matchup'));
+  // Ten minutes of it: the header has to say its numbers are old.
+  gz.state.sleeper.matchupsAt -= 600000;
+  gz.pollers.matchups.kick();
+  await until('ten minutes later the header says the scores are old', () => /Old data: scores/.test(text('#matchup')));
   check('and keeps the plays on screen', cards() === EXPECTED.cards + 1, cards());
   world.outage(false);
   gz.pollers.scoreboard.kick(); gz.pollers.matchups.kick();
-  await until('and it recovers', () => text('#conn') !== 'reconnecting' && $$('#matchup .mu-pts').length === 2);
+  await until('and it recovers', () => text('#conn') !== 'reconnecting' && $$('#matchup .mu-pts').length === 2 && !/Old data/.test(text('#matchup')));
   problems.length = 0; expectNoise = false;
 
   click('#wk-prev');

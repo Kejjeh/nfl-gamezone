@@ -19,12 +19,16 @@ export const state = {
     myLineup: [], oppLineup: [], slotLabels: [],
     pointsByPlayer: new Map(),
     error: null,
+    // When the lineups and the rosters last arrived, and which league and
+    // week the lineups are for (sleeper.js, freshness.js).
+    matchupsAt: 0, matchupsKey: null, rostersAt: 0,
   },
 
   // Sleeper's weekly projections for the live win probability (projections.js).
   // `rows` is sleeperPlayerId -> { stats, injury }, kept raw and scored at
-  // render time under the league's rules. null until loaded; `error` says why
-  // the header has no forecast rather than letting it read 50%.
+  // render time under the league's rules. null until loaded; `error` is the last
+  // failed read: with no rows it is why the header has no forecast, and with
+  // rows the page shows them with their age (freshness.js).
   projections: { key: null, week: null, rows: null, at: 0, error: null },
 
   // How much each window between two Sleeper polls moved the matchup's win

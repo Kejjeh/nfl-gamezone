@@ -8,6 +8,7 @@
 // the lineup is built with the same winprob.buildSide() call the header uses,
 // so "out", "no game" and "kicked off" mean exactly what they mean there.
 import { state } from './state.js';
+import { warning } from './freshness-ui.js';
 import * as wp from './winprob.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
@@ -53,7 +54,7 @@ export function render(host = $('#pl-tool')) {
     return;
   }
   const pr = state.projections;
-  if (pr.error) {
+  if (pr.error && !pr.rows) {
     host.innerHTML = message(`No projections this week.<br><span class="pl-sub">${esc(pr.error)}</span>`);
     return;
   }
@@ -144,6 +145,7 @@ export function render(host = $('#pl-tool')) {
   ].filter(Boolean);
   if (meta) {
     meta.textContent = [
+      warning(['tags', 'slate', 'rosters']),
       `Week ${pr.week ?? projWeek()}: Sleeper's projections under ${season.usingLeagueRules() ? 'your league’s rules' : 'full-PPR defaults'}`,
       `${res.total ?? 0} free agent${res.total === 1 ? '' : 's'} could fill an open slot${res.total > res.list.length ? `, top ${res.list.length} shown` : ''}`,
       left.length ? `left out: ${left.join(', ')}` : null,
