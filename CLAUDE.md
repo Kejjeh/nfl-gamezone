@@ -933,6 +933,15 @@ Run the `verify` skill first (`node .claude/skills/verify/verify.mjs`, ~15 s, of
    "all league starters linked" and final games `N/N exact`. If you cannot connect a league, say so.
 5. `git diff --stat` -> only files you meant to change.
 
+## Lessons from past mistakes
+
+When a review finds a mistake that could happen again, the fix PR adds a test for it. If a test can't catch it, the PR adds one line here instead. Keep this list short, and drop a line once a test covers it.
+
+- A failed read costs only itself. It never throws away what another read found, never replaces a saved number with nothing, and never turns into a default such as "week 1" (#78, #81, #83).
+- Keep the last good copy when a source is down, but say how old it is. Old data never reads "Ready" (#80).
+- Any sentence about a result needs both sides tried: an under as well as an over, a "no touchdown" leg as well as a touchdown. The numbers were right and the words said the opposite (#84).
+- A passing suite proves little until a bug has been planted in the code it covers. Seven of the first eleven planted in scoring and lineup code passed every suite (#79).
+
 ## Model routing
 
 Safe for Sonnet: CSS and copy tweaks, README updates, poll intervals and caps in `config.js`,
