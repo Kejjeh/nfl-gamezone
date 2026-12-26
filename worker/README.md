@@ -228,6 +228,7 @@ things stand:
   Doubtful, Sus, PUP, NA and the rest of its list. The tag is in the push:
   `Ruth Out (IR)`. Questionable is not on the list.
 - **On a bye** - his team is on no game on ESPN's scoreboard for the week.
+- **Game called off** - ESPN lists it as canceled or postponed before kickoff.
 - **On no team** - Sleeper has him on no NFL team.
 - **An empty slot** (`"0"` in Sleeper's `starters`).
 - **Could not check** - no projection row and not a defence. Named, never
@@ -299,7 +300,7 @@ With one hole it reads `Fix: start Kay Moore (+4.2), or add FA Lou Lutz (+6.0).`
 `worker/src/fix.js` decides; it is pure and tested offline by
 `tools/worker-pure-test.mjs`.
 
-- **Which holes.** Out, bye, no team and empty - the slot will score 0. A
+- **Which holes.** Out, bye, game called off, no team and empty - the slot will score 0. A
   starter the check "could not check" is not replaced: he may be fine.
 - **Bench swap first**, because it is free. The best bench player (projection
   under the league's own rules, `projectedPoints()`) whose slot label takes

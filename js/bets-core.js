@@ -14,6 +14,39 @@
 // the trailing adjQBR/QBRating pair is silently shifted. The first six keys -
 // which is every passing market anyone bets - always align.
 
+/* -------------------------------------------------------- games called off */
+
+// ESPN files a canceled or postponed game under `post` with `completed` false,
+// so its state alone reads as finished. Taken from an event's `status`:
+//   noResult   canceled or postponed, before kickoff or after: no bet settles
+//   calledOff  the same, before kickoff: for a lineup it is no game at all
+// Here because this is the module the page and the Worker both load. The name
+// decides, not the state: a canceled game was read live (Buffalo at
+// Cincinnati, week 17 of 2022: `post`, period 1), a postponed one was not.
+export function offStatus(status) {
+  const noResult = /POSTPONED|CANCELL?ED/.test(status?.type?.name || '');
+  return { noResult, calledOff: noResult && !(status.period > 0) };
+}
+
+// Only a replay listed alongside the stopped game can supersede a tie.
+// Look on this one scoreboard, before the page adds it to its game cache.
+export function linkReplays(games) {
+  for (const off of games) {
+    if (!off.noResult || off.home.abbr === '??' || off.away.abbr === '??') continue;
+    const replay = games.find((g) => !g.noResult && g.home.abbr === off.home.abbr && g.away.abbr === off.away.abbr);
+    if (replay) {
+      off.replayId = replay.id;
+      replay.replayOf = off.id;
+    }
+  }
+}
+
+// A summary can arrive before the replay's box does. Both pollers retry a
+// failed read, but a successful final read with no player line counts as 0.
+export function requireReplayBox(game, summary) {
+  if (game?.replayOf && !summary?.boxscore?.players?.length) throw new Error('missing replay box score');
+}
+
 /* ------------------------------------------------------------------ atoms */
 
 const num = (v) => {
@@ -147,7 +180,7 @@ function shortfall(current, line, cmp) {
 //   hit                 - past the line, game still going (books settle later)
 //   busted              - an under that has already been exceeded
 //   open                - live and undecided
-//   pending             - the game has not kicked off
+//   pending             - the game has not kicked off, or was called off
 //   unknown             - no player or game matched; nothing can be said
 //
 // ctx.boxFor(game), when the caller has one, says how the game's box score was
@@ -159,7 +192,6 @@ function shortfall(current, line, cmp) {
 export function legProgress(leg, ctx) {
   if (isGameMarket(leg.market)) return gameLegProgress(leg, ctx);
 
-  const cats = leg.athleteId ? ctx.statsFor(leg.athleteId) : null;
   const game = ctx.gameFor(leg);
   const def = MARKETS[leg.market];
 
@@ -168,10 +200,12 @@ export function legProgress(leg, ctx) {
   // nobody, and that player's 0 would settle the bet.
   if (!leg.athleteId) return bare('unknown', 'player not matched');
   if (!game) return bare('unknown', 'no game found');
+  if (game.noResult) return offLeg(leg, game);
 
   if (game.state === 'pre') {
     return { ...bare('pending', kickoffLabel(game)), line: leg.line, current: null, game };
   }
+  const cats = ctx.statsFor(leg.athleteId, game);
   const box = ctx.boxFor ? ctx.boxFor(game) : (game.state === 'post' ? 'final' : 'live');
   if (!cats && !box) {
     // No box score, so no number: `current` stays null and diffLegs() keeps
@@ -240,6 +274,7 @@ function detailFor(state, need, current, line, unit, side, binary) {
 function gameLegProgress(leg, ctx) {
   const game = ctx.gameFor(leg);
   if (!game) return bare('unknown', 'no game found');
+  if (game.noResult) return offLeg(leg, game);
   if (game.state === 'pre') return { ...bare('pending', kickoffLabel(game)), game, line: leg.line, current: null };
 
   const final = game.state === 'post';
@@ -296,6 +331,27 @@ const bare = (state, detail) => ({
   state, current: null, line: null, side: null, final: false, game: null,
   unit: '', needed: null, pct: 0, label: '—', detail,
 });
+
+// Books differ on a game called off (void at once, or stand if it is replayed
+// within days), so the leg is never settled here.
+const offLeg = (leg, game) => ({ ...bare('pending', 'game called off'), game, line: leg.line, current: null });
+
+// Tie an open leg to the game called off, or its confirmed replay. Without
+// the event id, next week's slate would settle it on that team's next game.
+export function pinCalledOff(betList, ctx) {
+  let pinned = 0;
+  for (const bet of betList || []) {
+    if (bet.settled) continue;
+    for (const leg of bet.legs || []) {
+      const game = ctx.gameFor(leg);
+      if ((game?.noResult || game?.replayOf) && game.id !== leg.eventId) {
+        leg.eventId = game.id;
+        pinned += 1;
+      }
+    }
+  }
+  return pinned;
+}
 
 function kickoffLabel(game) {
   if (!game?.date) return 'not started';

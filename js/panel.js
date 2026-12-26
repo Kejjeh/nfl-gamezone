@@ -174,10 +174,11 @@ function lineupRow(pid, slot) {
   const pos = sleeper.playerPos(pid) || slot || '';
   const nfl = sleeper.playerTeam(pid) || (/^[A-Z]{2,3}$/.test(pid) ? pid : '');
   const pts = s.pointsByPlayer?.get(pid);
-  const game = espn.gameForTeam(nfl);
+  const game = espn.lineupGame(nfl) || espn.gameForTeam(nfl);
 
   let status, cls;
   if (!game) { status = 'Bye'; cls = 'bye'; }
+  else if (game.calledOff) { status = game.detail || 'Called off'; cls = 'bye'; }
   else if (game.state === 'in') {
     status = `Q${game.period || ''} ${game.clock || ''}`.trim();
     cls = 'live';

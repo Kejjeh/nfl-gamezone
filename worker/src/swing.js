@@ -174,6 +174,14 @@ export function sameTeam(a, b) {
   return x === y || TEAM_ALIASES[x] === y || TEAM_ALIASES[y] === x;
 }
 
+// The game a team plays this week, or null. One called off before kickoff is
+// no game (as lineupGame() in js/espn.js): ESPN keeps it on the scoreboard as
+// `post`, which reads as played.
+export function teamGame(games, team) {
+  if (!team) return null;
+  return (games || []).find((g) => !g.calledOff && (sameTeam(g.home.abbr, team) || sameTeam(g.away.abbr, team))) || null;
+}
+
 // Sleeper's projection rows (api.sleeper.app/projections/...) carry the
 // player's position, team and live injury tag alongside the stats - checked
 // 2026-11-30 on 3,303 week-13 rows, position on every one. So the Worker
@@ -216,7 +224,7 @@ export function buildForecast({ mine, theirs, scoring, rows, games }) {
   const unplaced = [];
   const gameFor = (pid) => {
     const team = rows[pid]?.team || '';
-    return team ? games.find((g) => sameTeam(g.home.abbr, team) || sameTeam(g.away.abbr, team)) || null : null;
+    return teamGame(games, team);
   };
   const side = (m) => {
     for (const pid of m.starters || []) {
