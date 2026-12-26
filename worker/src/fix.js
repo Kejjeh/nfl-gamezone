@@ -21,12 +21,12 @@
 // slot takes his position, and his projection is above zero.
 import { projectedPoints, isOut, eligible } from '../../js/winprob.js';
 import { streamers } from '../../js/streamers.js';
-import { sameTeam } from './swing.js';
+import { teamGame } from './swing.js';
 
 // Issue kinds (lineup.js checkLineup) that a player in the slot cannot score
 // from. 'unknown' is not here: a starter the check could not see may be fine,
 // and replacing him would be a guess.
-const FIXABLE = new Set(['out', 'bye', 'no team', 'empty']);
+const FIXABLE = new Set(['out', 'bye', 'called off', 'no team', 'empty']);
 
 // Whether bestFixes() would have anything to look at - so the Worker fetches
 // the league and its rosters only when a fix could be suggested.
@@ -112,13 +112,10 @@ export function bestFixes({ issues, starters, slots, scoring, pool, rosters, gam
     return { fixes: [], reason: 'issue without a lineup slot' };
   }
 
-  const gameOf = (team) => (team
-    ? (games || []).find((g) => sameTeam(g.home.abbr, team) || sameTeam(g.away.abbr, team)) || null
-    : null);
   // Movable = his game is on this week's scoreboard and has not kicked off.
   // A team the scoreboard does not carry counts as not movable, never as
   // "not started": that is a bye, or a game this check cannot see.
-  const movable = (team) => gameOf(team)?.state === 'pre';
+  const movable = (team) => teamGame(games, team)?.state === 'pre';
 
   const inLineup = new Set(starters.map(String));
   const parked = new Set([...(rosters.mine.reserve || []), ...(rosters.mine.taxi || [])].map(String));

@@ -136,6 +136,7 @@ console.log(`season ${SEASON}: finished week ${doneWeek}, current week ${liveWee
   coverage(ep, 'competitors[].team.abbreviation', comps, (c) => isStr(c.team?.abbreviation));
   coverage(ep, 'competitors[].score', comps, (c) => finite(c.score));
   coverage(ep, 'status.type.state', events, (e) => ['pre', 'in', 'post'].includes(e.status?.type?.state));
+  coverage(ep, 'status.type.name (STATUS_...)', events, (e) => /^STATUS_/.test(e.status?.type?.name || ''));
   const finished = events.filter((e) => e.status?.type?.state === 'post' && e.status?.type?.completed);
   need(ep, 'finished games (status.type.completed)', finished.length > 0,
     `${finished.length} of ${events.length} in week ${doneWeek}`);

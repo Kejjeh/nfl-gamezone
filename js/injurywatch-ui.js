@@ -5,7 +5,7 @@
 import { state } from './state.js';
 import * as store from './store.js';
 import * as sleeper from './sleeper.js';
-import { gameForTeam } from './espn.js';
+import { lineupGame } from './espn.js';
 import { notify } from './alerts.js';
 import { SEASON } from './config.js';
 import * as iw from './injurywatch.js';
@@ -57,7 +57,7 @@ export function check(week) {
 // The advice for one change as things stand now: a player ruled out during his
 // game was told "swap him out before his kickoff".
 export function tipFor(c) {
-  const g = gameForTeam(sleeper.playerTeam(c.pid));
+  const g = lineupGame(sleeper.playerTeam(c.pid));
   return iw.advice(c, !!g && g.state !== 'pre');
 }
 

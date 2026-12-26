@@ -71,7 +71,7 @@ export function render(host = $('#pl-tool')) {
   }
 
   const scoring = season.settings();
-  const gameFor = (pid) => espn.gameForTeam(sleeper.playerTeam(pid) || pid);
+  const gameFor = (pid) => espn.lineupGame(sleeper.playerTeam(pid) || pid);
   const posFor = (pid) => sleeper.playerPos(pid) || (season.isTeamId(pid) ? 'DEF' : '');
   const mine = wp.buildSide({
     ids: s.myLineup, now: 0, scoring, rowFor: projections.row, posFor, gameFor,
@@ -86,16 +86,18 @@ export function render(host = $('#pl-tool')) {
   for (const r of s.rosters) for (const pid of r.players || []) owned.add(String(pid));
 
   const started = (team) => {
-    const g = espn.gameForTeam(team);
+    const g = espn.lineupGame(team);
     return !!g && g.state !== 'pre';
   };
+  // Sleeper still projects a player whose game was called off.
+  const calledOff = (team) => !espn.lineupGame(team) && !!espn.gameForTeam(team);
   const p = state.players;
   rec.ensure();
   // Every viable free agent once a position is picked: a close call is
   // decided against all of them, not the two that came to mind (week 14,
   // 2026). "All" stays capped, since it spans every position.
   const res = streamers({
-    rows: pr.rows, owned, values, scoring, pos: p.pos, started, q: p.q,
+    rows: pr.rows, owned, values, scoring, pos: p.pos, started, calledOff, q: p.q,
     limit: p.pos === 'all' ? 40 : Infinity,
   });
 

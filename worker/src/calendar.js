@@ -12,7 +12,7 @@
 // no key - so the URL exposes nothing Sleeper does not already publish.
 //
 // Nothing here fetches, stores or reads a clock; index.js does that.
-import { sameTeam } from './swing.js';
+import { teamGame } from './swing.js';
 
 const DEF_ID = /^[A-Z]{2,3}$/;
 
@@ -41,8 +41,8 @@ export function calendarParams(search) {
 //   games     index.js normalizeGames()
 //
 // Returns { events: [{ game, names }], noGame: [name], unplaced: [pid] }.
-// A starter whose team is on no game is a bye (or a free agent) and gets no
-// event; one with no projection row who is not a defence cannot be placed at
+// A starter whose team is on no game is a bye, a free agent or in a game
+// called off, and gets no event; one with no projection row who is not a defence cannot be placed at
 // all. Both are returned, never dropped silently.
 export function startersByGame({ starters, pool, games }) {
   const byGame = new Map();
@@ -55,9 +55,7 @@ export function startersByGame({ starters, pool, games }) {
     if (!row && DEF_ID.test(pid)) row = { name: `${pid} defence`, team: pid };
     if (!row) { unplaced.push(pid); continue; }
     const name = row.name || pid;
-    const game = row.team
-      ? games.find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team))
-      : null;
+    const game = teamGame(games, row.team);
     if (!game || !Number.isFinite(Date.parse(game.date))) { noGame.push(name); continue; }
     if (!byGame.has(game.id)) byGame.set(game.id, { game, names: [] });
     byGame.get(game.id).names.push(name);
