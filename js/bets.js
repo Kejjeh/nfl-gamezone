@@ -98,7 +98,7 @@ export function ctx() {
       }
       const abbr = leg.teamAbbr || leg.team;
       // A game moved within the week can be a second event: follow that one.
-      return abbr ? espn.lineupGame(abbr) || espn.gameForTeam(abbr) : null;
+      return abbr ? espn.gameForTeam(abbr, (g) => g.noResult) || espn.gameForTeam(abbr) : null;
     },
   };
 }
@@ -107,6 +107,7 @@ export const statusFor = (bet) => core.betStatus(bet, ctx());
 
 export function allStatuses() {
   const c = ctx();
+  if (core.pinCalledOff(state.bets, c)) save();
   const rows = state.bets.map((bet) => ({ bet, status: core.betStatus(bet, c) }));
 
   // Freeze anything that has just been decided. This is the only read path the

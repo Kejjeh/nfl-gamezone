@@ -46,23 +46,17 @@ export function sameTeam(a, b) {
   return x === y || TEAM_ALIASES[x] === y || TEAM_ALIASES[y] === x;
 }
 
-export function gameForTeam(abbr) {
+export function gameForTeam(abbr, skip = () => false) {
   if (!abbr) return null;
   for (const g of state.games.values()) {
-    if (sameTeam(g.home?.abbr, abbr) || sameTeam(g.away?.abbr, abbr)) return g;
+    if (!skip(g) && (sameTeam(g.home?.abbr, abbr) || sameTeam(g.away?.abbr, abbr))) return g;
   }
   return null;
 }
 
 // The game a team plays this week, for lineups. One called off before kickoff
 // is no game; if it was moved and both are on the scoreboard, the new one is.
-export function lineupGame(abbr) {
-  if (!abbr) return null;
-  for (const g of state.games.values()) {
-    if (!g.calledOff && (sameTeam(g.home?.abbr, abbr) || sameTeam(g.away?.abbr, abbr))) return g;
-  }
-  return null;
-}
+export const lineupGame = (abbr) => gameForTeam(abbr, (g) => g.calledOff);
 
 export function colorForAbbr(abbr) {
   for (const t of state.teamsById.values()) if (t.abbr === abbr) return t.accent;

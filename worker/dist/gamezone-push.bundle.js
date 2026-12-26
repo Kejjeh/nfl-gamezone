@@ -328,6 +328,20 @@ const bare = (state, detail) => ({
 // within days), so the leg is never settled here.
 const offLeg = (leg, game) => ({ ...bare('pending', 'game called off'), game, line: leg.line, current: null });
 
+// Ties each open leg found on such a game to it, and says how many. A leg names
+// only a team, so next week's slate would settle it on that team's next game.
+function pinCalledOff(betList, ctx) {
+  let pinned = 0;
+  for (const bet of betList || []) {
+    if (bet.settled) continue;
+    for (const leg of bet.legs || []) {
+      const game = leg.eventId ? null : ctx.gameFor(leg);
+      if (game?.noResult) { leg.eventId = game.id; pinned += 1; }
+    }
+  }
+  return pinned;
+}
+
 function kickoffLabel(game) {
   if (!game?.date) return 'not started';
   const d = new Date(game.date);
@@ -982,7 +996,7 @@ function parseLeg(line, ctx) {
 const oddsFrom = (m) => (m ? Number(m[1] ?? m[0]) || 0 : 0);
 
 // The namespace core was imported as.
-const core = { offStatus, MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
+const core = { offStatus, MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, pinCalledOff, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
 
 /* ------------------------------------------------------ js/config.js */
 
@@ -4386,7 +4400,7 @@ function legGame(leg, world) {
   if (!abbr) return null;
   // A game moved within the week can be a second event: follow that one.
   const his = world.games.filter((g) => g.home.abbr === abbr || g.away.abbr === abbr);
-  return his.find((g) => !g.calledOff) || his[0] || null;
+  return his.find((g) => !g.noResult) || his[0] || null;
 }
 
 // Finished games whose final box score some device's player leg still needs.
@@ -4419,6 +4433,7 @@ function evaluate(rec, world) {
     gameFor: (leg) => legGame(leg, world),
   };
 
+  core.pinCalledOff(rec.bets, ctx);
   const { events, next } = core.diffLegs(rec.bets || [], ctx, rec.lastSeen || {});
   rec.lastSeen = next;
   for (const g of playerGames(rec, world)) if (world.box[g.id] === 'final') next[finalMark(g.id)] = 1;

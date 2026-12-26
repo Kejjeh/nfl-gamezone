@@ -1227,7 +1227,7 @@ function legGame(leg, world) {
   if (!abbr) return null;
   // A game moved within the week can be a second event: follow that one.
   const his = world.games.filter((g) => g.home.abbr === abbr || g.away.abbr === abbr);
-  return his.find((g) => !g.calledOff) || his[0] || null;
+  return his.find((g) => !g.noResult) || his[0] || null;
 }
 
 // Finished games whose final box score some device's player leg still needs.
@@ -1260,6 +1260,7 @@ function evaluate(rec, world) {
     gameFor: (leg) => legGame(leg, world),
   };
 
+  core.pinCalledOff(rec.bets, ctx);
   const { events, next } = core.diffLegs(rec.bets || [], ctx, rec.lastSeen || {});
   rec.lastSeen = next;
   for (const g of playerGames(rec, world)) if (world.box[g.id] === 'final') next[finalMark(g.id)] = 1;

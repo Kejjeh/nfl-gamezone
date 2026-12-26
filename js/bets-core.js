@@ -317,6 +317,20 @@ const bare = (state, detail) => ({
 // within days), so the leg is never settled here.
 const offLeg = (leg, game) => ({ ...bare('pending', 'game called off'), game, line: leg.line, current: null });
 
+// Ties each open leg found on such a game to it, and says how many. A leg names
+// only a team, so next week's slate would settle it on that team's next game.
+export function pinCalledOff(betList, ctx) {
+  let pinned = 0;
+  for (const bet of betList || []) {
+    if (bet.settled) continue;
+    for (const leg of bet.legs || []) {
+      const game = leg.eventId ? null : ctx.gameFor(leg);
+      if (game?.noResult) { leg.eventId = game.id; pinned += 1; }
+    }
+  }
+  return pinned;
+}
+
 function kickoffLabel(game) {
   if (!game?.date) return 'not started';
   const d = new Date(game.date);

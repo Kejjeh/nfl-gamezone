@@ -96,12 +96,28 @@ for (const [name, status] of Object.entries({ CANCELED, POSTPONED, CANCELED_LIVE
   check('nor on one stopped in the first quarter', await read(legs.moneyline, CANCELED_LIVE, [3, 7]), ['open', 'pending', 'game called off', false]);
   // Moved to later in the week as a second event, listed after the first.
   const slip = { id: 'b', stake: 10, odds: 100, legs: [legs.moneyline] };
-  const replay = async (status, score) => {
-    state.games = await page([event('g', 'DEN', 'KC', POSTPONED, PAST), event('new', 'DEN', 'KC', status, LATER, score)]);
+  const leg1 = () => bets.allStatuses()[0].status.legs[0].prog.state;
+  const replay = async (status, score, first = POSTPONED) => {
+    state.games = await page([event('g', 'DEN', 'KC', first, PAST), event('new', 'DEN', 'KC', status, LATER, score)]);
     state.bets = [structuredClone(slip)];
-    return bets.allStatuses()[0].status.legs[0].prog.state;
+    return leg1();
   };
   check('page: a bet follows the game to its new day and settles there', [await replay(PRE), await replay(FINAL, [24, 10])], ['pending', 'lost']);
+  check('page: also when it was stopped after kickoff', await replay(FINAL, [24, 10], CANCELED_LIVE), 'lost');
+  // Next week the same team wins another game.
+  for (const [name, status] of Object.entries({ POSTPONED, CANCELED_LIVE })) {
+    for (const [what, leg] of Object.entries(legs)) {
+      state.bets = [{ ...slip, legs: [structuredClone(leg)] }];
+      state.playerStats = new Map(); state.boxscores = new Map();
+      state.games = await page([event('g', 'DEN', 'KC', status, PAST)]);
+      const then = leg1();
+      state.games = await page([event('wk2', 'KC', 'HOU', FINAL, LATER, [31, 7])]);
+      state.playerStats = new Map([['77', { eventId: 'wk2', cats: { receiving: { receivingYards: '80' } } }]]);
+      state.boxscores = new Map([['wk2', { final: true }]]);
+      check(`page: ${name}, ${what}: next week's game does not settle it`, [then, leg1(), !!state.bets[0].settled], ['pending', 'unknown', false]);
+    }
+  }
+  state.playerStats = new Map(); state.boxscores = new Map(); state.bets = [];
   check('a finished game still settles', await read(legs.moneyline, FINAL, [3, 7]), ['won', 'won', 'won outright', true]);
 }
 
@@ -238,6 +254,20 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   await tick(env, at + 60000);
   check('the Worker looks at the slate, asks for no box score of a game called off, and sends nothing',
     [first.skipped ?? null, reads, pushes], [null, 0, 0]);
+  // Next week the same player goes past his line in another game.
+  globalThis.fetch = async (url) => {
+    const u = String(url?.url || url);
+    if (u.includes('/scoreboard')) return Response.json({ events: [event('wk2', 'KC', 'HOU', week2, '2026-12-27T18:00:00Z')] });
+    if (u.includes('/summary')) return Response.json({ boxscore: { players: [{ team: { abbreviation: 'KC' }, statistics: [{ name: 'receiving', keys: ['receivingYards'], athletes: [{ athlete: { id: '77' }, stats: [String(yds)] }] }] }] } });
+    if (u.startsWith('https://fake.push.test/')) { pushes += 1; return new Response('', { status: 201 }); }
+    throw new Error(`unexpected fetch ${u}`);
+  };
+  let week2 = LIVE, yds = 10;
+  const later = Date.parse('2026-12-27T21:07:00Z');
+  await tick(env, later);
+  yds = 60;
+  await tick(env, later + 60000);
+  check('and next week the Worker sends nothing about it from the player\'s next game', pushes, 0);
 }
 
 /* ------------------------------------ the Worker, a moved game's last read */
