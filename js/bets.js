@@ -84,28 +84,54 @@ export function updateLeg(betId, legId, patch) {
 // bets-core asks for three things and nothing else, which is what lets the same
 // file run in a Worker that has no app state.
 export function ctx() {
+  const replays = new Set();
+  for (const g of state.games.values()) if (g.replayId) replays.add(g.replayId);
   return {
-    statsFor: (athleteId) => state.playerStats.get(String(athleteId))?.cats || null,
+    statsFor: (athleteId, game) => {
+      const id = String(athleteId);
+      if (!replays.has(game?.id)) return state.playerStats.get(id)?.cats || null;
+      // The player table keeps the first event id but can mix categories
+      // from both games. For a replay use only its own box, in either order.
+      const box = state.boxscores.get(game.id);
+      if (!box) return null;
+      const cats = {};
+      for (const team of box.teams) {
+        for (const [name, cat] of Object.entries(team.categories)) {
+          const row = cat.rows.find((r) => r.id === id);
+          if (row) cats[name] = row.stats;
+        }
+      }
+      return cats;
+    },
     boxFor: (game) => {
       const box = state.boxscores.get(String(game.id));
       return box ? (box.final ? 'final' : 'live') : null;
     },
     gameFor: (leg) => {
-      if (leg.eventId) return state.games.get(String(leg.eventId)) || null;
-      if (leg.athleteId) {
-        const rec = state.playerStats.get(String(leg.athleteId));
-        if (rec?.eventId) return state.games.get(String(rec.eventId)) || null;
+      const id = leg.eventId || (leg.athleteId && state.playerStats.get(String(leg.athleteId))?.eventId);
+      if (id) {
+        const game = state.games.get(String(id));
+        return game?.replayId ? state.games.get(game.replayId) : game || null;
       }
       const abbr = leg.teamAbbr || leg.team;
-      return abbr ? espn.gameForTeam(abbr) : null;
+      // A game moved within the week can be a second event: follow that one.
+      return abbr ? espn.gameForTeam(abbr, (g) => g.noResult) || espn.gameForTeam(abbr) : null;
     },
   };
 }
 
 export const statusFor = (bet) => core.betStatus(bet, ctx());
 
+// A scoreboard poll can be the only time we see the cancellation.
+export function pinCalledOff(c = ctx()) {
+  const pinned = core.pinCalledOff(state.bets, c);
+  if (pinned) save();
+  return pinned;
+}
+
 export function allStatuses() {
   const c = ctx();
+  pinCalledOff(c);
   const rows = state.bets.map((bet) => ({ bet, status: core.betStatus(bet, c) }));
 
   // Freeze anything that has just been decided. This is the only read path the

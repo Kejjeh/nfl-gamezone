@@ -72,8 +72,9 @@ export function targetFor(pos, values) {
 // scoring:  the league's scoring settings, unmerged (season.settings())
 // pos:      'all' or a key of POS_FILTER
 // started:  (team) => true once that team's game has kicked off
+// calledOff: (team) => true when that team's game was called off
 // q:        optional search text, matched on name or team
-export function streamers({ rows, owned, values, scoring, pos = 'all', started = () => false, q = '', limit = 30 }) {
+export function streamers({ rows, owned, values, scoring, pos = 'all', started = () => false, calledOff = () => false, q = '', limit = 30 }) {
   const counts = { considered: 0, out: 0, noGame: 0, started: 0, noSlot: 0 };
   if (!rows || !values) return { list: [], counts };
 
@@ -88,7 +89,7 @@ export function streamers({ rows, owned, values, scoring, pos = 'all', started =
 
     // A row with no game id is bye filler; a row with a game but no opponent
     // is filler too (six kickers in week 14 of 2026, every one projected 0).
-    if (!r.gameId || !r.opp) { counts.noGame += 1; continue; }
+    if (!r.gameId || !r.opp || calledOff(r.team)) { counts.noGame += 1; continue; }
     if (isOut(r.injury)) { counts.out += 1; continue; }
     if (started(r.team)) { counts.started += 1; continue; }
     const target = targetFor(r.pos, values);

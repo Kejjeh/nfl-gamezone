@@ -5,6 +5,7 @@ import { TEAMS } from './teams.js';
 import * as store from './store.js';
 import { state } from './state.js';
 import { timeLimit } from './net.js';
+import { offStatus, linkReplays, requireReplayBox } from './bets-core.js';
 
 async function fetchJSON(url) {
   const res = await fetch(url, { cache: 'no-store', signal: timeLimit() });
@@ -45,13 +46,17 @@ export function sameTeam(a, b) {
   return x === y || TEAM_ALIASES[x] === y || TEAM_ALIASES[y] === x;
 }
 
-export function gameForTeam(abbr) {
+export function gameForTeam(abbr, skip = () => false) {
   if (!abbr) return null;
   for (const g of state.games.values()) {
-    if (sameTeam(g.home?.abbr, abbr) || sameTeam(g.away?.abbr, abbr)) return g;
+    if (!skip(g) && (sameTeam(g.home?.abbr, abbr) || sameTeam(g.away?.abbr, abbr))) return g;
   }
   return null;
 }
+
+// The game a team plays this week, for lineups. One called off before kickoff
+// is no game; if it was moved and both are on the scoreboard, the new one is.
+export const lineupGame = (abbr) => gameForTeam(abbr, (g) => g.calledOff);
 
 export function colorForAbbr(abbr) {
   for (const t of state.teamsById.values()) if (t.abbr === abbr) return t.accent;
@@ -66,6 +71,7 @@ export async function fetchScoreboard({ week, seasonType = 2 } = {}) {
   const d = await fetchJSON(url);
 
   const games = (d.events || []).map(normalizeGame).filter(Boolean);
+  linkReplays(games);
   return { games, week: d.week?.number ?? week ?? null };
 }
 
@@ -94,6 +100,7 @@ function normalizeGame(e) {
       date: e.date || null,
       state: st.type?.state || 'pre',          // pre | in | post
       detail: st.type?.shortDetail || st.type?.detail || '',
+      ...offStatus(st),                        // noResult, calledOff
       completed: !!st.type?.completed,
       period: st.period ?? null,
       clock: st.displayClock || null,
@@ -204,6 +211,7 @@ function normalizePlay(p, eventId) {
 // receiving, kicking and the rest, keyed by ESPN athlete id. ~19 KB gzipped.
 export async function fetchSummary(eventId) {
   const d = await fetchJSON(`${ESPN_SITE}/summary?event=${eventId}`);
+  requireReplayBox(state.games.get(String(eventId)), d);
   return normalizeBoxscore(d, eventId);
 }
 

@@ -88,6 +88,9 @@ async function pollScoreboard() {
     state.redZone.set(g.id, now);
   }
 
+  // Wait for the whole slate in case it also lists a replay. initPush sends
+  // the first board's bets, then only newly discovered ties need a sync.
+  if (bets.pinCalledOff() && state.status.scoreboardAt) push.syncBets();
   state.status.lastUpdate = Date.now();
   state.status.scoreboardAt = Date.now();
   boardIn();
@@ -748,6 +751,7 @@ async function initPush() {
   await push.registerWorker();
   await push.loadConfig();
   await paintPush();
+  await firstBoard;
   push.syncBets();
 }
 
@@ -1063,7 +1067,7 @@ async function boot() {
 
   espn.loadTeams();
   bets.load();
-  betsUI.wire(() => { panel.render(); push.syncBets(); });
+  betsUI.wire(() => { panel.render(); if (state.status.scoreboardAt) push.syncBets(); });
   panel.wire();
   players.wire();
   // Records vs projection land after the season loads: redraw the header popover with them.

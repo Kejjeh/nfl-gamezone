@@ -268,8 +268,8 @@ share fix that came with it.
 league.** Both reuse the model above and fetch nothing new.
 
 **Lineup holes.** A starter who will score nothing this week while there is
-still time to act: an empty slot (`"0"`), a player with no game (a bye, or a
-team the scoreboard does not carry), or one Sleeper tags Out, IR, Doubtful or
+still time to act: an empty slot (`"0"`), a player with no game (a bye, a game
+called off before kickoff, or a team the scoreboard does not carry), or one Sleeper tags Out, IR, Doubtful or
 Inactive (`isOut()`, from the `injury_status` the projections fetch already
 carries). Once his game has kicked off Sleeper has locked him, so he stops
 being flagged; and a week with no game left to kick off flags nothing. The
