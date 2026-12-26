@@ -37,7 +37,7 @@ export function lineupStates(ids) {
   const out = { pre: 0, live: 0, done: 0, unknown: 0 };
   for (const pid of ids || []) {
     // Team defences carry the team abbreviation as their id, so fall back to it.
-    const g = espn.gameForTeam(sleeper.playerTeam(pid) || pid);
+    const g = espn.lineupGame(sleeper.playerTeam(pid) || pid);
     if (!g) out.unknown += 1;
     else if (g.state === 'pre') out.pre += 1;
     else if (g.state === 'in') out.live += 1;
@@ -302,7 +302,7 @@ export function forecast() {
   if (!state.games.size) return { reason: 'Forecast waits for the scoreboard…' };
 
   const scoring = leagueRules();
-  const gameFor = (pid) => espn.gameForTeam(sleeper.playerTeam(pid) || pid);
+  const gameFor = (pid) => espn.lineupGame(sleeper.playerTeam(pid) || pid);
   const posFor = (pid) => sleeper.playerPos(pid) || (/^[A-Z]{2,3}$/.test(pid) ? 'DEF' : '');
   const side = (ids, now) => wp.buildSide({
     ids, now, scoring, rowFor: projectionRow, posFor, gameFor,
@@ -432,7 +432,7 @@ function trapBody(t) {
 // where any position the slot takes can still replace him.
 function flexFor() {
   const s = state.sleeper;
-  const gameFor = (pid) => espn.gameForTeam(sleeper.playerTeam(pid) || pid);
+  const gameFor = (pid) => espn.lineupGame(sleeper.playerTeam(pid) || pid);
   return flexMoves({
     lineup: (s.myLineup || []).map(String),
     slots: s.slotLabels || [],

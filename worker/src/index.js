@@ -1241,7 +1241,7 @@ function finalsDue(recs, world) {
   const due = new Set();
   for (const rec of recs) {
     for (const g of playerGames(rec, world)) {
-      if (g.state === 'post' && !rec.lastSeen?.[finalMark(g.id)]) due.add(g);
+      if (g.state === 'post' && !g.noResult && !rec.lastSeen?.[finalMark(g.id)]) due.add(g);
     }
   }
   return [...due];
@@ -1303,6 +1303,7 @@ export function normalizeGames(sb) {
     out.push({
       id: String(ev.id),
       state: (ev.status?.type || {}).state || 'pre',
+      ...core.offStatus(ev.status),
       date: ev.date,
       // How much of each game is left, for the win probability.
       period: ev.status?.period ?? null,

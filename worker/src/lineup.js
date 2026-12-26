@@ -12,7 +12,7 @@
 // than copied, so the reminder and the header can never disagree about who is
 // out.
 import { isOut } from '../../js/winprob.js';
-import { sameTeam } from './swing.js';
+import { sameTeam, teamGame } from './swing.js';
 
 /* ------------------------------------------------------------ config */
 
@@ -50,9 +50,10 @@ export const WINDOW_GAP_MIN = 90;
 // The scoreboard's games grouped into kickoff windows, earliest first:
 //   [{ key, start, games: [id] }]   start in ms; key = the first kickoff, ISO
 // A game with no readable kickoff time is left out of every window rather
-// than guessed at; it still counts as a game for the bye check.
+// than guessed at; it still counts as a game for the bye check. One called
+// off will not kick off, so it is in no window either.
 export function kickoffWindows(games) {
-  const timed = (games || [])
+  const timed = (games || []).filter((g) => !g.calledOff)
     .map((g) => ({ id: g.id, t: Date.parse(g.date) }))
     .filter((g) => Number.isFinite(g.t))
     .sort((a, b) => a.t - b.t);
@@ -126,6 +127,7 @@ export function lineupRows(list, wanted) {
 //   'empty'    the slot is "0"
 //   'out'      isOut(injury) - the tag is carried, so the push says which
 //   'bye'      his team is on no game this week
+//   'called off'  his game was canceled or postponed before kickoff
 //   'no team'  Sleeper has him on no NFL team
 //   'unknown'  no projection row and not a defence: cannot be checked. Named,
 //              never skipped - a starter this cannot see must not let the
@@ -150,8 +152,12 @@ export function checkLineup({ starters, rows, games, window }) {
     }
     const base = { index, pid, name: row.name, pos: row.pos, team: row.team };
     if (!row.team) { issues.push({ ...base, kind: 'no team', tag: null }); continue; }
-    const game = games.find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team));
-    if (!game) { issues.push({ ...base, kind: 'bye', tag: null }); continue; }
+    const game = teamGame(games, row.team);
+    if (!game) {
+      const off = games.some((g) => g.calledOff && (sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team)));
+      issues.push({ ...base, kind: off ? 'called off' : 'bye', tag: null });
+      continue;
+    }
     if (game.state !== 'pre') continue;                       // locked
     const t = Date.parse(game.date);
     if (window && Number.isFinite(t) && t < window.start) continue; // locked earlier
@@ -163,7 +169,7 @@ export function checkLineup({ starters, rows, games, window }) {
 
 /* ------------------------------------------------------- the words */
 
-const KIND_LABEL = { out: null, bye: 'bye', 'no team': 'no team', unknown: 'could not check' };
+const KIND_LABEL = { out: null, bye: 'bye', 'called off': 'game called off', 'no team': 'no team', unknown: 'could not check' };
 
 function describeIssue(i) {
   if (i.kind === 'empty') return null;
@@ -249,9 +255,7 @@ export function irTraps({ reserve, rows, allowed, games }) {
     const pid = raw == null ? '' : String(raw);
     if (!pid || pid === '0') continue;
     const row = rows?.[pid];
-    const game = row?.team
-      ? (games || []).find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team))
-      : null;
+    const game = teamGame(games, row?.team);
     const locked = !!game && game.state !== 'pre';
     if (!row || !Array.isArray(allowed)) {
       out.push({ pid, name: row?.name || pid, tag: null, kind: 'ir unknown', locked });

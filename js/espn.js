@@ -5,6 +5,7 @@ import { TEAMS } from './teams.js';
 import * as store from './store.js';
 import { state } from './state.js';
 import { timeLimit } from './net.js';
+import { offStatus } from './bets-core.js';
 
 async function fetchJSON(url) {
   const res = await fetch(url, { cache: 'no-store', signal: timeLimit() });
@@ -53,6 +54,16 @@ export function gameForTeam(abbr) {
   return null;
 }
 
+// The game a team plays this week, for lineups. One called off before kickoff
+// is no game; if it was moved and both are on the scoreboard, the new one is.
+export function lineupGame(abbr) {
+  if (!abbr) return null;
+  for (const g of state.games.values()) {
+    if (!g.calledOff && (sameTeam(g.home?.abbr, abbr) || sameTeam(g.away?.abbr, abbr))) return g;
+  }
+  return null;
+}
+
 export function colorForAbbr(abbr) {
   for (const t of state.teamsById.values()) if (t.abbr === abbr) return t.accent;
   return null;
@@ -94,9 +105,7 @@ function normalizeGame(e) {
       date: e.date || null,
       state: st.type?.state || 'pre',          // pre | in | post
       detail: st.type?.shortDetail || st.type?.detail || '',
-      // Called off before kickoff. ESPN files it under `post` with `completed`
-      // false (seen on STATUS_CANCELED, week 17 of 2022).
-      calledOff: /POSTPONED|CANCELED/.test(st.type?.name || '') && !(st.period > 0),
+      ...offStatus(st),                        // noResult, calledOff
       completed: !!st.type?.completed,
       period: st.period ?? null,
       clock: st.displayClock || null,

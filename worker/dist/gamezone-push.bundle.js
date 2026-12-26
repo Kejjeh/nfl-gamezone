@@ -25,6 +25,20 @@
 // the trailing adjQBR/QBRating pair is silently shifted. The first six keys -
 // which is every passing market anyone bets - always align.
 
+/* -------------------------------------------------------- games called off */
+
+// ESPN files a canceled or postponed game under `post` with `completed` false,
+// so its state alone reads as finished. Taken from an event's `status`:
+//   noResult   canceled or postponed, before kickoff or after: no bet settles
+//   calledOff  the same, before kickoff: for a lineup it is no game at all
+// Here because this is the module the page and the Worker both load. The name
+// decides, not the state: a canceled game was read live (Buffalo at
+// Cincinnati, week 17 of 2022: `post`, period 1), a postponed one was not.
+function offStatus(status) {
+  const noResult = /POSTPONED|CANCELL?ED/.test(status?.type?.name || '');
+  return { noResult, calledOff: noResult && !(status.period > 0) };
+}
+
 /* ------------------------------------------------------------------ atoms */
 
 const num = (v) => {
@@ -158,7 +172,7 @@ function shortfall(current, line, cmp) {
 //   hit                 - past the line, game still going (books settle later)
 //   busted              - an under that has already been exceeded
 //   open                - live and undecided
-//   pending             - the game has not kicked off
+//   pending             - the game has not kicked off, or was called off
 //   unknown             - no player or game matched; nothing can be said
 //
 // ctx.boxFor(game), when the caller has one, says how the game's box score was
@@ -179,6 +193,7 @@ function legProgress(leg, ctx) {
   // nobody, and that player's 0 would settle the bet.
   if (!leg.athleteId) return bare('unknown', 'player not matched');
   if (!game) return bare('unknown', 'no game found');
+  if (game.noResult) return offLeg(leg, game);
 
   if (game.state === 'pre') {
     return { ...bare('pending', kickoffLabel(game)), line: leg.line, current: null, game };
@@ -251,6 +266,7 @@ function detailFor(state, need, current, line, unit, side, binary) {
 function gameLegProgress(leg, ctx) {
   const game = ctx.gameFor(leg);
   if (!game) return bare('unknown', 'no game found');
+  if (game.noResult) return offLeg(leg, game);
   if (game.state === 'pre') return { ...bare('pending', kickoffLabel(game)), game, line: leg.line, current: null };
 
   const final = game.state === 'post';
@@ -307,6 +323,10 @@ const bare = (state, detail) => ({
   state, current: null, line: null, side: null, final: false, game: null,
   unit: '', needed: null, pct: 0, label: '—', detail,
 });
+
+// Books differ on a game called off (void at once, or stand if it is replayed
+// within days), so the leg is never settled here.
+const offLeg = (leg, game) => ({ ...bare('pending', 'game called off'), game, line: leg.line, current: null });
 
 function kickoffLabel(game) {
   if (!game?.date) return 'not started';
@@ -962,7 +982,7 @@ function parseLeg(line, ctx) {
 const oddsFrom = (m) => (m ? Number(m[1] ?? m[0]) || 0 : 0);
 
 // The namespace core was imported as.
-const core = { MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
+const core = { offStatus, MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
 
 /* ------------------------------------------------------ js/config.js */
 
@@ -1457,10 +1477,7 @@ function buildSide({ ids, now, scoring, rowFor, posFor, gameFor, consts = CONSTS
     const pos = posFor(pid) || '';
     const tag = row?.injury ?? null;
     const out = !!row && isOut(tag);
-    // A game called off before kickoff is no game: read as finished, its
-    // starter looked locked and the lineup read "Ready".
-    const found = gameFor(pid);
-    const game = found?.calledOff ? null : found;
+    const game = gameFor(pid);
     const f = out ? 0 : remainingFraction(game);
     const proj = row ? projectedPoints(row.stats, scoring) : 0;
     // Sleeper locks a player at his own kickoff, so `started` is what decides
@@ -1720,8 +1737,9 @@ function targetFor(pos, values) {
 // scoring:  the league's scoring settings, unmerged (season.settings())
 // pos:      'all' or a key of POS_FILTER
 // started:  (team) => true once that team's game has kicked off
+// calledOff: (team) => true when that team's game was called off
 // q:        optional search text, matched on name or team
-function streamers({ rows, owned, values, scoring, pos = 'all', started = () => false, q = '', limit = 30 }) {
+function streamers({ rows, owned, values, scoring, pos = 'all', started = () => false, calledOff = () => false, q = '', limit = 30 }) {
   const counts = { considered: 0, out: 0, noGame: 0, started: 0, noSlot: 0 };
   if (!rows || !values) return { list: [], counts };
 
@@ -1736,7 +1754,7 @@ function streamers({ rows, owned, values, scoring, pos = 'all', started = () => 
 
     // A row with no game id is bye filler; a row with a game but no opponent
     // is filler too (six kickers in week 14 of 2026, every one projected 0).
-    if (!r.gameId || !r.opp) { counts.noGame += 1; continue; }
+    if (!r.gameId || !r.opp || calledOff(r.team)) { counts.noGame += 1; continue; }
     if (isOut(r.injury)) { counts.out += 1; continue; }
     if (started(r.team)) { counts.started += 1; continue; }
     const target = targetFor(r.pos, values);
@@ -2115,6 +2133,14 @@ function sameTeam(a, b) {
   return x === y || TEAM_ALIASES[x] === y || TEAM_ALIASES[y] === x;
 }
 
+// The game a team plays this week, or null. One called off before kickoff is
+// no game (as lineupGame() in js/espn.js): ESPN keeps it on the scoreboard as
+// `post`, which reads as played.
+function teamGame(games, team) {
+  if (!team) return null;
+  return (games || []).find((g) => !g.calledOff && (sameTeam(g.home.abbr, team) || sameTeam(g.away.abbr, team))) || null;
+}
+
 // Sleeper's projection rows (api.sleeper.app/projections/...) carry the
 // player's position, team and live injury tag alongside the stats - checked
 // 2026-11-30 on 3,303 week-13 rows, position on every one. So the Worker
@@ -2157,7 +2183,7 @@ function buildForecast({ mine, theirs, scoring, rows, games }) {
   const unplaced = [];
   const gameFor = (pid) => {
     const team = rows[pid]?.team || '';
-    return team ? games.find((g) => sameTeam(g.home.abbr, team) || sameTeam(g.away.abbr, team)) || null : null;
+    return teamGame(games, team);
   };
   const side = (m) => {
     for (const pid of m.starters || []) {
@@ -2247,9 +2273,10 @@ const WINDOW_GAP_MIN = 90;
 // The scoreboard's games grouped into kickoff windows, earliest first:
 //   [{ key, start, games: [id] }]   start in ms; key = the first kickoff, ISO
 // A game with no readable kickoff time is left out of every window rather
-// than guessed at; it still counts as a game for the bye check.
+// than guessed at; it still counts as a game for the bye check. One called
+// off will not kick off, so it is in no window either.
 function kickoffWindows(games) {
-  const timed = (games || [])
+  const timed = (games || []).filter((g) => !g.calledOff)
     .map((g) => ({ id: g.id, t: Date.parse(g.date) }))
     .filter((g) => Number.isFinite(g.t))
     .sort((a, b) => a.t - b.t);
@@ -2323,6 +2350,7 @@ function lineupRows(list, wanted) {
 //   'empty'    the slot is "0"
 //   'out'      isOut(injury) - the tag is carried, so the push says which
 //   'bye'      his team is on no game this week
+//   'called off'  his game was canceled or postponed before kickoff
 //   'no team'  Sleeper has him on no NFL team
 //   'unknown'  no projection row and not a defence: cannot be checked. Named,
 //              never skipped - a starter this cannot see must not let the
@@ -2347,8 +2375,12 @@ function checkLineup({ starters, rows, games, window }) {
     }
     const base = { index, pid, name: row.name, pos: row.pos, team: row.team };
     if (!row.team) { issues.push({ ...base, kind: 'no team', tag: null }); continue; }
-    const game = games.find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team));
-    if (!game) { issues.push({ ...base, kind: 'bye', tag: null }); continue; }
+    const game = teamGame(games, row.team);
+    if (!game) {
+      const off = games.some((g) => g.calledOff && (sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team)));
+      issues.push({ ...base, kind: off ? 'called off' : 'bye', tag: null });
+      continue;
+    }
     if (game.state !== 'pre') continue;                       // locked
     const t = Date.parse(game.date);
     if (window && Number.isFinite(t) && t < window.start) continue; // locked earlier
@@ -2360,7 +2392,7 @@ function checkLineup({ starters, rows, games, window }) {
 
 /* ------------------------------------------------------- the words */
 
-const KIND_LABEL = { out: null, bye: 'bye', 'no team': 'no team', unknown: 'could not check' };
+const KIND_LABEL = { out: null, bye: 'bye', 'called off': 'game called off', 'no team': 'no team', unknown: 'could not check' };
 
 function describeIssue(i) {
   if (i.kind === 'empty') return null;
@@ -2446,9 +2478,7 @@ function irTraps({ reserve, rows, allowed, games }) {
     const pid = raw == null ? '' : String(raw);
     if (!pid || pid === '0') continue;
     const row = rows?.[pid];
-    const game = row?.team
-      ? (games || []).find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team))
-      : null;
+    const game = teamGame(games, row?.team);
     const locked = !!game && game.state !== 'pre';
     if (!row || !Array.isArray(allowed)) {
       out.push({ pid, name: row?.name || pid, tag: null, kind: 'ir unknown', locked });
@@ -2508,7 +2538,7 @@ function irText(traps) {
 // Issue kinds (lineup.js checkLineup) that a player in the slot cannot score
 // from. 'unknown' is not here: a starter the check could not see may be fine,
 // and replacing him would be a guess.
-const FIXABLE = new Set(['out', 'bye', 'no team', 'empty']);
+const FIXABLE = new Set(['out', 'bye', 'called off', 'no team', 'empty']);
 
 // Whether bestFixes() would have anything to look at - so the Worker fetches
 // the league and its rosters only when a fix could be suggested.
@@ -2594,13 +2624,10 @@ function bestFixes({ issues, starters, slots, scoring, pool, rosters, games }) {
     return { fixes: [], reason: 'issue without a lineup slot' };
   }
 
-  const gameOf = (team) => (team
-    ? (games || []).find((g) => sameTeam(g.home.abbr, team) || sameTeam(g.away.abbr, team)) || null
-    : null);
   // Movable = his game is on this week's scoreboard and has not kicked off.
   // A team the scoreboard does not carry counts as not movable, never as
   // "not started": that is a bye, or a game this check cannot see.
-  const movable = (team) => gameOf(team)?.state === 'pre';
+  const movable = (team) => teamGame(games, team)?.state === 'pre';
 
   const inLineup = new Set(starters.map(String));
   const parked = new Set([...(rosters.mine.reserve || []), ...(rosters.mine.taxi || [])].map(String));
@@ -2716,8 +2743,8 @@ function calendarParams(search) {
 //   games     index.js normalizeGames()
 //
 // Returns { events: [{ game, names }], noGame: [name], unplaced: [pid] }.
-// A starter whose team is on no game is a bye (or a free agent) and gets no
-// event; one with no projection row who is not a defence cannot be placed at
+// A starter whose team is on no game is a bye, a free agent or in a game
+// called off, and gets no event; one with no projection row who is not a defence cannot be placed at
 // all. Both are returned, never dropped silently.
 function startersByGame({ starters, pool, games }) {
   const byGame = new Map();
@@ -2730,9 +2757,7 @@ function startersByGame({ starters, pool, games }) {
     if (!row && DEF_ID.test(pid)) row = { name: `${pid} defence`, team: pid };
     if (!row) { unplaced.push(pid); continue; }
     const name = row.name || pid;
-    const game = row.team
-      ? games.find((g) => sameTeam(g.home.abbr, row.team) || sameTeam(g.away.abbr, row.team))
-      : null;
+    const game = teamGame(games, row.team);
     if (!game || !Number.isFinite(Date.parse(game.date))) { noGame.push(name); continue; }
     if (!byGame.has(game.id)) byGame.set(game.id, { game, names: [] });
     byGame.get(game.id).names.push(name);
@@ -4375,7 +4400,7 @@ function finalsDue(recs, world) {
   const due = new Set();
   for (const rec of recs) {
     for (const g of playerGames(rec, world)) {
-      if (g.state === 'post' && !rec.lastSeen?.[finalMark(g.id)]) due.add(g);
+      if (g.state === 'post' && !g.noResult && !rec.lastSeen?.[finalMark(g.id)]) due.add(g);
     }
   }
   return [...due];
@@ -4437,6 +4462,7 @@ function normalizeGames(sb) {
     out.push({
       id: String(ev.id),
       state: (ev.status?.type || {}).state || 'pre',
+      ...core.offStatus(ev.status),
       date: ev.date,
       // How much of each game is left, for the win probability.
       period: ev.status?.period ?? null,
@@ -4448,4 +4474,4 @@ function normalizeGames(sb) {
   return out;
 }
 
-export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, reserveAllowed, irTraps, irText, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, GRIDIRON_TZ, GRIDIRON_SLOTS, GAMEDAY_EVERY_MIN, GAMEDAY_OFFSET_MIN, GAMEDAY_LEAD_MIN, GAMEDAY_TAIL_MIN, gridironConfig, etParts, gridironDue, dispatchRequest, dispatchOutcome, ALERTS_EVERY_MIN, ALERTS_OFFSET_MIN, ALERT_BOT, ALERT_ISSUE_TITLE, ALERT_MARKER, ALERT_PAGES, LATE_MIN, alertsConfig, alertsSlot, issuesRequest, commentsRequest, pickIssue, newComments, alertTitles, alertCount, alertMessage, nextMark, readOutcome, tick, weekOf, normalizeGames };
+export { authHeaders, sendPush, SWING_DEFAULTS, swingConfig, zoneOf, decideSwing, swingMessage, sameTeam, teamGame, slimProjections, buildForecast, pairFor, LOCK_DEFAULT_LEAD_MIN, lockConfig, WINDOW_GAP_MIN, kickoffWindows, dueWindow, nextWindow, lineupRows, checkLineup, lockMessage, reserveAllowed, irTraps, irText, hasFixable, slotLabels, projectionPool, leagueRosters, bestFixes, fixText, GAME_MINUTES, CALENDAR_MAX_AGE_S, calendarParams, startersByGame, icsTime, escapeText, foldLine, buildICS, GRIDIRON_TZ, GRIDIRON_SLOTS, GAMEDAY_EVERY_MIN, GAMEDAY_OFFSET_MIN, GAMEDAY_LEAD_MIN, GAMEDAY_TAIL_MIN, gridironConfig, etParts, gridironDue, dispatchRequest, dispatchOutcome, ALERTS_EVERY_MIN, ALERTS_OFFSET_MIN, ALERT_BOT, ALERT_ISSUE_TITLE, ALERT_MARKER, ALERT_PAGES, LATE_MIN, alertsConfig, alertsSlot, issuesRequest, commentsRequest, pickIssue, newComments, alertTitles, alertCount, alertMessage, nextMark, readOutcome, tick, weekOf, normalizeGames };
