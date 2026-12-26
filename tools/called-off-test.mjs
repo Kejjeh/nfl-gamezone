@@ -15,6 +15,7 @@
 import { state } from '../js/state.js';
 import * as B from '../js/bets-core.js';
 import * as bets from '../js/bets.js';
+import * as boxscore from '../js/boxscore.js';
 import * as espn from '../js/espn.js';
 import * as sleeper from '../js/sleeper.js';
 import { forecast, lineupStates } from '../js/matchup.js';
@@ -44,6 +45,14 @@ const check = (name, got, want = true) => {
   console.log(`FAIL ${name}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
 };
 
+// Avoid a stack trace for the two intentionally incomplete summaries.
+async function missingBox(fn) {
+  const { log, warn } = console;
+  console.log = (...args) => { if (!args.some((v) => String(v).includes('missing replay box score'))) log(...args); };
+  console.warn = (...args) => { if (!args.some((v) => String(v).includes('missing replay box score'))) warn(...args); };
+  try { await fn(); } finally { console.log = log; console.warn = warn; }
+}
+
 /* ---------------------------------------------------- ESPN's own payload */
 
 // The first is ESPN's answer for Buffalo at Cincinnati, read live on
@@ -72,6 +81,49 @@ for (const [name, status] of Object.entries({ CANCELED, POSTPONED, CANCELED_LIVE
   const evs = [event('g', 'DEN', 'KC', status, SOON)];
   check(`page reads ${name}: [called off before kickoff, no result]`, flags((await page(evs)).get('g')), WANT[name]);
   check(`Worker reads ${name} the same`, flags(normalizeGames({ events: evs })[0]), WANT[name]);
+}
+
+/* ---------------------------- scoreboard polls with the Bets tab closed */
+{
+  // Boot the page on Leaders. Push is ready before the first scoreboard.
+  const el = { dataset: {}, classList: { toggle() {}, contains: () => false }, style: { removeProperty() {} },
+    addEventListener() {}, setAttribute() {}, focus() {}, replaceChildren() {}, append() {}, prepend() {} };
+  globalThis.document = { ...el, documentElement: el, body: el, querySelector: () => el, querySelectorAll: () => [],
+    getElementById: (id) => id === 'matchup' ? null : el, createElement: () => el, createDocumentFragment: () => el };
+  globalThis.location = new URL('https://page.test/');
+  globalThis.window = { ...el, navigator, isSecureContext: true, matchMedia: () => el };
+  navigator.serviceWorker = { addEventListener() {}, register: async () => ({
+    pushManager: { getSubscription: async () => ({ endpoint: 'https://fake.push.test/page' }) },
+  }) };
+  const board = Promise.withResolvers(), sent = [];
+  let second = PRE;
+  globalThis.fetch = async (url, init) => {
+    if (url === './push-config.json') return Response.json({ api: 'https://w', vapidPublicKey: 'test' });
+    if (url === 'https://w/bets') { sent.push(JSON.parse(init.body).bets); return Response.json({ ok: true }); }
+    if (!url.includes('/scoreboard')) return new Promise(() => {}); // leave unrelated feeds waiting
+    await board.promise;
+    return Response.json({ week: { number: 15 }, events: [
+      event('a', 'DEN', 'KC', POSTPONED, PAST), event('b', 'SEA', 'LAR', second, SOON)] });
+  };
+  for (const teamAbbr of ['KC', 'SEA']) bets.add({ legs: [{ market: 'moneyline', teamAbbr }] });
+  await import('../js/main.js');
+  await new Promise(setImmediate);
+  board.resolve();
+  await new Promise(setImmediate);
+  second = CANCELED;
+  const poller = window.gz.pollers.scoreboard;
+  poller.kick();
+  await new Promise(setImmediate);
+  poller.stop();
+  check('page: both scoreboard polls ran on Leaders', [poller.failures, state.panel.tab, state.games.get('b')?.noResult], [0, 'leaders', true]);
+
+  state.games = await page([event('wk2', 'KC', 'SEA', FINAL, LATER, [31, 7])]);
+  bets.load(); // as on a fresh visit, before the first look at Bets
+  check('page: neither initial nor later cancellation freezes on next week',
+    bets.allStatuses().map(({ bet, status }) => [status.state, !!bet.settled]), [['open', false], ['open', false]]);
+  check('page: the first sync protects the postponed bet', sent[0] && bets.statusFor(sent[0][0]).state, 'open');
+  check('page: a later cancellation reaches the sender too', sent.length && sent.at(-1).map((b) => bets.statusFor(b).state), ['open', 'open']);
+  state.bets = [];
 }
 
 /* --------------------------------------------------------- the bets */
@@ -104,6 +156,54 @@ for (const [name, status] of Object.entries({ CANCELED, POSTPONED, CANCELED_LIVE
   };
   check('page: a bet follows the game to its new day and settles there', [await replay(PRE), await replay(FINAL, [24, 10])], ['pending', 'lost']);
   check('page: also when it was stopped after kickoff', await replay(FINAL, [24, 10], CANCELED_LIVE), 'lost');
+  // A player can have a line in both boxes. Read them in each order.
+  const stopped = event('off', 'DEN', 'KC', CANCELED_LIVE, PAST);
+  const moved = event('new', 'DEN', 'KC', FINAL, LATER);
+  const readBoxes = async (...ids) => {
+    globalThis.fetch = async (url) => Response.json({ drives: { current: { plays: [{ text: 'Pass complete' }] } },
+      header: { competitions: [{ competitors: [{ team: { id: 'h', abbreviation: 'KC' } }] }] },
+      boxscore: { players: [{ team: { id: 'h', abbreviation: 'KC' }, statistics: [
+      { name: 'receiving', keys: ['receivingYards'], athletes: [{ athlete: { id: '77' }, stats: [url.endsWith('event=new') ? '60' : '5'] }] },
+    ] }] } });
+    for (const id of ids) await boxscore.refresh([id]);
+  };
+  const result = () => {
+    const { bet, status } = bets.allStatuses()[0];
+    return [status.state, status.legs[0].prog.current, !!bet.settled];
+  };
+  for (const events of [[moved, stopped], [stopped, moved]]) {
+    state.bets = [{ ...slip, legs: [{ ...player }] }];
+    state.games = await page(events);
+    state.boxscores.clear();
+    await readBoxes(...state.games.keys());
+    check(`page: ${events[0].id} first, freeze on the replay's 60 yards`, result(), ['won', 60, true]);
+  }
+  state.bets = [{ ...slip, legs: [{ ...player }] }];
+  state.games = await page([stopped]);
+  state.boxscores.clear();
+  await readBoxes('off');
+  check('page: the stopped game alone has no result', result(), ['open', null, false]);
+  state.games = await page([stopped, moved]);
+  check('page: no replay box yet, no yards and no result', result(), ['open', null, false]);
+  await readBoxes('new');
+  check('page: the replay was listed after the stop', result(), ['won', 60, true]);
+
+  state.bets = [{ ...slip, legs: [{ ...player }] }];
+  state.boxscores.clear(); state.playerStats.clear();
+  globalThis.fetch = async () => Response.json({});
+  await missingBox(() => boxscore.refresh(['new']));
+  check('page: a replay summary with no box cannot freeze a zero', result(), ['open', null, false]);
+
+  // The replay is already scheduled on the first read, but the page closes
+  // before it finishes. That does not make a later game its replacement.
+  state.bets = [{ ...slip, legs: [{ ...player }] }];
+  state.boxscores.clear(); state.playerStats.clear();
+  state.games = await page([stopped, event('new', 'DEN', 'KC', PRE, SOON)]);
+  check('page: a scheduled replay is pending', leg1(), 'pending');
+  state.games = await page([event('wk2', 'KC', 'HOU', FINAL, LATER, [31, 7])]);
+  await readBoxes('wk2');
+  check('page: missing the replay does not settle on next week', result(), ['open', null, false]);
+
   // Next week the same team wins another game.
   for (const [name, status] of Object.entries({ POSTPONED, CANCELED_LIVE })) {
     for (const [what, leg] of Object.entries(legs)) {
@@ -268,6 +368,34 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   yds = 60;
   await tick(env, later + 60000);
   check('and next week the Worker sends nothing about it from the player\'s next game', pushes, 0);
+
+  // The page missed the postponement. Its first sync is a week late.
+  const saved = new Map(m);
+  const sync = (bets) => worker.fetch(new Request('https://w/bets', { method: 'POST',
+    body: JSON.stringify({ endpoint: 'https://fake.push.test/1', bets }) }), env);
+  check('Worker accepts the returning page bets', (await sync([bet])).status, 200);
+  yds = 10;
+  await tick(env, later + 120000);
+  yds = 60;
+  await tick(env, later + 180000);
+  check('Worker: an untied copy cannot trigger a push from next week', pushes, 0);
+  // Registering the same endpoint again also sends the page's copy.
+  for (const [key, value] of saved) m.set(key, value);
+  await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
+    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/1' }, bets: [bet] }) }), env);
+  yds = 10;
+  await tick(env, later + 240000);
+  yds = 60;
+  const again = await tick(env, later + 300000);
+  check('Worker: renewing the subscription keeps the tie', !!again.results[0].push, false);
+
+  // A different bet can use the same leg id and must still alert.
+  await sync([{ ...bet, id: 'next' }]);
+  yds = 10;
+  await tick(env, later + 360000);
+  yds = 60;
+  const normal = await tick(env, later + 420000);
+  check('Worker: the new bet alone alerts', normal.results[0].body, 'Test Receiver busted · 60 / 49.5 yds');
 }
 
 /* ------------------------------------ the Worker, a moved game's last read */
@@ -303,6 +431,24 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   await tick(env, at + 60000);
   await tick(env, at + 120000);
   check('the Worker reads the moved game once after it ends and sends the result', [finalReads, pushes.length], [1, 1]);
+
+  // The page may already have seen the stop before the replay was announced.
+  const tied = { ...bet, legs: [{ ...bet.legs[0], eventId: 'off' }] };
+  await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
+    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/2' }, bets: [tied] }) }), env);
+  await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
+    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/3' }, bets: [bet] }) }), env);
+  now = LIVE; yds = 40;
+  await tick(env, at + 180000);
+  now = FINAL; yds = 55;
+  const answered = globalThis.fetch;
+  globalThis.fetch = async (url) => String(url).endsWith('event=new') ? Response.json({}) : answered(url);
+  await missingBox(() => tick(env, at + 240000));
+  check('Worker: an empty replay summary never busts a leg', pushes.length, 1);
+  globalThis.fetch = answered;
+  const retried = await tick(env, at + 300000);
+  check('Worker: a prior tie still allows the co-listed replay to alert',
+    retried.results.some((r) => r.body === 'Test Receiver hit · 55 / 49.5 yds') && pushes.includes('https://fake.push.test/2'));
 }
 
 console.log(`${passed} passed, ${failed} failed`);

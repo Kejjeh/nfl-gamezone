@@ -110,6 +110,23 @@ async function migrateSubs(env) {
 // next tick back into migrateSubs and its list().
 const saveSubs = (env, all) => env.GZ.put(SUBS_KEY, JSON.stringify(all));
 
+// The page owns the list, but may have been closed when a tick saw a game
+// called off. Keep that tie only for the same bet and leg on this device.
+function syncedBets(incoming, previous = []) {
+  if (!Array.isArray(incoming)) return [];
+  for (const bet of incoming) {
+    if (!bet?.id || bet.settled || !Array.isArray(bet.legs)) continue;
+    const old = previous.find((b) => b?.id === bet.id);
+    if (!Array.isArray(old?.legs)) continue;
+    for (const leg of bet.legs) {
+      if (!leg?.id || leg.eventId) continue;
+      const id = old.legs.find((l) => l?.id === leg.id)?.eventId;
+      if (id) leg.eventId = id;
+    }
+  }
+  return incoming;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -176,9 +193,10 @@ export default {
       const sub = body.subscription;
       if (!sub?.endpoint) return json({ error: 'no subscription' }, env, 400);
       const all = await loadSubs(env);
-      all[await idFor(sub.endpoint)] = {
+      const id = await idFor(sub.endpoint);
+      all[id] = {
         subscription: sub,
-        bets: Array.isArray(body.bets) ? body.bets : [],
+        bets: syncedBets(body.bets, all[id]?.bets),
         // Start from the current numbers, so switching alerts on does not
         // immediately announce everything that already happened today.
         lastSeen: {},
@@ -250,7 +268,7 @@ export default {
       const all = await loadSubs(env);
       const rec = all[await idFor(body.endpoint || '')];
       if (!rec) return json({ error: 'unknown subscription' }, env, 404);
-      rec.bets = Array.isArray(body.bets) ? body.bets : [];
+      rec.bets = syncedBets(body.bets, rec.bets);
       rec.updated = Date.now();
       await saveSubs(env, all);
       return json({ ok: true, bets: rec.bets.length }, env);
@@ -650,6 +668,7 @@ async function liveTick(env, all, ids, games, live, week, now, sending, results,
   for (const g of [...live, ...finalsDue(Object.values(all), world)].slice(0, 20)) {
     try {
       const summary = await fetchJSON(`${ESPN}/summary?event=${g.id}`);
+      core.requireReplayBox(g, summary);
       const flat = core.statsFromSummary(summary, g.id);
       for (const [id, v] of Object.entries(flat)) {
         stats[id] = v.cats;
@@ -1218,7 +1237,10 @@ async function testForecast(env, rec) {
 // The game a leg is about: by event id, by the box score its player is in, or
 // by his team.
 function legGame(leg, world) {
-  if (leg.eventId) return world.byId[String(leg.eventId)] || null;
+  if (leg.eventId) {
+    const game = world.byId[String(leg.eventId)];
+    return game?.replayId ? world.byId[game.replayId] : game || null;
+  }
   if (leg.athleteId) {
     const ev = world.eventOf[String(leg.athleteId)];
     if (ev) return world.byId[ev] || null;
@@ -1316,5 +1338,6 @@ export function normalizeGames(sb) {
       away: side('away'),
     });
   }
+  core.linkReplays(out);
   return out;
 }

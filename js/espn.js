@@ -5,7 +5,7 @@ import { TEAMS } from './teams.js';
 import * as store from './store.js';
 import { state } from './state.js';
 import { timeLimit } from './net.js';
-import { offStatus } from './bets-core.js';
+import { offStatus, linkReplays, requireReplayBox } from './bets-core.js';
 
 async function fetchJSON(url) {
   const res = await fetch(url, { cache: 'no-store', signal: timeLimit() });
@@ -71,6 +71,7 @@ export async function fetchScoreboard({ week, seasonType = 2 } = {}) {
   const d = await fetchJSON(url);
 
   const games = (d.events || []).map(normalizeGame).filter(Boolean);
+  linkReplays(games);
   return { games, week: d.week?.number ?? week ?? null };
 }
 
@@ -210,6 +211,7 @@ function normalizePlay(p, eventId) {
 // receiving, kicking and the rest, keyed by ESPN athlete id. ~19 KB gzipped.
 export async function fetchSummary(eventId) {
   const d = await fetchJSON(`${ESPN_SITE}/summary?event=${eventId}`);
+  requireReplayBox(state.games.get(String(eventId)), d);
   return normalizeBoxscore(d, eventId);
 }
 

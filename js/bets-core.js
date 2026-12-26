@@ -28,6 +28,25 @@ export function offStatus(status) {
   return { noResult, calledOff: noResult && !(status.period > 0) };
 }
 
+// Only a replay listed alongside the stopped game can supersede a tie.
+// Look on this one scoreboard, before the page adds it to its game cache.
+export function linkReplays(games) {
+  for (const off of games) {
+    if (!off.noResult || off.home.abbr === '??' || off.away.abbr === '??') continue;
+    const replay = games.find((g) => !g.noResult && g.home.abbr === off.home.abbr && g.away.abbr === off.away.abbr);
+    if (replay) {
+      off.replayId = replay.id;
+      replay.replayOf = off.id;
+    }
+  }
+}
+
+// A summary can arrive before the replay's box does. Both pollers retry a
+// failed read, but a successful final read with no player line counts as 0.
+export function requireReplayBox(game, summary) {
+  if (game?.replayOf && !summary?.boxscore?.players?.length) throw new Error('missing replay box score');
+}
+
 /* ------------------------------------------------------------------ atoms */
 
 const num = (v) => {
@@ -173,7 +192,6 @@ function shortfall(current, line, cmp) {
 export function legProgress(leg, ctx) {
   if (isGameMarket(leg.market)) return gameLegProgress(leg, ctx);
 
-  const cats = leg.athleteId ? ctx.statsFor(leg.athleteId) : null;
   const game = ctx.gameFor(leg);
   const def = MARKETS[leg.market];
 
@@ -187,6 +205,7 @@ export function legProgress(leg, ctx) {
   if (game.state === 'pre') {
     return { ...bare('pending', kickoffLabel(game)), line: leg.line, current: null, game };
   }
+  const cats = ctx.statsFor(leg.athleteId, game);
   const box = ctx.boxFor ? ctx.boxFor(game) : (game.state === 'post' ? 'final' : 'live');
   if (!cats && !box) {
     // No box score, so no number: `current` stays null and diffLegs() keeps
@@ -317,15 +336,18 @@ const bare = (state, detail) => ({
 // within days), so the leg is never settled here.
 const offLeg = (leg, game) => ({ ...bare('pending', 'game called off'), game, line: leg.line, current: null });
 
-// Ties each open leg found on such a game to it, and says how many. A leg names
-// only a team, so next week's slate would settle it on that team's next game.
+// Tie an open leg to the game called off, or its confirmed replay. Without
+// the event id, next week's slate would settle it on that team's next game.
 export function pinCalledOff(betList, ctx) {
   let pinned = 0;
   for (const bet of betList || []) {
     if (bet.settled) continue;
     for (const leg of bet.legs || []) {
-      const game = leg.eventId ? null : ctx.gameFor(leg);
-      if (game?.noResult) { leg.eventId = game.id; pinned += 1; }
+      const game = ctx.gameFor(leg);
+      if ((game?.noResult || game?.replayOf) && game.id !== leg.eventId) {
+        leg.eventId = game.id;
+        pinned += 1;
+      }
     }
   }
   return pinned;
