@@ -1224,7 +1224,10 @@ function legGame(leg, world) {
     if (ev) return world.byId[ev] || null;
   }
   const abbr = (leg.teamAbbr || leg.team || '').toUpperCase();
-  return abbr ? world.games.find((g) => g.home.abbr === abbr || g.away.abbr === abbr) || null : null;
+  if (!abbr) return null;
+  // A game moved within the week can be a second event: follow that one.
+  const his = world.games.filter((g) => g.home.abbr === abbr || g.away.abbr === abbr);
+  return his.find((g) => !g.calledOff) || his[0] || null;
 }
 
 // Finished games whose final box score some device's player leg still needs.

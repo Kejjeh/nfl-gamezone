@@ -97,7 +97,8 @@ export function ctx() {
         if (rec?.eventId) return state.games.get(String(rec.eventId)) || null;
       }
       const abbr = leg.teamAbbr || leg.team;
-      return abbr ? espn.gameForTeam(abbr) : null;
+      // A game moved within the week can be a second event: follow that one.
+      return abbr ? espn.lineupGame(abbr) || espn.gameForTeam(abbr) : null;
     },
   };
 }

@@ -17,7 +17,7 @@ python -m http.server 8765              # serve; open http://localhost:8765 (fil
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 105 passed, 0 failed
 node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 27 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
-node tools/called-off-test.mjs                  # a game canceled or postponed: no game for a lineup, no result for a bet; page + Worker, stubbed; offline. expect: 44 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
+node tools/called-off-test.mjs                  # a game canceled or postponed: no game for a lineup, no result for a bet; page + Worker, stubbed; offline. expect: 47 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 186 passed, 0 failed
 node tools/season-load-test.mjs                 # season loading when Sleeper fails, Sleeper's week outside the season, which weeks are still to come; stubbed; offline. expect: 39 passed, 0 failed
 node tools/defence-test.mjs                     # team-defence counting; offline. expect: 568 passed, 0 failed

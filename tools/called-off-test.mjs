@@ -14,6 +14,7 @@
 //   GZ_WORKER=bundle node tools/called-off-test.mjs # worker/dist/ bundle
 import { state } from '../js/state.js';
 import * as B from '../js/bets-core.js';
+import * as bets from '../js/bets.js';
 import * as espn from '../js/espn.js';
 import * as sleeper from '../js/sleeper.js';
 import { forecast, lineupStates } from '../js/matchup.js';
@@ -93,6 +94,14 @@ for (const [name, status] of Object.entries({ CANCELED, POSTPONED, CANCELED_LIVE
     check(`bet on a game called off, ${name}: not settled`, await read(leg, POSTPONED), ['open', 'pending', 'game called off', false]);
   }
   check('nor on one stopped in the first quarter', await read(legs.moneyline, CANCELED_LIVE, [3, 7]), ['open', 'pending', 'game called off', false]);
+  // Moved to later in the week as a second event, listed after the first.
+  const slip = { id: 'b', stake: 10, odds: 100, legs: [legs.moneyline] };
+  const replay = async (status, score) => {
+    state.games = await page([event('g', 'DEN', 'KC', POSTPONED, PAST), event('new', 'DEN', 'KC', status, LATER, score)]);
+    state.bets = [structuredClone(slip)];
+    return bets.allStatuses()[0].status.legs[0].prog.state;
+  };
+  check('page: a bet follows the game to its new day and settles there', [await replay(PRE), await replay(FINAL, [24, 10])], ['pending', 'lost']);
   check('a finished game still settles', await read(legs.moneyline, FINAL, [3, 7]), ['won', 'won', 'won outright', true]);
 }
 
@@ -189,12 +198,13 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   check('no reminder window for a game that will not start', kickoffWindows(games.filter((g) => g.id !== 'g4')).map((w) => w.games), [['g3']]);
   const cal = startersByGame({ starters, pool, games });
   check('calendar: no event for it, and he is listed', [cal.events.map((e) => e.game.id), cal.noGame], [['g3'], ['A Stranded']]);
-  const chance = (mine) => buildForecast({ mine: { starters: mine, points: 0 }, theirs: { starters: ['fa', '0'], points: 0 }, scoring: { rush_yd: 1 },
-    rows: Object.fromEntries(['qb', 'rb', 'fa'].map((id) => [id, pool.get(id)])), games }).result;
+  const chance = (mine, on = games) => buildForecast({ mine: { starters: mine, points: 0 }, theirs: { starters: ['fa', '0'], points: 0 }, scoring: { rush_yd: 1 },
+    rows: Object.fromEntries(['qb', 'rb', 'fa'].map((id) => [id, pool.get(id)])), games: on }).result;
   check('win chance: he counts as an empty slot', [chance(starters).p, Number.isFinite(chance(starters).p)], [chance(['qb', '0']).p, true]);
 
   const moved = read(POSTPONED, [event('new', 'DEN', 'KC', PRE, LATER)]);
   check('moved to later in the week: no reminder', checkLineup({ starters, rows: wireRows, games: moved, window: null }), { issues: [], checked: 2 });
+  check('and he counts in the win chance again', chance(starters, moved).p > chance(['qb', '0'], moved).p);
   check('and the calendar shows the new kickoff', startersByGame({ starters, pool, games: moved }).noGame, []);
   const stopped = read(CANCELED_LIVE);
   check('stopped after kickoff: locked, so nothing to say', checkLineup({ starters, rows: wireRows, games: stopped, window: null }), { issues: [], checked: 1 });
@@ -228,6 +238,41 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   await tick(env, at + 60000);
   check('the Worker looks at the slate, asks for no box score of a game called off, and sends nothing',
     [first.skipped ?? null, reads, pushes], [null, 0, 0]);
+}
+
+/* ------------------------------------ the Worker, a moved game's last read */
+{
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const m = new Map();
+  const env = {
+    VAPID_PUBLIC_KEY: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'),
+    VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
+    VAPID_SUBJECT: 'mailto:test@example.com',
+    GZ: { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => m.delete(k),
+      list: async ({ prefix = '' } = {}) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }) },
+  };
+  let now = LIVE, yds = 40, finalReads = 0;
+  const pushes = [];
+  globalThis.fetch = async (url) => {
+    const u = String(url?.url || url);
+    if (u.includes('/scoreboard')) return Response.json({ events: [event('off', 'DEN', 'KC', POSTPONED, PAST), event('new', 'DEN', 'KC', now, PAST), event('on', 'NYG', 'DAL', LIVE, PAST)] });
+    if (u.endsWith('event=new')) {
+      if (now === FINAL) finalReads += 1;
+      return Response.json({ boxscore: { players: [{ team: { abbreviation: 'KC' }, statistics: [{ name: 'receiving', keys: ['receivingYards'], athletes: [{ athlete: { id: '77' }, stats: [String(yds)] }] }] }] } });
+    }
+    if (u.includes('/summary')) return Response.json({ boxscore: { players: [] } });
+    if (u.startsWith('https://fake.push.test/')) { pushes.push(u); return new Response('', { status: 201 }); }
+    throw new Error(`unexpected fetch ${u}`);
+  };
+  const bet = { id: 'b1', stake: 10, odds: 100, legs: [{ id: 'l1', market: 'rec_yds', line: 49.5, athleteId: '77', team: 'KC', playerName: 'Test Receiver' }] };
+  await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
+    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/1' }, bets: [bet] }) }), env);
+  const at = Date.parse('2026-12-20T21:07:00Z');
+  await tick(env, at);
+  now = FINAL; yds = 55;
+  await tick(env, at + 60000);
+  await tick(env, at + 120000);
+  check('the Worker reads the moved game once after it ends and sends the result', [finalReads, pushes.length], [1, 1]);
 }
 
 console.log(`${passed} passed, ${failed} failed`);

@@ -754,14 +754,14 @@ function kickoffText(iso) {
 // His game's forecast (weather.js), or null.
 function weatherFor(pid) {
   const team = sleeper.playerTeam(pid) || (/^[A-Z]{2,3}$/.test(pid) ? pid : '');
-  const g = team ? espn.gameForTeam(team) : null;
+  const g = team ? espn.lineupGame(team) : null;
   return g ? conditions(g.weather, g.indoor) : null;
 }
 
 // His NFL team's implied points from ESPN's betting line (vegas.js), or null.
 function impliedTeamTotal(pid) {
   const team = sleeper.playerTeam(pid) || (/^[A-Z]{2,3}$/.test(pid) ? pid : '');
-  const g = team ? espn.gameForTeam(team) : null;
+  const g = team ? espn.lineupGame(team) : null;
   if (!g) return null;
   const side = espn.sameTeam(team, g.home.abbr) ? g.home.abbr : g.away.abbr;
   return impliedFor(readLine(g.odds, g.home.abbr, g.away.abbr), side);
