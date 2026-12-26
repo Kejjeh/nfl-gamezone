@@ -2,7 +2,7 @@
 
 What GameZone is for and how to choose when two good options conflict. `README.md` has the measurements behind each point; `GLOSSARY.md` has the words.
 
-Lines marked **(inferred)** were read from the code and history, not from anything Josh wrote. Josh: correct or delete them.
+Lines marked **(inferred)** were read from the code and history, not from anything the owner wrote. Owner: correct or delete them.
 
 ## Who it is for
 
@@ -25,9 +25,9 @@ It is a personal page, and has to stay non-commercial: Sleeper's API is free onl
 7. **It costs nothing to run.** No paid API, no server beyond the free alert Worker, no build step.
 8. **Quiet when there is nothing to say.** No alert for a clean lineup and no repeat of one already sent. **(inferred)**
 
-## Josh's calls
+## The owner's calls
 
-Change these only when Josh says so. Each has a settled value in the code.
+Change these only when the owner says so. Each has a settled value in the code.
 
 - What counts as an easy or hard matchup (`RATING_CUTS`), a spike in usage, a chronic projection miss and a player worth picking up next.
 - The playoff-odds model choices (issue 9).

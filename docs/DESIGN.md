@@ -2,7 +2,7 @@
 
 How GameZone should look and behave. The reasons and measurements are in `README.md` ("Design notes", "Phones", "Wide screens").
 
-Lines marked **(inferred)** were read from the code, not from anything Josh wrote. Josh: correct or delete them.
+Lines marked **(inferred)** were read from the code, not from anything the owner wrote. Owner: correct or delete them.
 
 ## Principles
 
