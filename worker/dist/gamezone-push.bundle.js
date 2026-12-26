@@ -39,6 +39,25 @@ function offStatus(status) {
   return { noResult, calledOff: noResult && !(status.period > 0) };
 }
 
+// Only a replay listed alongside the stopped game can supersede a tie.
+// Look on this one scoreboard, before the page adds it to its game cache.
+function linkReplays(games) {
+  for (const off of games) {
+    if (!off.noResult || off.home.abbr === '??' || off.away.abbr === '??') continue;
+    const replay = games.find((g) => !g.noResult && g.home.abbr === off.home.abbr && g.away.abbr === off.away.abbr);
+    if (replay) {
+      off.replayId = replay.id;
+      replay.replayOf = off.id;
+    }
+  }
+}
+
+// A summary can arrive before the replay's box does. Both pollers retry a
+// failed read, but a successful final read with no player line counts as 0.
+function requireReplayBox(game, summary) {
+  if (game?.replayOf && !summary?.boxscore?.players?.length) throw new Error('missing replay box score');
+}
+
 /* ------------------------------------------------------------------ atoms */
 
 const num = (v) => {
@@ -184,7 +203,6 @@ function shortfall(current, line, cmp) {
 function legProgress(leg, ctx) {
   if (isGameMarket(leg.market)) return gameLegProgress(leg, ctx);
 
-  const cats = leg.athleteId ? ctx.statsFor(leg.athleteId) : null;
   const game = ctx.gameFor(leg);
   const def = MARKETS[leg.market];
 
@@ -198,6 +216,7 @@ function legProgress(leg, ctx) {
   if (game.state === 'pre') {
     return { ...bare('pending', kickoffLabel(game)), line: leg.line, current: null, game };
   }
+  const cats = ctx.statsFor(leg.athleteId, game);
   const box = ctx.boxFor ? ctx.boxFor(game) : (game.state === 'post' ? 'final' : 'live');
   if (!cats && !box) {
     // No box score, so no number: `current` stays null and diffLegs() keeps
@@ -328,15 +347,18 @@ const bare = (state, detail) => ({
 // within days), so the leg is never settled here.
 const offLeg = (leg, game) => ({ ...bare('pending', 'game called off'), game, line: leg.line, current: null });
 
-// Ties each open leg found on such a game to it, and says how many. A leg names
-// only a team, so next week's slate would settle it on that team's next game.
+// Tie an open leg to the game called off, or its confirmed replay. Without
+// the event id, next week's slate would settle it on that team's next game.
 function pinCalledOff(betList, ctx) {
   let pinned = 0;
   for (const bet of betList || []) {
     if (bet.settled) continue;
     for (const leg of bet.legs || []) {
-      const game = leg.eventId ? null : ctx.gameFor(leg);
-      if (game?.noResult) { leg.eventId = game.id; pinned += 1; }
+      const game = ctx.gameFor(leg);
+      if ((game?.noResult || game?.replayOf) && game.id !== leg.eventId) {
+        leg.eventId = game.id;
+        pinned += 1;
+      }
     }
   }
   return pinned;
@@ -996,7 +1018,7 @@ function parseLeg(line, ctx) {
 const oddsFrom = (m) => (m ? Number(m[1] ?? m[0]) || 0 : 0);
 
 // The namespace core was imported as.
-const core = { offStatus, MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, pinCalledOff, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
+const core = { offStatus, linkReplays, requireReplayBox, MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, pinCalledOff, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
 
 /* ------------------------------------------------------ js/config.js */
 
@@ -3283,6 +3305,23 @@ async function migrateSubs(env) {
 // next tick back into migrateSubs and its list().
 const saveSubs = (env, all) => env.GZ.put(SUBS_KEY, JSON.stringify(all));
 
+// The page owns the list, but may have been closed when a tick saw a game
+// called off. Keep that tie only for the same bet and leg on this device.
+function syncedBets(incoming, previous = []) {
+  if (!Array.isArray(incoming)) return [];
+  for (const bet of incoming) {
+    if (!bet?.id || bet.settled || !Array.isArray(bet.legs)) continue;
+    const old = previous.find((b) => b?.id === bet.id);
+    if (!Array.isArray(old?.legs)) continue;
+    for (const leg of bet.legs) {
+      if (!leg?.id || leg.eventId) continue;
+      const id = old.legs.find((l) => l?.id === leg.id)?.eventId;
+      if (id) leg.eventId = id;
+    }
+  }
+  return incoming;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -3349,9 +3388,10 @@ export default {
       const sub = body.subscription;
       if (!sub?.endpoint) return json({ error: 'no subscription' }, env, 400);
       const all = await loadSubs(env);
-      all[await idFor(sub.endpoint)] = {
+      const id = await idFor(sub.endpoint);
+      all[id] = {
         subscription: sub,
-        bets: Array.isArray(body.bets) ? body.bets : [],
+        bets: syncedBets(body.bets, all[id]?.bets),
         // Start from the current numbers, so switching alerts on does not
         // immediately announce everything that already happened today.
         lastSeen: {},
@@ -3423,7 +3463,7 @@ export default {
       const all = await loadSubs(env);
       const rec = all[await idFor(body.endpoint || '')];
       if (!rec) return json({ error: 'unknown subscription' }, env, 404);
-      rec.bets = Array.isArray(body.bets) ? body.bets : [];
+      rec.bets = syncedBets(body.bets, rec.bets);
       rec.updated = Date.now();
       await saveSubs(env, all);
       return json({ ok: true, bets: rec.bets.length }, env);
@@ -3823,6 +3863,7 @@ async function liveTick(env, all, ids, games, live, week, now, sending, results,
   for (const g of [...live, ...finalsDue(Object.values(all), world)].slice(0, 20)) {
     try {
       const summary = await fetchJSON(`${ESPN}/summary?event=${g.id}`);
+      core.requireReplayBox(g, summary);
       const flat = core.statsFromSummary(summary, g.id);
       for (const [id, v] of Object.entries(flat)) {
         stats[id] = v.cats;
@@ -4391,7 +4432,10 @@ async function testForecast(env, rec) {
 // The game a leg is about: by event id, by the box score its player is in, or
 // by his team.
 function legGame(leg, world) {
-  if (leg.eventId) return world.byId[String(leg.eventId)] || null;
+  if (leg.eventId) {
+    const game = world.byId[String(leg.eventId)];
+    return game?.replayId ? world.byId[game.replayId] : game || null;
+  }
   if (leg.athleteId) {
     const ev = world.eventOf[String(leg.athleteId)];
     if (ev) return world.byId[ev] || null;
@@ -4489,6 +4533,7 @@ function normalizeGames(sb) {
       away: side('away'),
     });
   }
+  core.linkReplays(out);
   return out;
 }
 
