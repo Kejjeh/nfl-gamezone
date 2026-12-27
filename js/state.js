@@ -1,7 +1,8 @@
 // Single mutable app state plus the dumbest possible pub/sub.
 export const state = {
-  week: null,
-  seasonType: 2,
+  week: null,              // the regular week on ESPN's board; null in the playoffs
+  seasonType: 2,           // what a pinned week is asked for as (?seasontype=)
+  playoffs: false,         // the board on screen is past the regular season: no fantasy week
   games: new Map(),        // eventId -> normalized game
   plays: new Map(),        // playId  -> normalized play
   playsMeta: new Map(),    // eventId -> { pageCount, count }
@@ -127,6 +128,9 @@ export const state = {
   primed: false,           // suppress alerts until the backlog is ingested
   status: { scoreboard: null, plays: null, sleeper: null, lastUpdate: 0, errors: 0 },
 };
+
+// The fantasy week on screen. A playoff round's number is not one.
+export const shownWeek = () => (state.playoffs ? null : state.weekOverride || state.week || null);
 
 const subs = new Set();
 export function subscribe(fn) { subs.add(fn); return () => subs.delete(fn); }

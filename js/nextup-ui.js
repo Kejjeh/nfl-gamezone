@@ -40,6 +40,7 @@ function compute({ fetchRos = false } = {}) {
   const s = state.sleeper;
   const pr = state.projections;
   if (!s.leagueId || !s.rosters) return { ok: false, why: 'Connect a Sleeper league to see free backups behind injured starters.' };
+  if (state.playoffs) return { ok: false, why: 'The fantasy season is over: there is no week left to pick anyone up for.' };
   if (pr.error && !pr.rows) return { ok: false, why: `No projections this week, so no injury tags.<br><span class="pl-sub">${esc(pr.error)}</span>` };
   if (!pr.rows || pr.week !== week()) return { ok: false, why: 'Loading this week’s projections and injury tags…' };
   if (!s.players || !s.depth || !s.spots) return { ok: false, why: 'Waiting for the player list and depth charts…' };

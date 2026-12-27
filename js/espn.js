@@ -72,7 +72,11 @@ export async function fetchScoreboard({ week, seasonType = 2 } = {}) {
 
   const games = (d.events || []).map(normalizeGame).filter(Boolean);
   linkReplays(games);
-  return { games, week: d.week?.number ?? week ?? null };
+  // The type goes with the number: ESPN counts the playoffs (3) from week 1 again.
+  return {
+    games, week: d.week?.number ?? week ?? null,
+    seasonType: Number(d.season?.type) || (week ? seasonType : 2),
+  };
 }
 
 function normalizeGame(e) {

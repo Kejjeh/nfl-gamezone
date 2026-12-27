@@ -266,6 +266,16 @@ export async function refreshMatchups(week) {
   return true;
 }
 
+// The NFL playoffs have no fantasy week: nobody is starting, and an answer still
+// on its way is dropped. True when a matchup was on screen.
+export function dropMatchup() {
+  const had = !!state.sleeper.matchupsKey;
+  asks += 1;
+  clearMatchup();
+  state.sleeper.error = null;
+  return had;
+}
+
 // Another league or team: nothing of the old one's matchup may stay on screen
 // under the new name, not even until the first answer.
 function clearMatchup() {

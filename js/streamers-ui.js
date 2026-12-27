@@ -53,6 +53,10 @@ export function render(host = $('#pl-tool')) {
     host.innerHTML = message('Connect a Sleeper league to see who is worth picking up this week.');
     return;
   }
+  if (state.playoffs) {
+    host.innerHTML = message('The fantasy season is over: there is no week left to pick anyone up for.');
+    return;
+  }
   const pr = state.projections;
   if (pr.error && !pr.rows) {
     host.innerHTML = message(`No projections this week.<br><span class="pl-sub">${esc(pr.error)}</span>`);

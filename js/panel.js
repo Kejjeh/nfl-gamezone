@@ -227,6 +227,9 @@ function renderTeam() {
   if (!s.leagueId) {
     return `<div class="panel-empty">Connect Sleeper to see your lineup here.</div>`;
   }
+  if (state.playoffs) {
+    return `<div class="panel-empty">The fantasy season is over. Pick a week in the header to see its lineups.</div>`;
+  }
   if (!s.myLineup?.length) {
     return `<div class="panel-empty">No lineup for week ${state.week ?? '?'}.</div>`;
   }

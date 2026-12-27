@@ -7,7 +7,7 @@
 // Sleeper's weekly stat files (see season.js), which means no ESPN call, no
 // box-score parsing and no athlete bridge - so nothing here can be wrong in
 // the ways the live leaders board can be.
-import { state } from './state.js';
+import { state, shownWeek } from './state.js';
 import * as season from './season.js';
 import * as store from './store.js';
 import * as alerts from './alerts.js';
@@ -1149,7 +1149,7 @@ function syncControls() {
 
   const scope = $('#pl-scope');
   if (scope) {
-    const wk = state.weekOverride || state.week || state.season.through;
+    const wk = shownWeek() || state.season.through;
     scope.querySelector('[data-scope="season"]')?.setAttribute('aria-pressed', String(p.week == null));
     const weekBtn = scope.querySelector('[data-scope="week"]');
     if (weekBtn) {
@@ -1304,7 +1304,7 @@ export function wire() {
     if (scope) {
       state.players.week = scope.dataset.scope === 'season'
         ? null
-        : (state.weekOverride || state.week || state.season.through || null);
+        : (shownWeek() || state.season.through || null);
       render();
     }
   });

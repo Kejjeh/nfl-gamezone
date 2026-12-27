@@ -107,7 +107,13 @@ touchdown in it.
 
 `?week=8` still works as a starting point, and `?seasontype=1|2|3` selects pre /
 regular / post season. The regular season is 18 weeks; the playoffs are a
-different `seasontype`, not a week past 18, so the arrows and the dropdown stop there.
+different `seasontype`, not a week past 18.
+
+**In the NFL playoffs there is no fantasy week.** ESPN counts the rounds from week
+1 again, so the page goes by the season type that comes with the number. The games,
+plays, box scores and bets stay live; the header says the fantasy season is over
+and links to the league's championship week, and no player is marked as starting.
+The dropdown then opens with "Playoffs", which is also the way back from a week.
 
 **The matchup follows the week on screen.** It used to be set from Sleeper's own
 `/state/nfl` `week`, which is the *transaction* week: from Tuesday it has already

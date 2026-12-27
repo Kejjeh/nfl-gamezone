@@ -36,7 +36,7 @@ export function paint() {
   const btn = document.getElementById('lnk-gridiron');
   const badge = document.getElementById('lnk-gridiron-badge');
   if (!btn || !badge) return;
-  if (!state.settings.gridiron) {
+  if (!state.settings.gridiron || state.playoffs) {   // its moves are for a fantasy week
     badge.hidden = true;
     badge.textContent = '';
     btn.title = DEFAULT_TITLE;

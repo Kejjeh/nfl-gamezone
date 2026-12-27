@@ -6,6 +6,7 @@
 // they classify each starter's GAME, which is what tells you whether a lead is
 // safe.
 import { state } from './state.js';
+import { horizon } from './ros.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
 import * as wp from './winprob.js';
@@ -75,6 +76,13 @@ export function render() {
   if (s.error) {
     bail(`<div class="mu-empty">Sleeper: ${escapeHtml(s.error)}
       <button id="mu-connect">Retry</button></div>`);
+    return;
+  }
+  if (s.leagueId && state.playoffs) {
+    const h = horizon(s.league, 1);
+    bail(`<div class="mu-empty">${escapeHtml(s.league?.name || 'League')}
+      &mdash; Fantasy season over
+      ${h.ok ? `<button id="mu-last" data-week="${h.champ}">See week ${h.champ}</button>` : ''}</div>`);
     return;
   }
   if (s.connecting || (s.leagueId && !s.matchupsKey)) {
