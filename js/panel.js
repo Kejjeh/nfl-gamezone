@@ -230,6 +230,7 @@ function renderTeam() {
   if (state.playoffs) {
     return `<div class="panel-empty">The fantasy season is over. Pick a week in the header to see its lineups.</div>`;
   }
+  if (!s.matchupsKey && !s.error) return '<div class="panel-empty">Loading your lineup…</div>';
   if (!s.myLineup?.length) {
     return `<div class="panel-empty">No lineup for week ${state.week ?? '?'}.</div>`;
   }

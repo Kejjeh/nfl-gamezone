@@ -289,6 +289,7 @@ setInterval(matchup.renderIfAged, 15000);
 function refreshNow() {
   if (document.hidden || switching) return;
   pollers.scoreboard.kick();
+  findPlayoffs();
   if (!state.sleeper.leagueId) return;
   pollers.matchups.kick();
   pollers.league.kick();
@@ -337,6 +338,7 @@ function renderWeekNav() {
         opts.push(`<option value="${i}"${i === w ? ' selected' : ''}>Wk ${i}${now}</option>`);
       }
       sel.innerHTML = opts.join('');
+      gridironFeed.paint();                // its count goes by the week shown
     }
     sel.disabled = !(w || state.playoffs) || switching;
   }
@@ -367,7 +369,7 @@ function goToPlayoffs() {
 }
 
 // A page opened on a week in its address cannot tell that the playoffs are on,
-// and would have no way to them. Asked once; a failure leaves the list as it was.
+// and would have no way to them. Asked at opening and on coming back to the page.
 async function findPlayoffs() {
   if (!state.weekOverride || playoffsView) return;
   try {
@@ -385,6 +387,7 @@ async function findPlayoffs() {
 // reload for the same reason they are at boot - ingesting a week of finished
 // plays would otherwise replay every touchdown in it.
 async function switchTo(view) {
+  const were = state.playoffs;
   switching = true;
   state.primed = false;
   state.weekOverride = view.week;
@@ -392,6 +395,7 @@ async function switchTo(view) {
   state.playoffs = view === playoffsView;
   state.sleeperWeek = shownWeek();
   if (state.playoffs) { state.week = null; pollMatchups(); }
+  else if (were) matchup.render();         // "Loading", not "season over", meanwhile
   renderWeekNav();
 
   for (const m of [state.games, state.plays, state.playsMeta, state.boxscores,
