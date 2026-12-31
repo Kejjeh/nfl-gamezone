@@ -97,6 +97,7 @@ async function pollScoreboard() {
   rail.render();
   renderStatus();
   renderWeekNav();
+  players.onSlate();                        // a kickoff ends some adds and drops
 }
 
 // Which games to pull plays for. Normally just the live ones. When a week is

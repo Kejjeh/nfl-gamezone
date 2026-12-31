@@ -16,6 +16,7 @@ import * as dvpUi from './defvpos-ui.js';
 import * as streamUi from './streamers-ui.js';
 import * as nextUpUi from './nextup-ui.js';
 import * as rosUi from './ros-ui.js';
+import * as addsUi from './adds-ui.js';
 import * as usageUi from './usage-ui.js';
 import * as faabUi from './faab-ui.js';
 import * as trades from './trades.js';
@@ -396,18 +397,23 @@ function beatenName(b) {
 function renderAlerts(list) {
   const n = list?.length || 0;
 
-  // The count rides on whatever opens this view, so it is seen from the feed.
+  // The count rides on whatever opens this view, so it is seen from the feed:
+  // every player named here or in Adds & drops, once.
+  const flagged = new Set([...(list || []).map((a) => String(a.fa.id)), ...addsUi.flagged()]);
   const badge = $('#btn-view-badge');
   if (badge) {
-    badge.hidden = !n;
-    badge.textContent = n > 9 ? '9+' : String(n);
+    badge.hidden = !flagged.size;
+    badge.textContent = flagged.size > 9 ? '9+' : String(flagged.size);
   }
-  $('#btn-view')?.setAttribute('aria-label',
-    n ? `Players table, ${n} waiver alert${n === 1 ? '' : 's'}` : 'Players table');
+  const more1 = flagged.size - n;
+  $('#btn-view')?.setAttribute('aria-label', ['Players table',
+    n && `${n} waiver alert${n === 1 ? '' : 's'}`,
+    more1 && `${more1} ${n ? 'more ' : ''}to weigh in Adds and drops`].filter(Boolean).join(', '));
 
   const host = $('#pl-alerts');
   if (!host) return;
-  if (!n) { host.hidden = true; host.innerHTML = ''; return; }
+  // Adds & drops asks the same question of every week, so the strip gives way.
+  if (!n || state.players.mode === 'adds') { host.hidden = true; host.innerHTML = ''; return; }
   host.hidden = false;
 
   const minG = state.players.minGames;
@@ -488,7 +494,7 @@ async function ensureTrending() {
 
 // 'dvp' (Defences: points allowed by position and the playoff schedule) is
 // a tool too, but reads no season file: it is drawn before the season gate.
-const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'nextup', 'usage', 'faab', 'recap', 'ros']);
+const TOOLS = new Set(['bench', 'luck', 'trade', 'finder', 'proj', 'dvp', 'stream', 'nextup', 'usage', 'faab', 'recap', 'ros', 'adds']);
 
 const slotsOfLeague = () => (state.sleeper.league?.roster_positions || [])
   .filter((p) => p !== 'BN' && p !== 'IR' && p !== 'TAXI');
@@ -1040,6 +1046,7 @@ export function render() {
   // view is doing.
   const wa = currentAlerts();
   renderAlerts(wa);
+  addsUi.renderStrip();
   notifyAlerts(wa);
 
   // Every arrangement reads the same rows; only the layout differs, so the
@@ -1069,6 +1076,8 @@ export function render() {
   if (mode === 'nextup') { if (toolEl) nextUpUi.render(toolEl); return; }
   // ROS reads future weeks' projections, not the season files.
   if (mode === 'ros') { if (toolEl) rosUi.render(toolEl); return; }
+  // Adds & drops: the same weeks, the rosters and who you may still face.
+  if (mode === 'adds') { if (toolEl) addsUi.render(toolEl); return; }
   // FAAB reads the league's transactions, not the season files.
   if (mode === 'faab') { if (toolEl) faabUi.render(toolEl); return; }
 
@@ -1124,7 +1133,8 @@ function syncControls() {
   // Streamers filters by position and search like the table; it is always
   // free agents and always this week, so ownership and scope would do nothing.
   // Next up filters by position and search too (search matches team or name).
-  const stream = p.mode === 'stream' || p.mode === 'nextup';
+  // Adds & drops filters its tables the same way; its first list is not filtered.
+  const stream = p.mode === 'stream' || p.mode === 'nextup' || p.mode === 'adds';
   // Usage and FAAB filter by position and search too; Usage is always free
   // agents and the latest completed week, FAAB always the whole season.
   const usage = p.mode === 'usage' || p.mode === 'faab';
@@ -1238,6 +1248,8 @@ export function wire() {
       return;
     }
 
+    if (e.target.closest('[data-adds-open]')) { state.players.mode = 'adds'; render(); return; }
+
     const mode = e.target.closest('[data-mode]');
     if (mode) { state.players.mode = mode.dataset.mode; render(); return; }
 
@@ -1346,6 +1358,7 @@ export function wire() {
 // and redraw, which recomputes the alerts and the badge.
 rosUi.onLoaded(() => { invalidate(); finderCache = null; render(); });
 rec.onLoaded(() => render());
+addsUi.onLoaded(() => render());
 
 // `feedIn` settles once the page's first plays and box scores are in.
 export function onSleeperChange(feedIn = null) {
@@ -1380,6 +1393,10 @@ export function onSleeperChange(feedIn = null) {
     setTimeout(() => { if (state.sleeper.leagueId && state.sleeper.myRosterId) ensureLoaded(); }, 4000);
   });
 }
+
+// The scoreboard poll: a game that kicked off, ended or was called off changes
+// who can still be added or used this week. Nothing is drawn otherwise.
+export function onSlate() { if (addsUi.moved()) render(); }
 
 // The league poller refreshes rosters every ten minutes: a claim, a drop or a
 // lineup change moves both ownership and the alerts.

@@ -13,7 +13,12 @@ const DECISIONS_URL = 'https://github.com/Kejjeh/nfl-gamezone/issues/9';
 // One result per league. Odds only move when Sleeper books a week (once,
 // early in the week), so an hour is plenty; the tab's Refresh button forces it.
 const MAX_AGE = 60 * 60 * 1000;
-let cur = { leagueId: null, at: 0, loading: false, error: null, fmt: null, season: null, odds: null };
+// A read that failed is tried again sooner than one that cannot be answered:
+// after 5 minutes, then 15, then 45.
+const RETRY = 5 * 60 * 1000;
+export const readFailed = (e) => /Sleeper HTTP|fetch|load failed|abort|timed? ?out|network/i.test(e || '');
+const lost = () => readFailed(cur.error) || readFailed(cur.titleError);
+let cur = { leagueId: null, me: null, fails: 0, at: 0, loading: false, error: null, fmt: null, season: null, odds: null };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -24,14 +29,34 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
 // a Refresh pressed mid-load, or A -> B -> A, would otherwise let an older
 // load for the same league land last and overwrite the newer answer.
 let seq = 0;
+// Every view that asked while a load was under way: the header's background
+// look at the season (adds-ui.js) must not leave the Playoffs tab waiting.
+const waiting = new Set();
+function tell() {
+  const list = [...waiting];
+  waiting.clear();
+  for (const fn of list) { try { fn(); } catch (e) { console.error(e); } }
+}
+
 function start(leagueId, onChange) {
   const token = ++seq;
-  cur = { token, leagueId, at: Date.now(), loading: true, error: null, fmt: null, season: null, odds: null };
+  if (onChange) waiting.add(onChange);
+  const me = state.sleeper.myRosterId ?? null;
+  const fails = cur.leagueId === leagueId && cur.me === me && lost() ? cur.fails + 1 : 0;
+  cur = { token, leagueId, me, fails, at: Date.now(), loading: true, error: null, fmt: null, season: null, odds: null };
   queueMicrotask(() => load(leagueId, token, onChange));
 }
 
+// Another league, another team in it (the path to the title is one team's), or
+// old. Every view asks through this.
+function stale() {
+  const s = state.sleeper;
+  if (cur.leagueId !== s.leagueId || cur.me !== (s.myRosterId ?? null)) return true;
+  return !cur.loading && Date.now() - cur.at > (lost() ? Math.min(MAX_AGE, RETRY * 3 ** cur.fails) : MAX_AGE);
+}
+
 async function load(leagueId, token, onChange) {
-  onChange();
+  onChange?.();
   try {
     // Fresh league and rosters, not the copies taken at connect: the booked
     // week and the record both move on Tuesday, and a stale pair would fail
@@ -49,7 +74,7 @@ async function load(leagueId, token, onChange) {
     let title = null, titleError = null, bracket = null, playoffWeeks = new Map();
     try {
       bracket = await bracketFor(leagueId, league, fmt);
-      title = po.simulateTitle(fmt, season, bracket, { focus: state.sleeper.myRosterId ?? null });
+      title = po.simulateTitle(fmt, season, bracket, { focus: cur.me });
       // Sleeper's points for the playoff weeks played or under way, for the
       // drawn bracket. Only a live bracket's, and only one-week rounds.
       if (bracket.live && oneWeekRounds(league)) {
@@ -70,7 +95,7 @@ async function load(leagueId, token, onChange) {
     console.warn('playoff odds:', e);
     cur = { ...cur, loading: false, error: e.message || String(e) };
   }
-  onChange();
+  tell();
 }
 
 // The league's own bracket once the regular season is booked (Sleeper's
@@ -101,7 +126,8 @@ export const current = () => (cur.loading || cur.error ? null : cur);
 export function oddsFor(onChange) {
   const s = state.sleeper;
   if (!s.leagueId) return { loading: false, error: 'no league' };
-  if (cur.leagueId !== s.leagueId || (!cur.loading && Date.now() - cur.at > MAX_AGE)) start(s.leagueId, onChange);
+  if (stale()) start(s.leagueId, onChange);
+  else if (cur.loading && onChange) waiting.add(onChange);
   return { loading: cur.loading, error: cur.error, fmt: cur.fmt, odds: cur.odds };
 }
 
@@ -113,11 +139,14 @@ const weeksLabel = (a, b) => (a === b ? `week ${a}` : `weeks ${a}–${b}`);
 export function render(onChange) {
   const s = state.sleeper;
   if (!s.leagueId) return `<div class="panel-empty">Connect Sleeper to see playoff odds.</div>`;
-  if (cur.leagueId !== s.leagueId || (!cur.loading && Date.now() - cur.at > MAX_AGE)) {
+  if (stale()) {
     start(s.leagueId, onChange);
     return `<div class="panel-empty">Loading the league&rsquo;s schedule&hellip;</div>`;
   }
-  if (cur.loading) return `<div class="panel-empty">Loading the league&rsquo;s schedule&hellip;</div>`;
+  if (cur.loading) {
+    if (onChange) waiting.add(onChange);
+    return `<div class="panel-empty">Loading the league&rsquo;s schedule&hellip;</div>`;
+  }
   if (cur.error) {
     return `<div class="panel-empty">No playoff odds.<br>${esc(cur.error)}
       <br><button type="button" class="chip" data-po-refresh>Try again</button></div>`;

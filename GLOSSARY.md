@@ -121,6 +121,10 @@ A free agent who beats the weakest starter in a slot that takes him, on season p
 **Waiver alert**:
 An upgrade surfaced on the badge and strip.
 
+**Block**:
+Adding a free agent, or keeping a player of yours, to deny a gain to a roster you may still face. Worth only what no other free agent would give them.
+_Avoid_: stash, spite claim
+
 **Streamer**:
 A free agent ranked by this week's projection against the weakest open slot that takes him.
 

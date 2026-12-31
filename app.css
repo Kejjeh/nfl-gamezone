@@ -2544,7 +2544,52 @@ table.po-table {
 .pl-table.ros-weeks :is(th, td):nth-child(8) { display: table-cell; }
 .ros-bar { padding: var(--s2) var(--s3) 0; }
 .pl-table.dvp-table :is(th, td):nth-child(6),
-.pl-table.dvp-table :is(th, td):nth-child(8) { display: table-cell; }
+.pl-table.dvp-table :is(th, td):nth-child(8),
+.pl-table.ad-table :is(th, td):nth-child(6),
+.pl-table.ad-table :is(th, td):nth-child(8) { display: table-cell; }
+
+/* --- Adds & drops (js/adds-ui.js) ---
+   Yours in the green, theirs in the opponent's orange, as in the header: a
+   card's edge says whose gain it is about before a word is read. */
+.ad { padding-bottom: var(--s5); }
+.ad-you { color: var(--mine); font-weight: 600; }
+.ad-them { color: var(--opp); font-weight: 600; }
+.ad-cards {
+  list-style: none; margin: 0; padding: var(--s2) var(--s4);
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: var(--s3);
+}
+.ad-card {
+  padding: var(--s3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--mine);
+  border-radius: var(--r-md);
+  font-size: var(--t-sm); line-height: 1.5; color: var(--fg-2);
+}
+.ad-card.ad-block, .ad-card.ad-hold { border-left-color: var(--opp); }
+.ad-card p { margin: var(--s2) 0 0; }
+.ad-card .cm-name { font-size: var(--t-md); font-weight: 650; white-space: normal; }
+.ad-what { font-size: var(--t-xs); color: var(--fg-3); }
+.ad-table { width: auto; min-width: 100%; }
+.ad-table td { vertical-align: top; }
+.ad-board td { white-space: nowrap; }
+.ad-n { color: var(--fg); font-weight: 600; }
+.ad-line { display: block; font-size: var(--t-xs); }
+/* The strip's line carries the reason, so it wraps rather than being cut. */
+#pl-adds .wa-who .cm-sub { white-space: normal; }
+.ad-who { min-width: 220px; max-width: 360px; white-space: normal; font-size: var(--t-xs); line-height: 1.45; color: var(--fg-2); }
+.ad-help { display: block; }
+.ad-help b { color: var(--opp); font-weight: 600; }
+.ad-for { white-space: nowrap; }
+.ad-weeks {
+  padding: 0 var(--s4);
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--s3);
+  font-size: var(--t-sm); line-height: 1.5; color: var(--fg-2);
+}
+.ad-week { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3); }
+.ad-week h4 { margin: 0; font-size: var(--t-sm); color: var(--fg); }
+.ad-week p { margin: var(--s1) 0 0; }
+.ad-gaps { margin: 0; padding: 0 var(--s4) 0 calc(var(--s4) + 1.1em); font-size: var(--t-sm); line-height: 1.55; color: var(--fg-2); }
 
 /* --- Recap mode: one finished week, as a commissioner would post it ---
 

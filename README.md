@@ -882,6 +882,68 @@ gzipped; the CDN serves it with `s-maxage=600`, so it is cached ten minutes
 here too. A payload in any other shape throws and the strip says trending is
 unavailable, rather than reading as "nobody is trending".
 
+### Adds & drops: every week left, and the teams you may face
+
+A waiver alert says who beats a starter on average from here, Streamers who
+helps this week. Neither says what a player is worth in one later week, or
+what he would be worth to the team you play in it. The Players view's **Adds & drops** mode
+compares every free player and every player of yours over **every week left
+through the championship** (`adds.js`, tested by `tools/adds-test.mjs`;
+`adds-ui.js`, tested by `tools/adds-ui-test.mjs`). It is worked out as soon as
+the league, the rosters and the projections are in, and again whenever one of
+them changes: nobody has to ask for it.
+
+- **What matters most**: up to six players. A free one your best lineup would
+  use, with the drop that costs least; a free one a team you may face would
+  gain from and could not replace; one of yours you could spare and they could
+  use. The rule is `ADDS_RULE` (1 point or more in a week, this week and the
+  next three, a team you meet at least 10% of the time), the owner's call, and
+  the meta line states it. The same players sit in a strip above the other
+  modes and count in the header badge, each once with the waiver alerts.
+- **Best free player by week**, defences and kickers first, for every week
+  left. **Your players**, cheapest to drop first. **Free players**, 30 at a
+  time; the position chips and the search reach the rest. **Who you may face**
+  each week and which free players they would want.
+- **What this could not check** is on the page: weeks Sleeper has not
+  projected, opponents nobody can know yet, bids and waivers.
+
+**The numbers** are Sleeper's projections under the league's rules, the ones
+ROS and the header read. A team's week is its best lineup that week
+(`season.optimalLineup()`), so a player counts only for what he adds over the
+starter he pushes out. For one lineup that is his points less a threshold
+that depends only on his position, because a best lineup is a matching of
+players to slots; the threshold is read off with one extra solve, so every
+free player can be looked at in every week. The test checks it against a
+solver that tries every seating, on 1,250 random newcomers.
+
+**A gain for them is given two ways**: the whole of it, and how much of it no
+other free player would give them. If the next defence helps them as much,
+taking this one stops nothing. Only the second counts toward the list.
+
+**Who you may face** is the league schedule for the regular season and the
+title simulation (Playoff odds, above) for the playoffs, both sides of the
+bracket. Points are never multiplied by a chance; the chance is printed beside
+them and only orders the list. Before two weeks are booked there is nothing to
+simulate from, so the regular season's opponents come from Sleeper's own
+pairings and the playoff weeks say that they are not known yet.
+
+**The week under way** counts while the page shows it and a game is left:
+starters who have kicked off keep their slots, and nobody else who has played
+can be used. So in the final, from its first kickoff to the last, the view
+still says who is worth adding or keeping from them.
+
+It does not add up two claims by one team, price what they would have to drop,
+or know who is on waivers. Each of your adds is weighed with one drop. A
+player tagged out counts 0 in the first week shown; after that Sleeper's
+projection stands. An injury after today moves all of it.
+
+Cost: the weeks' projections were already read for the waiver alerts. New for
+a connected league is the Playoffs tab's load (about 17 small Sleeper reads,
+hourly), which used to wait for that tab, or about 35 in a season's first two
+weeks, when the pairings are read as well. The comparison took 60 ms for two
+weeks and 270 ms for all seventeen in Node, and is kept until an input moves:
+rosters and tags every ten minutes, or a game starting or ending.
+
 ### Bench, Luck and Trade
 
 Three more modes sit beside Table and Compare. All three read only **completed
