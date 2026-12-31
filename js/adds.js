@@ -349,11 +349,19 @@ function headlines({ adds, drops, used, chance, wanted, rule }) {
     items.set(pid, it);
   };
 
-  for (const a of adds) {
-    if (!(a.weight > 0)) continue;
-    const wks = used.map((w, i) => ({ week: w.week, i, net: a.net[i], play: chance(w) }))
-      .filter((w) => near.includes(w.week) && w.play > 0 && w.net >= rule.minPoints);
-    if (!wks.some((w) => wanted[w.i].has(a.pid))) continue;
+  const good = adds.filter((a) => a.weight > 0).map((a) => ({ a, wks: used
+    .map((w, i) => ({ week: w.week, i, net: a.net[i], play: chance(w) }))
+    .filter((w) => near.includes(w.week) && w.play > 0 && w.net >= rule.minPoints) }));
+  // The one your best lineup would use can be no bargain over the weeks left.
+  // Then the best of those that are stands for that week, so an empty list
+  // means that there is none.
+  const chosen = new Set();
+  used.forEach((w, i) => {
+    const here = good.filter((g) => g.wks.some((x) => x.i === i));
+    const fit = here.filter((g) => wanted[i].has(g.a.pid));
+    for (const g of fit.length ? fit : here.sort((x, y) => y.a.net[i] - x.a.net[i]).slice(0, 1)) chosen.add(g);
+  });
+  for (const { a, wks } of chosen) {
     // A week the drop costs you more than he brings, near or not.
     const cost = used.map((w, i) => ({ week: w.week, net: a.net[i] })).filter((w) => w.net <= -0.05);
     put(a.pid, 'free', { you: { weeks: wks.map(({ i, ...w }) => w), cost, drop: a.drop } }, a.weight);

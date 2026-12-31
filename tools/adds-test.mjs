@@ -240,6 +240,15 @@ const miss = () => ({
   eq('so with a defence worth keeping, the choice is this week’s gain against his later one', [c.drop, c.net], ['depth', [0, 0]]);
 }
 {
+  // Best this week and a loss after it, beside one worth having throughout.
+  const m = miss();
+  m.rosters[0].players = ['myQB', 'myWR', 'myDEF']; m.size = 3; m.play.set(17, 1);
+  m.values = mk([['myQB', 'QB', 20, 20], ['myWR', 'WR', 10, 30], ['myDEF', 'DEF', 8, 7], ['flash', 'WR', 16, 1], ['steady', 'WR', 12, 31]]);
+  eq('the best this week is no bargain, so the one that is stands in', compare(m).key.filter((k) => k.you).map((k) => k.pid), ['steady']);
+  m.values.delete('steady');
+  eq('and with nobody worth the drop, nobody is named', compare(m).key.filter((k) => k.you), []);
+}
+{
   const m = miss();
   for (const p of ['myDEF', 'finalDEF']) m.values.get(p).weeks[1].pts = -3;
   for (const p of ['coldDEF', 'warmDEF']) m.values.get(p).weeks[1].pts = -1;

@@ -13,10 +13,12 @@ const DECISIONS_URL = 'https://github.com/Kejjeh/nfl-gamezone/issues/9';
 // One result per league. Odds only move when Sleeper books a week (once,
 // early in the week), so an hour is plenty; the tab's Refresh button forces it.
 const MAX_AGE = 60 * 60 * 1000;
-// A read that failed is tried again sooner than one that cannot be answered.
+// A read that failed is tried again sooner than one that cannot be answered:
+// after 5 minutes, then 15, then 45.
 const RETRY = 5 * 60 * 1000;
-const unread = (e) => /Sleeper HTTP|fetch|abort|time|network/i.test(e || '');
-let cur = { leagueId: null, me: null, at: 0, loading: false, error: null, fmt: null, season: null, odds: null };
+export const readFailed = (e) => /Sleeper HTTP|fetch|load failed|abort|timed? ?out|network/i.test(e || '');
+const lost = () => readFailed(cur.error) || readFailed(cur.titleError);
+let cur = { leagueId: null, me: null, fails: 0, at: 0, loading: false, error: null, fmt: null, season: null, odds: null };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -39,7 +41,9 @@ function tell() {
 function start(leagueId, onChange) {
   const token = ++seq;
   if (onChange) waiting.add(onChange);
-  cur = { token, leagueId, me: state.sleeper.myRosterId ?? null, at: Date.now(), loading: true, error: null, fmt: null, season: null, odds: null };
+  const me = state.sleeper.myRosterId ?? null;
+  const fails = cur.leagueId === leagueId && cur.me === me && lost() ? cur.fails + 1 : 0;
+  cur = { token, leagueId, me, fails, at: Date.now(), loading: true, error: null, fmt: null, season: null, odds: null };
   queueMicrotask(() => load(leagueId, token, onChange));
 }
 
@@ -48,7 +52,7 @@ function start(leagueId, onChange) {
 function stale() {
   const s = state.sleeper;
   if (cur.leagueId !== s.leagueId || cur.me !== (s.myRosterId ?? null)) return true;
-  return !cur.loading && Date.now() - cur.at > (unread(cur.error) || unread(cur.titleError) ? RETRY : MAX_AGE);
+  return !cur.loading && Date.now() - cur.at > (lost() ? Math.min(MAX_AGE, RETRY * 3 ** cur.fails) : MAX_AGE);
 }
 
 async function load(leagueId, token, onChange) {

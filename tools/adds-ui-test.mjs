@@ -139,6 +139,18 @@ state.sleeper.myRosterId = 1;
 c = await settle();
 eq('and back', c.res.rivals.filter((r) => r.weeks.some((w) => w.week === 16)).map((r) => r.id), [4]);
 
+/* ---------- odds that cannot be read again ---------- */
+const real = Date.now;
+Date.now = () => real() + 2 * 3600000;
+down = (p) => /winners_bracket/.test(p);
+result();
+for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 1));
+c = await settle();
+eq('a bracket that does not answer keeps the odds there were', c.res.rivals.filter((r) => r.weeks.some((w) => w.week === 17)).map((r) => r.id).sort(), [2, 3]);
+eq('and says how old they are', c.oddsKept > 0, true);
+down = () => false;
+Date.now = real;
+
 /* ---------- the final, under way ---------- */
 theLeague = league({ last_scored_leg: 16, leg: 17 });
 Object.assign(state.sleeper, { leagueId: 'L2', league: theLeague, rostersAt: 4 });
@@ -155,6 +167,12 @@ eq('one still to play is', c.res.key[0]?.pid, 'SEA');
 eq('nothing has moved since it was drawn', moved(), false);
 state.games = slate(17, { KC: 'in', DEN: 'post' });
 eq('a kickoff is noticed', moved(), true);
+state.sleeper.matchupsAt = 1.5;
+c = await settle();
+eq('a new copy of the same lineups is no news', moved(), false);
+state.sleeper.matchups = state.sleeper.matchups.map((r) => (r.roster_id === 1 ? { ...r, starters: ['spare', 'KC'] } : r));
+eq('a starter swapped in late is', moved(), true);
+state.sleeper.matchups = state.sleeper.matchups.map((r) => ({ ...r, starters: lineups[r.roster_id] }));
 c = await settle();
 eq('once yours has kicked off, it only stops them', [c.res.adds.find((a) => a.pid === 'SEA').net, c.res.key[0]?.you, c.res.key[0]?.rivals.map((r) => r.id)], [[0], null, [3]]);
 state.sleeper.matchupsKey = 'L2:1:16'; state.sleeper.matchupsAt = 2;
@@ -167,6 +185,10 @@ c = result();
 eq('looking back at an earlier week does not bring it back', [c.ok, c.ok ? c.res.weeks : c.why.slice(0, 13)], [false, 'The last week']);
 state.week = 17; state.weekOverride = null; state.season.nflWeek = 18;
 eq('and after the final there is nothing to weigh', result().why, 'The league’s season is over.');
+state.sleeper.myRosterId = null;
+state.games = slate(17);
+eq('an account with no team is not redrawn at every kickoff', moved(), false);
+state.sleeper.myRosterId = 1;
 off();
 
 /* ---------- the odds cannot be worked out ---------- */
@@ -188,6 +210,8 @@ has('and the list says so itself, not only the last section', host.innerHTML.spl
 Object.assign(state.sleeper, { leagueId: 'L4', matchups: null, matchupsKey: null, rostersAt: 6 });
 state.games = slate(16);
 down = (p) => /matchups/.test(p);
+result();
+eq('while they are being asked, it is not settled', result().settled, false);
 c = await settle();
 eq('nobody to meet, and it knows that it does not know', [c.res.rivals, c.when.unknown], [[], [16, 17]]);
 render(host = page());
@@ -209,6 +233,29 @@ state.sleeper.matchupsKey = 'L4:1:16'; state.sleeper.matchupsAt = 7;
 state.games = slate(16, { SEA: 'in' });
 c = await settle();
 eq('a starter who has kicked off holds the slot he was moved to', c.res.base, [8, 22]);
+
+/* one week of a whole season does not answer */
+Object.assign(state.sleeper, { leagueId: 'L5', league: league({ playoff_week_start: 17, playoff_teams: 2, last_scored_leg: 13, leg: 14, start_week: 14 }), rostersAt: 7 });
+theLeague = state.sleeper.league;
+state.season.nflWeek = 14; state.week = 14; state.games = new Map();
+state.projections = { key: null, week: null, rows: null, at: 0, error: null };
+GAMES[14] = GAMES[15] = GAMES[16];
+down = (p) => /matchups\/15$/.test(p);
+c = await settle();
+eq('the others are known', c.when.unknown, [15, 17]);
+let drawn = 0, clock = now();
+const off2 = onLoaded(() => { drawn += 1; });
+Date.now = () => clock;
+result();
+await new Promise((r) => setTimeout(r, 20));
+drawn = 0; asked = [];
+for (let m = 0; m < 60; m++) { clock += 60000; result(); await new Promise((r) => setTimeout(r, 1)); }
+await new Promise((r) => setTimeout(r, 20));
+const again = asked.filter((p) => /matchups/.test(p));
+eq('in an hour it asks for that week a few times, not for the season every minute', [again.length < 40, again.filter((p) => /15$/.test(p)).length < 12], [true, true]);
+console.log(`  (an hour with one week down: ${again.length} pairings read, ${drawn} redraws)`);
+off2();
+Date.now = now;
 
 console.warn = warn;
 console.log(`\n${passed} passed, ${failed} failed`);

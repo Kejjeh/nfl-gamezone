@@ -57,32 +57,53 @@ function seasonNow() {
   if (!open && !state.season.loaded && !state.season.error) return { cur: mine(held), pending: !mine(held), error: null };
   const o = poUi.oddsFor(redraw);
   const c = mine(poUi.current());
-  if (c?.season) held = c;
+  // The season came but its bracket did not answer: the odds already here are
+  // better than none, and the view says how old they are.
+  const kept = !!(c && !c.title && poUi.readFailed(c.titleError) && mine(held)?.title);
+  if (c?.season && !kept) held = c;
   const use = mine(held);
-  return { cur: use, pending: !use && o.loading, error: o.error || null };
+  return { cur: use, pending: !use && o.loading, error: o.error || (kept ? c.titleError : null) };
 }
 
 // Who plays whom, straight from Sleeper, for the weeks the odds say nothing
 // about: they need two booked weeks, and week 1 is when most adds are made.
-let pairs = { key: null, at: 0, rows: new Map(), loading: false, error: null };
+// Kept week by week: one that does not answer costs that week alone, and only
+// it is asked for again, less and less often. The page is drawn again only
+// when something new came in.
+const RETRY = [1, 5, 15, 60];           // minutes
+let pairs = { id: null, rows: new Map(), at: new Map(), failed: new Map(), loading: false };
 function schedulePairs(weeks) {
   const id = state.sleeper.leagueId;
-  const key = `${id}:${weeks.join(',')}`;
-  if (pairs.key !== key || (!pairs.loading && Date.now() - pairs.at > (pairs.error ? MINUTE : HOUR))) {
-    const mine = { key, at: Date.now(), rows: pairs.key === key ? pairs.rows : new Map(), loading: true, error: null };
-    pairs = mine;
-    // One week that does not answer costs that week, and is asked for again.
-    Promise.all(weeks.map(async (w) => {
-      try { mine.rows.set(w, await sleeper.getMatchups(id, w) || []); }
-      catch (e) { mine.error = e.message || String(e); }
+  if (pairs.id !== id) pairs = { id, rows: new Map(), at: new Map(), failed: new Map(), loading: false };
+  const p = pairs;
+  const due = weeks.filter((w) => {
+    const f = p.failed.get(w);
+    if (f) return Date.now() - f.at >= RETRY[Math.min(f.n, RETRY.length) - 1] * MINUTE;
+    return !p.at.has(w) || Date.now() - p.at.get(w) > HOUR;
+  });
+  if (due.length && !p.loading) {
+    p.loading = true;
+    const before = JSON.stringify([...p.rows]) + [...p.failed.keys()];
+    Promise.all(due.map(async (w) => {
+      try {
+        const got = await sleeper.getMatchups(id, w) || [];
+        p.rows.set(w, got.map((r) => ({ roster_id: r.roster_id, matchup_id: r.matchup_id })));
+        p.at.set(w, Date.now());
+        p.failed.delete(w);
+      } catch (e) {
+        p.failed.set(w, { n: (p.failed.get(w)?.n || 0) + 1, at: Date.now(), error: e.message || String(e) });
+      }
     })).then(() => {
-      mine.loading = false; mine.at = Date.now();
-      if (pairs !== mine) return;
-      redraw();
-      if (mine.error) setTimeout(() => { if (pairs === mine) redraw(); }, MINUTE + 1000).unref?.();
+      p.loading = false;
+      if (pairs !== p) return;
+      if (JSON.stringify([...p.rows]) + [...p.failed.keys()] !== before) redraw();
+      const wait = [...p.failed.values()].map((f) => f.at + RETRY[Math.min(f.n, RETRY.length) - 1] * MINUTE - Date.now());
+      if (wait.length) setTimeout(() => { if (pairs === p && state.sleeper.leagueId === id) schedulePairs(weeks); }, Math.max(1000, Math.min(...wait) + 50)).unref?.();
     });
   }
-  return pairs;
+  // Settled once every week asked for has been answered or has failed.
+  return { rows: p.rows, done: weeks.every((w) => p.at.has(w) || p.failed.has(w)), error: weeks.map((w) => p.failed.get(w)?.error).find(Boolean) || null,
+    bad: weeks.filter((w) => p.failed.has(w)) };
 }
 
 const teamOf = (rows, pid) => rows.get(pid)?.team || sleeper.playerTeam(pid) || pid;
@@ -98,16 +119,24 @@ let memo = null;
 // The games as the last answer saw them; moved() is asked after every
 // scoreboard poll, so a kickoff shows within the minute.
 let slateSeen = null;
-const slate = () => `${state.week}|${[...state.games.values()].map((g) => `${g.id}${g.state}${g.calledOff ? 'x' : ''}`).join()}`;
-export const moved = () => slateSeen != null && slateSeen !== slate();
+const slate = () => {
+  const games = [...state.games.values()];
+  // With games on, the lineups count too: a starter swapped in just before his
+  // kickoff arrives with the next matchup poll.
+  const s = state.sleeper;
+  const on = games.some((g) => g.state && g.state !== 'pre') && games.some((g) => g.state === 'pre')
+    && String(s.matchupsKey).endsWith(`:${state.week}`);
+  return `${state.week}|${games.map((g) => `${g.id}${g.state}${g.calledOff ? 'x' : ''}`).join()}|${on ? (s.matchups || []).map((r) => r.starters).join(';') : ''}`;
+};
+export const moved = () => slateSeen != null && !!state.sleeper.leagueId && state.sleeper.myRosterId != null && slateSeen !== slate();
 
 // { ok: true, res, ... } or { ok: false, why }. `why` is ready to print.
 export function result({ fetch: go = true } = {}) {
+  slateSeen = slate();
   const s = state.sleeper;
   if (!s.leagueId || !s.league || !s.rosters) return { ok: false, why: 'Connect a Sleeper league to compare every free player with your roster and with the teams you may face.' };
   if (s.myRosterId == null) return { ok: false, why: 'This Sleeper account has no team in the league, so there is nothing to compare.' };
   if (!s.players) return { ok: false, why: 'Waiting for the player list…' };
-  slateSeen = slate();
   if (rosUi.leagueOver()) return { ok: false, why: 'The league’s season is over.' };
   const wk = rosUi.weekly({ fetch: go });
   if (wk.status === 'loading') return { ok: false, why: 'Loading Sleeper’s projections for every week left…' };
@@ -139,7 +168,7 @@ export function result({ fetch: go = true } = {}) {
   const rows = new Map(back?.rows || []);
   // The header's own copy is a minute old, the pairings up to an hour.
   if (s.matchups && String(s.matchupsKey).endsWith(`:${shown}`)) rows.set(shown, s.matchups);
-  const settled = !odds.pending && !(back?.loading && !back.rows.size);
+  const settled = !odds.pending && (!back || back.done);
 
   const liveKey = read ? `${s.matchupsAt}:${games.map((g) => `${g.id}${g.state}`).join()}` : games.filter((g) => g.calledOff).map((g) => g.id).join();
   const drawn = [...rows].map(([w, l]) => {
@@ -147,7 +176,7 @@ export function result({ fetch: go = true } = {}) {
     return `${w}:${l.filter((r) => r.matchup_id != null && r.matchup_id === mine?.matchup_id).map((r) => r.roster_id)}`;
   }).join();
   const key = [drawn, s.leagueId, s.myRosterId, s.rostersAt, season.rulesTag(), got.map((w) => `${w.week}@${w.at}`).join(),
-    failed.map((w) => w.week).join(), wk.schedule ? 1 : 0, odds.cur?.at, odds.error, back?.at, back?.error, settled, liveKey, shown].join('|');
+    failed.map((w) => w.week).join(), wk.schedule ? 1 : 0, odds.cur?.at, odds.error, back?.bad.join(), back?.error, settled, liveKey, shown].join('|');
   if (memo?.key === key) return memo.value;
 
   const scoring = season.settings();
@@ -286,6 +315,8 @@ function who(c, list) {
     + (some.length > 2 ? `<span class="pl-sub">and ${some.length - 2} more</span>` : '');
 }
 
+let drawn = null;
+
 export function render(host = $('#pl-tool')) {
   if (!host || state.players.mode !== 'adds') return;
   const meta = $('#pl-meta');
@@ -315,7 +346,7 @@ export function render(host = $('#pl-tool')) {
   const top = out ? '<p class="pl-msg">You have no game left that counts in this league.</p>'
     : !c.settled ? '<p class="pl-msg">Working out who you may face…</p>'
       : key.length ? `<ol class="ad-cards">${key.map((k) => card(c, k)).join('')}</ol>${note}`
-        : `<p class="pl-msg">Nothing stands out in ${span(near)}.<br><span class="pl-sub">No free player adds ${r.minPoints} point or more to your best lineup after a drop${seen ? ', and none would give that much to a team you may face that another free player would not' : ''}. The tables below show every week.</span></p>${note}`;
+        : `<p class="pl-msg">Nothing stands out in ${span(near)}.<br><span class="pl-sub">No free player adds ${r.minPoints} point or more to your best lineup in one of these weeks and is worth his drop over all the weeks left${seen ? `, and none would give that much to a team you meet at least ${Math.round(r.minMeet * 100)}% of the time that another free player would not` : ''}. The tables below show every week.</span></p>${note}`;
 
   // Defences and kickers first: the two positions a season is streamed at.
   const early = (x) => (x === 'DEF' ? 0 : x === 'K' ? 1 : 2);
@@ -384,7 +415,7 @@ export function render(host = $('#pl-tool')) {
     'A projection is a guess: an injury or a lost job after today moves these numbers, and a player worth nothing now can start for someone later.',
   ].filter(Boolean);
 
-  host.innerHTML = `<div class="ad">
+  const html = `<div class="ad">
     <section><h3 class="dvp-h">What matters most, ${span(near)}</h3>${top}</section>
     <section><h3 class="dvp-h">Best free player by week</h3>
       <p class="dvp-key">By projected points, with what he adds to your best lineup that week before any drop.</p>${scroll(boardHtml)}</section>
@@ -395,6 +426,9 @@ export function render(host = $('#pl-tool')) {
     <section><h3 class="dvp-h">Who you may face, and who they would want</h3><div class="ad-weeks">${faced}</div></section>
     <section><h3 class="dvp-h">What this could not check</h3><ul class="ad-gaps">${gaps.map((g) => `<li>${g}</li>`).join('')}</ul></section>
   </div>`;
+  // The same page again would only throw a table back to its first week.
+  if (html !== drawn || !host.querySelector?.('.ad')) host.innerHTML = html;
+  drawn = html;
 
   if (meta) {
     meta.textContent = [
