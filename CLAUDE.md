@@ -61,6 +61,8 @@ node tools/usage-fixtures-gen.mjs               # rebuild the usage fixtures; ca
 node tools/faab-fixtures-gen.mjs <league_id> 5 13   # rebuild the FAAB fixture from a public FAAB league, anonymised; LIVE Sleeper (free). never commit the id
 node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 37 passed, 0 failed
 node tools/recapweek-test.mjs                   # weekly recap push: week logic + the Worker's /recap route and tick, stubbed; offline. expect: 51 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
+node tools/adds-test.mjs                        # adds and drops over every week left, and what the teams you may face gain; offline, fixed seed. expect: 51 passed, 0 failed
+node tools/adds-ui-test.mjs                     # which weeks and opponents that view compares (week under way, looked back at, no odds); stubbed; offline. expect: 32 passed, 0 failed
 node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors, playoff-week grid; offline. expect: 36 passed, 0 failed
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
 node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed
@@ -117,6 +119,7 @@ npm test                                        # the same, then tools/worker-li
 | `js/trades.js` | the **Find trades** mode of the player view: 1-for-1, 2-for-1 and 1-for-2 trades with every other roster that raise both teams' `season.optimalLineup()` on season points per game, ranked by the smaller gain. Pure, tested by `tools/trades-test.mjs`; drawn by `renderFinder()` in `players.js`, and a row loads into Trade mode |
 | `js/recapweek.js` | the weekly recap push's shared week logic: `bookedWeek()` (`last_scored_leg`), `recapSlot()` (Tuesday/Wednesday Eastern, every 30 minutes), `recapDue()` (one push per booked week per device), `recapMessage()` (Sleeper's points only) and `recapLink()` (`./?recap=<week>`). Pure, no imports; in the Worker's `MODULES`, so a change to it rebuilds the bundle. Tested, with the Worker's `/recap` route and recap tick, by `tools/recapweek-test.mjs` |
 | `js/ros.js`, `js/ros-ui.js` | the **ROS** mode of the player view: Sleeper's weekly projections summed from the first week not yet kicked off through the championship week (`horizon()`), under the league's rules, with a playoff-weeks column; no minimum-games filter. Pure logic tested by `tools/ros-test.mjs`; the view fetches each week through `projections.fetchWeek()` when opened |
+| `js/adds.js`, `js/adds-ui.js` | the **Adds & drops** mode of the player view, its strip above the other modes and its share of the header badge: every free player and every drop over every week left, for the user and for the rosters they may still face (README, "Adds & drops"). Pure logic (`compare()`, `schedule()`, `cutoffs()`) tested by `tools/adds-test.mjs` against a brute force; the glue by `tools/adds-ui-test.mjs`. Reads `ros-ui.weekly()`, `playoffs-ui.oddsFor()` and the header's projections. Page-only |
 | `js/lineup.js` | the start/sit popover's **best lineup** by this week's projection (`bestLineup()`: `season.optimalLineup()` over the slots that can still change, locks and unprojected starters frozen, ties keep the lineup) and the **IR-slot trap** (`reserveTraps()`: an IR-slot player whose tag the league's `reserve_allow_*` no longer allows). Pure, tested by `tools/lineup-test.mjs` against a brute force; drawn by `matchup.js`. Page-only: not in the Worker's `MODULES` |
 | `js/projrecord.js`, `js/projrecord-ui.js` | each player's record against his own weekly projection this season (average miss, games beaten), beside the projection in the start/sit popover, preview, Streamers, Compare, waiver alerts and Next up; chronic players flagged by `RECORD_RULE` (the owner's call). Pairs are `projacc.pairs()` through the Proj mode's loader and cache. Display only: gridiron PR 53 found the correction fails the every-fold bar and the miss mostly does not persist (README, "Record vs projection"). Pure part tested by `tools/projrecord-test.mjs`. Page-only |
 | `js/flexorder.js` | the start/sit popover's "keep a late swap open": a FLEX starter with an early kickoff swapped with a later dedicated-slot starter who fits the FLEX; points-neutral. Pure, tested by `tools/flexorder-test.mjs`; drawn by `matchup.js`. Page-only |
@@ -502,6 +505,14 @@ npm test                                        # the same, then tools/worker-li
   against Sleeper's own `pts_std`; with it, 0.016 and 0.050, which is
   Sleeper's two-decimal rounding. The handoff names only `fgmiss`; `fgm_50p`
   is the bigger of the two. Check this again if a projection ever looks light.
+- **An add is never judged on one week, and a block never on the whole gain.**
+  `adds.compare()` reads every week left; `ros-ui.weekly()` starts at the first
+  week not kicked off, so the week under way comes from `state.projections`,
+  `state.games` and the lineups in `state.sleeper.matchups`, and only while the
+  page shows that week (`adds-ui.js` checks all three are for it). A rival's
+  gain counts only by `only`, what no other free agent would give them.
+  `poUi.oddsFor()` now tells every view that asked while it loaded: this view
+  starts that load in the background, and the Playoffs tab must not wait on it.
 - **ROS never reads a missing number as a zero it believes.** `ros.rosValues()`
   sums a week only when Sleeper's row has a game and an opponent. A bye
   filler row is a bye only when Sleeper's schedule shows the team off

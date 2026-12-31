@@ -24,14 +24,24 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
 // a Refresh pressed mid-load, or A -> B -> A, would otherwise let an older
 // load for the same league land last and overwrite the newer answer.
 let seq = 0;
+// Every view that asked while a load was under way: the header's background
+// look at the season (adds-ui.js) must not leave the Playoffs tab waiting.
+const waiting = new Set();
+function tell() {
+  const list = [...waiting];
+  waiting.clear();
+  for (const fn of list) { try { fn(); } catch (e) { console.error(e); } }
+}
+
 function start(leagueId, onChange) {
   const token = ++seq;
+  if (onChange) waiting.add(onChange);
   cur = { token, leagueId, at: Date.now(), loading: true, error: null, fmt: null, season: null, odds: null };
   queueMicrotask(() => load(leagueId, token, onChange));
 }
 
 async function load(leagueId, token, onChange) {
-  onChange();
+  onChange?.();
   try {
     // Fresh league and rosters, not the copies taken at connect: the booked
     // week and the record both move on Tuesday, and a stale pair would fail
@@ -70,7 +80,7 @@ async function load(leagueId, token, onChange) {
     console.warn('playoff odds:', e);
     cur = { ...cur, loading: false, error: e.message || String(e) };
   }
-  onChange();
+  tell();
 }
 
 // The league's own bracket once the regular season is booked (Sleeper's
@@ -102,6 +112,7 @@ export function oddsFor(onChange) {
   const s = state.sleeper;
   if (!s.leagueId) return { loading: false, error: 'no league' };
   if (cur.leagueId !== s.leagueId || (!cur.loading && Date.now() - cur.at > MAX_AGE)) start(s.leagueId, onChange);
+  else if (cur.loading && onChange) waiting.add(onChange);
   return { loading: cur.loading, error: cur.error, fmt: cur.fmt, odds: cur.odds };
 }
 
@@ -117,7 +128,10 @@ export function render(onChange) {
     start(s.leagueId, onChange);
     return `<div class="panel-empty">Loading the league&rsquo;s schedule&hellip;</div>`;
   }
-  if (cur.loading) return `<div class="panel-empty">Loading the league&rsquo;s schedule&hellip;</div>`;
+  if (cur.loading) {
+    if (onChange) waiting.add(onChange);
+    return `<div class="panel-empty">Loading the league&rsquo;s schedule&hellip;</div>`;
+  }
   if (cur.error) {
     return `<div class="panel-empty">No playoff odds.<br>${esc(cur.error)}
       <br><button type="button" class="chip" data-po-refresh>Try again</button></div>`;
