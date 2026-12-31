@@ -108,6 +108,21 @@ export function mixPickups(list, points) {
     .sort((a, b) => (b.gain - a.gain) || (b.proj - a.proj) || (a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0));
 }
 
+// Single swaps (winprob.startSit) ranked with the mix while the win chance they
+// start from stays the header's, on Sleeper's numbers alone. In each swap the
+// newcomer counts as the starter he replaces plus what the mix says he is worth
+// more: only the difference between the two is ours.
+export function mixSwaps({ mine, mixedMine, theirs, slots, mixedBench, startSit }) {
+  const whole = startSit({ mine, theirs, slots, bench: [] });
+  if (whole.error) return whole;
+  const swaps = mine.starters.flatMap((cur, i) => {
+    const counts = cur.pid && cur.pid !== '0' && cur.projected && !cur.out && !cur.noGame;
+    const bench = mixedBench.map((b) => (counts ? { ...b, proj: Math.max(0, cur.proj + b.proj - mixedMine.starters[i].proj) } : b));
+    return startSit({ mine, theirs, slots: slots.map((s, k) => (k === i ? s : 'BN')), bench }).swaps;
+  });
+  return { ...whole, swaps: swaps.sort((x, y) => y.delta - x.delta) };
+}
+
 const SHARE_WORDS = 'ours alone for kickers, 80% ours for QB, TE and defense, half for RB and WR';
 
 // The line under a list that uses the mix, or that fell back from it.

@@ -583,7 +583,9 @@ or level with Sleeper at every position, so it is used from week 1.
 
 **What stays on Sleeper's numbers**, on purpose: the win odds and all that is
 built on them (header, preview, points needed, play swings), because their
-constants were fitted on Sleeper's projections; every later week (ROS, Adds &
+constants were fitted on Sleeper's projections (the start/sit box starts from
+the header's chance and adds only what the mix says separates the two players);
+every later week (ROS, Adds &
 drops, Next up), because our models forecast one week; and Proj accuracy and
 the season records, which grade Sleeper. The Worker's phone reminder does not
 read the mix either. So a best lineup here can differ from the one on the phone
@@ -600,7 +602,8 @@ as before. Settings -> "Our projections" turns it off.
 on GitHub's computers, from September to January: once a day about 12:30 PM
 New York time (1:30 PM before November), after the day's rosters and injury reports are out, and
 again before a kickoff when the list of players ruled out has changed. It looks
-every 15 minutes and nearly always stops there. It runs the models from a
+every 15 minutes and nearly always stops there; after a failed run it waits an
+hour. It runs the models from a
 private repository at one reviewed commit and commits one ~4 KB file, points by
 Sleeper id, to the `projections-feed` branch. Nothing of Sleeper's is copied
 into it: the mixing happens in the browser. Every version stays in that

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { state } from '../js/state.js';
 import { SEASON } from '../js/config.js';
 import * as sleeper from '../js/sleeper.js';
+import * as wp from '../js/winprob.js';
 import * as mix from '../js/mix.js';
 import * as mixUi from '../js/mix-ui.js';
 import { forecast } from '../js/matchup.js';
@@ -94,6 +95,14 @@ eq('best lineup: our back over the one Sleeper likes', fc.best.changes.map((c) =
 eq('best lineup: gain is in mixed points', [fc.best.current, fc.best.best], [19 + 6.5 + 9, 19 + 8 + 9]);
 eq('start/sit agrees', [fc.ss.swaps[0].pid, fc.ss.swaps[0].delta > 0], ['2', true]);
 eq('the win odds do not move', [fc.result.p, fc.mine.starters.map((s) => s.proj)], [plain.result.p, [15, 7, 8]]);
+// Over their back (7 by Sleeper, 6.5 mixed) ours is worth 8 - 6.5 more, so he counts as 8.5 there.
+const as = (pts) => wp.pWin({ ...fc.mine, starters: fc.mine.starters.map((s, i) => (i === 1 ? { ...s, pid: '2', proj: pts } : s)) }, fc.theirs).p;
+eq('start/sit starts from the header’s chance', [fc.ss.base, plain.ss.base], [plain.result.p, plain.result.p]);
+eq('and adds only what the mix says separates the two', Math.abs(fc.ss.swaps[0].p - as(8.5)) < 1e-12, true);
+const flat = (s, pts) => [{ ...fc.mine.starters[1], ...s, pid: '5', proj: pts }];
+const alone = (cur, mixedCur) => mix.mixSwaps({ mine: { now: 0, starters: cur }, mixedMine: { starters: mixedCur }, theirs: fc.theirs, slots: ['RB'], mixedBench: [{ ...fc.mine.starters[1], pid: '2', proj: 8 }], startSit: (a) => ({ base: 0, error: null, swaps: a.bench.map((b) => ({ pid: b.pid, delta: b.proj })) }) }).swaps.map((s) => s.delta);
+eq('for a starter who is out, has no game or no projection he counts in full', [{ out: true }, { noGame: true }, { projected: false }].map((s) => alone(flat(s, 7), flat(s, 7))[0]), [8, 8, 8]);
+eq('labels that do not line up are still refused', mix.mixSwaps({ mine: fc.mine, mixedMine: fc.mine, theirs: fc.theirs, slots: ['QB'], mixedBench: [], startSit: wp.startSit }).error, '1 lineup slots for 3 starters');
 eq('it says so', /our models mixed with Sleeper’s .*made 1 hour ago/.test(fc.mixLine), true);
 
 const dom = () => { const el = { innerHTML: '', textContent: '' }; return el; };
@@ -102,6 +111,15 @@ const streamed = () => { const host = dom(), meta = dom(); globalThis.document =
 let st = streamed();
 eq('Streamers: mixed and ranked by gain', st.rows, [['Free Kicker', '12.0'], ['Free Back', '9.0']]);
 eq('Streamers: says what it is', /our projections and Sleeper's under/.test(st.meta), true);
+
+const kept = [{ started: true }, { out: true }, { noGame: true }, { projected: false }].map((s) => mixUi.current(RULES).side({ starters: [{ pid: '2', pos: 'RB', proj: 6, projected: true, ...s }] }).starters[0].proj);
+eq('started, out, no game, no projection: left as Sleeper has them', kept, [6, 6, 6, 6]);
+state.seasonType = 3; eq('the NFL playoffs: off', mixUi.current(RULES), null); state.seasonType = 2;
+for (let i = 0; i < 60; i += 1) state.projections.rows.set(`9${100 + i}`, { stats: { rush_yd: i === 0 ? 3 : 5 }, injury: null, pos: 'RB', name: `Extra ${100 + i}`, team: 'DEN', opp: 'XXX', gameId: 'g' });
+state.mix.feed.players.set('9100', { pos: 'RB', pts: 40 });
+eq('Streamers: one only the mix likes is not cut off first', [streamed().rows.length, streamed().rows[0]], [40, ['Extra 100', '21.5']]);
+eq('Streamers: says where the numbers come from', /our models mixed with Sleeper’s/.test(streamed().meta), true);
+state.mix.feed = mix.readFeed(file()); await league();
 
 state.settings.mix = false;
 st = streamed();
@@ -123,6 +141,11 @@ eq('last week’s file: Sleeper alone', [forecast().best.changes.length, /week 4
 
 const g = state.games.get('g3'); state.mix.feed = mix.readFeed(file()); g.state = 'in';
 eq('a player who has kicked off is left as he is', mixUi.current(RULES).side({ starters: [{ pid: '2', pos: 'RB', proj: 6, started: true, projected: true }] }).starters[0].proj, 6);
+
+/* wiring that needs a browser, read from the source */
+const src = (p) => readFileSync(new URL(`../js/${p}`, import.meta.url), 'utf8');
+eq('the start/sit box prints the line; a file that lands redraws both views', [/if \(fc\.mixLine\) parts\.push\(/.test(src('matchup.js')), /mix\.ensure\(\)\?\.then\(\(\) => \{ matchup\.render\(\); players\.render\(\); \}\)/.test(src('main.js'))], [true, true]);
+eq('nothing before season 2027', mix.FIRST_SEASON, 2027);
 
 /* the settings row is there, hidden until the season comes */
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');

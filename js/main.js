@@ -159,7 +159,7 @@ async function pollMatchups() {
   // down with it: the header keeps the last copy and says how old it is, or
   // says why there is no forecast.
   const forecast = projections.ensure(week, state.seasonType);
-  mix.ensure()?.then(() => matchup.render());   // our own file; never throws, null when there is nothing to fetch
+  mix.ensure()?.then(() => { matchup.render(); players.render(); });   // our own file; never throws, null when there is nothing to fetch
   forecast.catch(() => {});                 // said below, once the matchup is in
   await sleeper.pollMatchups(week);
   if (!state.projections.rows) matchup.render();   // the scores need not wait for it

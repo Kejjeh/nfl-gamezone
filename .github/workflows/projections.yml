@@ -10,7 +10,7 @@
 #            and almost every run stops there (tools/mix-job.mjs `due`)
 #   make     run the models: once a day, and again before a kickoff when the
 #            list of players ruled out has changed
-#   publish  check the file field by field and commit it to the
+#   publish  check the file again and commit it to the
 #            projections-feed branch. main, and so the site, is not touched
 #
 # The models live in a private repository, checked out at ONE reviewed commit
@@ -40,13 +40,16 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MODELS: a69a3ad0ebaf590b5dfbaadc606fa7a9b5b478e8
+  MODELS: 7a92eadd20c3adf72aaa1ef46bfd8cffaeb1fa1a
 
 jobs:
   check:
     if: vars.MIX_FEED == 'on'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # to see that the last run failed, and wait
     outputs:
       due: ${{ steps.due.outputs.due }}
       season: ${{ steps.due.outputs.season }}
@@ -58,6 +61,7 @@ jobs:
       - id: due
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node tools/mix-job.mjs due "$RUNNER_TEMP/in"
 
   make:
@@ -117,6 +121,11 @@ jobs:
           cat "$RUNNER_TEMP/progress.txt" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$ok" != 0 ]; then echo "::error::The models stopped. The page keeps the last file until it is 36 hours old, then uses Sleeper alone. Run live/job.py by hand to see why."; exit 1; fi
           if [ -f "$RUNNER_TEMP/out/mix.json" ]; then echo "made=true" >> "$GITHUB_OUTPUT"; fi
+
+      # The file leaves this computer only after the check, field by field, that
+      # it holds nothing but what the page reads.
+      - if: steps.models.outputs.made == 'true'
+        run: node site/tools/mix-job.mjs verify "$RUNNER_TEMP/out/mix.json"
 
       - if: steps.models.outputs.made == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

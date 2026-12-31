@@ -70,8 +70,8 @@ node tools/postseason-test.mjs                  # Worker in the NFL postseason: 
 node tools/gridiron-test.mjs                    # Worker's gridiron build trigger (schedule, request, replies); offline. expect: 55 passed, 0 failed
 node tools/gridiron-alerts-test.mjs             # gridiron's alert ledger on web push: who counts, the mark, baseline, outage, /gridiron-alerts; offline. expect: 60 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/gridiron-feed-test.mjs               # gridiron's gamezone.json on the header button (what counts, withheld, stale, other week, refusals); offline. expect: 35 passed, 0 failed
-node tools/mix-test.mjs                         # our projections mixed with Sleeper's: the file, when it is refused, where the page uses it; stubbed; offline. expect: 48 passed, 0 failed
-node tools/mix-job-test.mjs                     # the projections job: when it runs, what it may publish, the workflow's own promises; offline. expect: 32 passed, 0 failed
+node tools/mix-test.mjs                         # our projections mixed with Sleeper's: the file, when it is refused, where the page uses it; stubbed; offline. expect: 58 passed, 0 failed
+node tools/mix-job-test.mjs                     # the projections job: when it runs, what it may publish, the workflow's own promises; offline. expect: 47 passed, 0 failed
 node tools/history-audit.mjs <league_id> ...    # league history vs Sleeper's standings; calls LIVE Sleeper (free). prints counts only. expect: W/L/T N/N exact, 0 no champion, 0 failed
 node tools/worker-live.mjs                      # push Worker; calls LIVE ESPN (free). expect: 0 failed
 node tools/defence-fixtures-gen.mjs --drives    # rebuild the defence fixtures; calls LIVE ESPN+Sleeper (free). expect: wrote tools/defence-fixtures.mjs, 26 games

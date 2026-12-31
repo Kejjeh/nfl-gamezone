@@ -11,7 +11,7 @@ import { state } from './state.js';
 import { timeLimit } from './net.js';
 import { tagsMaxAge } from './freshness.js';
 import { kickoffs } from './freshness-ui.js';
-import { FEED_URL, FIRST_SEASON, describe, mixPickups, mixSide, mixed, readFeed, whyNot } from './mix.js';
+import { FEED_URL, FIRST_SEASON, describe, mixPickups, mixSide, mixSwaps, mixed, readFeed, whyNot } from './mix.js';
 
 const mx = state.mix;
 let inflight = null;
@@ -55,3 +55,4 @@ export function current(scoring) {
 
 export const line = (ctx) => describe(ctx);
 export const pickups = mixPickups;
+export const swaps = mixSwaps;

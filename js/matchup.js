@@ -347,7 +347,7 @@ export function forecast() {
   // on (mix.js). Everything above, the odds included, stays on Sleeper's.
   const mx = canChange ? mix.current(scoring) : null;
   const ours = mx?.on ? mx.side : (side) => side;
-  const ss = canChange ? startSit(ours(mine), theirs, scoring, posFor, gameFor, ours) : null;
+  const ss = canChange ? startSit(mine, theirs, scoring, posFor, gameFor, mx) : null;
   const best = canChange ? bestFor(ours(mine), scoring, posFor, gameFor, ours) : null;
   const traps = canChange ? trapsFor(gameFor) : [];
 
@@ -401,11 +401,14 @@ function benchIds() {
 
 let lastSsWarn = '';
 
-function startSit(mine, theirs, scoring, posFor, gameFor, ours) {
+function startSit(mine, theirs, scoring, posFor, gameFor, mx) {
   const ids = benchIds();
   if (!ids) return { swaps: [], error: 'no roster for this week' };
   const bench = wp.buildSide({ ids, now: 0, scoring, rowFor: projectionRow, posFor, gameFor });
-  const res = wp.startSit({ mine, theirs, slots: state.sleeper.slotLabels, bench: ours(bench).starters });
+  const slots = state.sleeper.slotLabels;
+  const res = mx?.on
+    ? mix.swaps({ mine, mixedMine: mx.side(mine), theirs, slots, mixedBench: mx.side(bench).starters, startSit: wp.startSit })
+    : wp.startSit({ mine, theirs, slots, bench: bench.starters });
   // Fail loud rather than ranking swaps against the wrong slot labels. Logged
   // once per change, not on every render.
   if (res.error && res.error !== lastSsWarn) console.warn('[start/sit] refused:', res.error);
