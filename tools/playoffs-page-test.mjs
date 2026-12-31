@@ -2,7 +2,7 @@
 // card round is week 1 of season type 3. Read as fantasy week 1, the page showed
 // September's matchup as live and kept January's numbers under September's keys.
 //
-//   node tools/playoffs-page-test.mjs        expect: 99 passed, 0 failed
+//   node tools/playoffs-page-test.mjs        expect: 106 passed, 0 failed
 //
 // Offline: the real page boots on a stubbed document, ESPN and Sleeper. Each
 // opening is its own process, because the page keeps its state in its modules.
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const opening = process.argv[2];
 if (!opening) {
   let passed = 0, failed = 0;
-  for (const name of ['live', 'round', 'week17', 'regular', 'noseason', 'preseason', 'turns', 'untyped', 'dated', 'behind', 'newweek']) {
+  for (const name of ['live', 'round', 'week17', 'regular', 'noseason', 'preseason', 'turns', 'untyped', 'dated', 'behind', 'newweek', 'overlap']) {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), name], { encoding: 'utf8', timeout: 60000 });
     const m = /(\d+) passed, (\d+) failed\s*$/.exec(r.stdout || '');
     process.stdout.write((r.stdout || '').replace(/\d+ passed, \d+ failed\s*$/, ''));
@@ -92,7 +92,7 @@ globalThis.localStorage = {
   getItem: (k) => disk.get(k) ?? null, setItem: (k, v) => disk.set(k, String(v)), removeItem: (k) => disk.delete(k),
   key: (i) => [...disk.keys()][i], get length() { return disk.size; },
 };
-const inSeason = ['regular', 'noseason', 'preseason', 'turns', 'newweek'].includes(opening);
+const inSeason = ['regular', 'noseason', 'preseason', 'turns', 'newweek', 'overlap'].includes(opening);
 let NOW = Date.parse(inSeason ? '2027-01-10T19:00:00Z' : '2027-01-16T22:00:00Z');
 Date.now = () => NOW;
 
@@ -107,7 +107,7 @@ const regularBoard = (week, st = 'post') => ({ season: { year: 2026, type: 2 }, 
 const bare = (b) => ({ ...b, season: undefined, events: b.events.map((e) => ({ ...e, season: undefined })) });
 
 let opens = { live: playoffBoard(1), round: playoffBoard(1), week17: playoffBoard(1), regular: regularBoard(16, 'in'),
-  noseason: { ...regularBoard(16, 'in'), season: undefined }, turns: regularBoard(18), newweek: regularBoard(16),
+  noseason: { ...regularBoard(16, 'in'), season: undefined }, turns: regularBoard(18), newweek: regularBoard(16), overlap: regularBoard(18),
   // The board without its season type; without any type; and still saying 2.
   untyped: { ...playoffBoard(1), season: undefined }, dated: bare(playoffBoard(1)), behind: { ...bare(playoffBoard(1)), season: { year: 2026, type: 2 } } }[opening];
 let hold = null, holds = '/scoreboard';            // answers kept waiting, by a word in the address
@@ -292,6 +292,55 @@ if (opening === 'regular' || opening === 'noseason') {
   eq('its result ends the line', [line(), store.get('wpHist:2026:2:16:L:1').at(-1)[1]], [3, 0]);
   await poll(2); await poll(90); await poll(600);
   eq('and nothing is added after that', line(), 3);
+}
+
+if (opening === 'overlap') {
+  // Eight finished games, a bet never looked at, and answers still on their way.
+  const boxscore = await import('../js/boxscore.js');
+  const bets = await import('../js/bets.js');
+  const slate = (week) => ({ ...regularBoard(week), events: Array.from({ length: 8 }, (_, i) => ({ ...regularBoard(week).events[0], id: `w${week}g${i}` })) });
+  opens = slate(18);
+  page.pollers.scoreboard.kick(); await settle();
+  await page.pollers.boxscores.kick(); await settle();
+  state.bets = [{ v: 1, id: 'b', stake: 1, odds: 100, legs: [{ id: 'l', market: 'moneyline', teamAbbr: 'KC' }] }];
+  let free; hold = new Promise((r) => { free = r; }); holds = '/summary?';
+  const slow = boxscore.refresh([...state.games.keys()]);
+  await settle();
+  opens = playoffBoard(1);
+  page.pollers.scoreboard.kick(); await settle();
+  eq('a bet decided before the turn is saved, though the Bets tab was never opened', bets.allStatuses().map((r) => [r.status.state, !!r.bet.settled]), [['won', true]]);
+  hold = null; free(); await slow; await settle();
+  eq('no old box score comes in late, the queued ones included', [...state.boxscores.keys()], ['po1']);
+  eq('alerts are on', state.primed, true);
+
+  // Two turns, the second week's plays still loading when the first are in.
+  const turnTo = async (round) => {
+    let open; hold = new Promise((r) => { open = r; }); holds = `/events/po${round}/`;
+    opens = playoffBoard(round);
+    page.pollers.scoreboard.kick(); await settle();
+    return async () => { open(); await settle(); };
+  };
+  const round2 = await turnTo(2), round3 = await turnTo(3);
+  hold = null;
+  await round2();
+  eq('alerts wait for the newest week', state.primed, false);
+  await round3();
+  eq('and are on when it is in', state.primed, true);
+
+  // ESPN moves on while a pick of the playoffs still waits for its plays.
+  await pick('17');
+  const before = bets.allStatuses().length;
+  let third; hold = new Promise((r) => { third = r; }); holds = '/events/po3/';
+  await pick('playoffs');
+  opens = playoffBoard(4);
+  page.pollers.scoreboard.kick(); await settle();
+  hold = null; third(); await settle(); await settle();
+  eq('only the new round is left', [[...state.games.keys()], shown(), state.primed, bets.allStatuses().length], [['po4'], 'Playoffs', true, before]);
+
+  // Looking at an old week settles nothing by itself.
+  state.bets = [{ v: 1, id: 'c', stake: 1, odds: 100, legs: [{ id: 'l', market: 'moneyline', teamAbbr: 'KC' }] }];
+  await pick('3'); await pick('playoffs');
+  eq('a bet is not settled by a week looked at', !!state.bets[0].settled, false);
 }
 
 if (opening === 'newweek') {

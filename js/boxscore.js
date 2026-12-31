@@ -23,18 +23,18 @@ const SKILL = [
 // that never answers held up every game behind it.
 export async function refresh(eventIds) {
   const queue = [...eventIds];
+  const known = new Set(queue.filter((id) => state.games.has(String(id))));
   const next = async () => {
     const id = queue.shift();
     try {
       // Whether the game was already over when this was asked for. Only then
       // is it the final box score: main.js refetches a finished game until it
       // has one, and a bet settles on nothing else.
-      const game = state.games.get(String(id));
-      const final = game?.state === 'post';
+      const final = state.games.get(String(id))?.state === 'post';
       const box = await espn.fetchSummary(id);
       box.final = final;
       // Not after a change of week: its players would count beside this week's.
-      if (!game || state.games.has(String(id))) state.boxscores.set(String(id), box);
+      if (!known.has(id) || state.games.has(String(id))) state.boxscores.set(String(id), box);
     } catch (err) {
       console.warn('[boxscore] failed', id, err);
     }

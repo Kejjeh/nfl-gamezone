@@ -74,6 +74,7 @@ function redZoneFantasy(g) {
 // board (no week), or the round the address named. null until they are seen.
 let playoffsView = null;
 let boardOf = null;                        // season type and week of the games on screen
+let loads = 0;                             // only the newest week's load turns alerts on again
 
 // Everything keyed by game id. A different week is a different set of games:
 // left in place, two weeks merge into one feed, and a team's old game answers
@@ -103,10 +104,11 @@ async function pollScoreboard() {
   // The live board moved on under an open tab. As on opening the page: what has
   // been played already comes in without alerts.
   const board = `${state.playoffs}:${week}`;
-  const turned = !switching && state.games.size > 0 && week != null && board !== boardOf;
+  const turned = state.games.size > 0 && week != null && board !== boardOf;
   if (week != null) boardOf = board;
   if (turned) {
     state.primed = false;
+    if (!asked.week) bets.allStatuses();   // saves what these games decided, seen on the Bets tab or not
     clearGames();
     sleeper.dropMatchup();                 // last week's lineup has no game on this board
     state.sleeperWeek = shownWeek();
@@ -417,6 +419,7 @@ async function findPlayoffs() {
 // plays would otherwise replay every touchdown in it.
 async function switchTo(view) {
   const were = state.playoffs;
+  const load = ++loads;
   switching = true;
   state.primed = false;
   state.weekOverride = view.week;
@@ -441,8 +444,10 @@ async function switchTo(view) {
   } catch (err) {
     console.error('[week] switch failed', err);
   } finally {
-    bets.resetAlertBaseline();
-    state.primed = true;
+    if (load === loads) {
+      bets.resetAlertBaseline();
+      state.primed = true;
+    }
     switching = false;
     renderWeekNav();
     // The table's week scope follows the dashboard, so it has to re-render
@@ -1114,13 +1119,14 @@ function wireKeys() {
 
 // Ingest what has already been played with alerts suppressed, then go live.
 async function loadBacklog() {
+  const load = ++loads;
   const plays = pollPlays().then(() => feed.rebuild());
   await Promise.race([plays, sleep(5000)]);
   // Prime the bet baseline from the first box-score pull, so a leg that was
   // already at 26 yards when the page opened does not announce itself as a
   // 26-yard gain.
   await Promise.allSettled([plays, pollBoxscores()]);
-  if (!switching) {                         // else switchTo() does this when it is done
+  if (load === loads) {                     // else a newer week's load does this
     bets.resetAlertBaseline();
     state.primed = true;
   }
