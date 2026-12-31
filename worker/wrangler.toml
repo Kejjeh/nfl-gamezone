@@ -72,6 +72,12 @@ GRIDIRON_ALERTS = "Kejjeh/gridiron"
 #
 # Define it in both places and wrangler will warn that one shadows the other.
 
+# SIGNUP_CODE is a secret too: the code a new device types once to sign up for
+# alerts. At least 12 characters; without it no new device can sign up, and
+# devices already signed up keep working (README, "Who can sign up").
+#
+#   npx wrangler secret put SIGNUP_CODE
+
 # Subscriptions, their bets, and the last stat values seen.
 # Create with:  npx wrangler kv namespace create GZ
 [[kv_namespaces]]

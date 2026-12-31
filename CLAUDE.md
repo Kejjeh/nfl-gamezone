@@ -65,6 +65,7 @@ node tools/adds-test.mjs                        # adds and drops over every week
 node tools/adds-ui-test.mjs                     # which weeks and opponents that view compares (week under way, looked back at, no odds); stubbed; offline. expect: 53 passed, 0 failed
 node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors, playoff-week grid; offline. expect: 36 passed, 0 failed
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
+node tools/signup-test.mjs                      # who may sign a device up for alerts: the code, known devices, /health, and the page's switch; stubbed; offline. expect: 38 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed
 node tools/postseason-test.mjs                  # Worker in the NFL postseason: no reminder, swing or calendar off fantasy week 1; stubbed; offline. expect: 11 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/gridiron-test.mjs                    # Worker's gridiron build trigger (schedule, request, replies); offline. expect: 55 passed, 0 failed

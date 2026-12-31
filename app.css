@@ -2342,7 +2342,7 @@ button.cm-row.is-on .cm-slot { color: var(--fg); }
 /* Safari zooms the whole page when an input smaller than 16px takes focus,
    and never zooms back out. Every input in the app needs the floor. */
 @media (max-width: 700px), (max-height: 500px) and (max-width: 900px) {
-  #su-name, .pl-search, .pl-min input, #wk-select { font-size: 16px; }
+  #su-name, #push-code, .pl-search, .pl-min input, #wk-select { font-size: 16px; }
 
   /* The bar stacks, and the chip groups scroll sideways rather than wrapping
      into four rows that leave no room for the table itself. */

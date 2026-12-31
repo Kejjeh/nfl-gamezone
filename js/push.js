@@ -60,6 +60,7 @@ export async function status() {
     installed: installed(),
     permission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
     subscribed: !!sub,
+    hasCode: !!savedCode(),
     // iOS refuses push outright unless the app was added to the Home Screen,
     // which is the single most confusing part of this for anyone setting it up.
     needsInstall: isIOS() && !installed(),
@@ -85,7 +86,15 @@ async function current() {
 
 /* ----------------------------------------------------------- subscribe */
 
-export async function enable() {
+// A new device needs the sender's sign-up code (worker/README.md). It is kept
+// on this device, so switching alerts off and on again does not ask twice.
+const CODE_KEY = 'gz.signupCode';
+const savedCode = () => { try { return localStorage.getItem(CODE_KEY) || ''; } catch (e) { return ''; } };
+const saveCode = (c) => {
+  try { if (c) localStorage.setItem(CODE_KEY, c); else localStorage.removeItem(CODE_KEY); } catch (e) { /* private mode */ }
+};
+
+export async function enable(code = '') {
   await loadConfig();
   if (!configured()) throw new Error('Push is not set up yet - see worker/README.md.');
   if (typeof Notification === 'undefined') throw new Error('This browser has no notifications.');
@@ -100,15 +109,28 @@ export async function enable() {
   if (!reg) throw new Error('Service worker would not register.');
   await navigator.serviceWorker.ready;
 
+  const had = await current();
   const sub = await reg.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(config.vapidPublicKey),
   });
 
-  await post('/subscribe', {
-    subscription: sub.toJSON(), bets: state.bets, matchup: matchupRef(), recap: !!state.settings.recapPush,
-    gridironAlerts: !!state.settings.gridironPush,
-  });
+  const typed = String(code || '').trim() || savedCode();
+  try {
+    await post('/subscribe', {
+      subscription: sub.toJSON(), bets: state.bets, matchup: matchupRef(), recap: !!state.settings.recapPush,
+      gridironAlerts: !!state.settings.gridironPush, code: typed,
+    });
+  } catch (err) {
+    // The sender does not know this device, so the switch must not read On.
+    if (!had) await sub.unsubscribe().catch(() => {});
+    if (/returned 403/.test(String(err?.message))) {
+      saveCode('');
+      throw new Error(typed ? 'That sign-up code is not right.' : 'New devices need the sign-up code.');
+    }
+    throw err;
+  }
+  if (typed) saveCode(typed);
   sentMatchup = JSON.stringify(matchupRef());
   return sub;
 }

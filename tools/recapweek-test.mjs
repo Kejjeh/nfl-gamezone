@@ -97,6 +97,7 @@ const secrets = {
   VAPID_PUBLIC_KEY: b64url(await crypto.subtle.exportKey('raw', pair.publicKey)),
   VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
   VAPID_SUBJECT: 'mailto:test@example.com',
+  SIGNUP_CODE: 'a-test-sign-up-code',
 };
 const LEAGUE = '123456789012345678';
 let booked = 13;
@@ -133,7 +134,7 @@ const WED = at('2026-12-09T14:00:00Z');
   const KV = makeKV();
   const env = { GZ: KV, ...secrets };
   const ENDPOINT = 'https://fake.push.test/recap-1';
-  await post(env, '/subscribe', { subscription: { endpoint: ENDPOINT, keys: {} }, bets: [],
+  await post(env, '/subscribe', { code: 'a-test-sign-up-code', subscription: { endpoint: ENDPOINT, keys: {} }, bets: [],
     matchup: { leagueId: LEAGUE, rosterId: 1 } });
   check('subscribe: recap is off by default', only(KV).recap?.on === false);
 

@@ -333,7 +333,7 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   const env = {
     VAPID_PUBLIC_KEY: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'),
     VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
-    VAPID_SUBJECT: 'mailto:test@example.com',
+    VAPID_SUBJECT: 'mailto:test@example.com', SIGNUP_CODE: 'a-test-sign-up-code',
     GZ: { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => m.delete(k),
       list: async ({ prefix = '' } = {}) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }) },
   };
@@ -348,7 +348,7 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   };
   const bet = { id: 'b1', stake: 10, odds: 100, legs: [{ id: 'l1', market: 'rec_yds', line: 49.5, side: 'under', athleteId: '77', team: 'KC', playerName: 'Test Receiver' }] };
   await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
-    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/1' }, bets: [bet] }) }), env);
+    body: JSON.stringify({ code: 'a-test-sign-up-code', subscription: { endpoint: 'https://fake.push.test/1' }, bets: [bet] }) }), env);
   const at = Date.parse('2026-12-20T21:07:00Z');
   const first = await tick(env, at);
   await tick(env, at + 60000);
@@ -405,7 +405,7 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   const env = {
     VAPID_PUBLIC_KEY: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'),
     VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
-    VAPID_SUBJECT: 'mailto:test@example.com',
+    VAPID_SUBJECT: 'mailto:test@example.com', SIGNUP_CODE: 'a-test-sign-up-code',
     GZ: { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => m.delete(k),
       list: async ({ prefix = '' } = {}) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }) },
   };
@@ -424,7 +424,7 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   };
   const bet = { id: 'b1', stake: 10, odds: 100, legs: [{ id: 'l1', market: 'rec_yds', line: 49.5, athleteId: '77', team: 'KC', playerName: 'Test Receiver' }] };
   await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
-    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/1' }, bets: [bet] }) }), env);
+    body: JSON.stringify({ code: 'a-test-sign-up-code', subscription: { endpoint: 'https://fake.push.test/1' }, bets: [bet] }) }), env);
   const at = Date.parse('2026-12-20T21:07:00Z');
   await tick(env, at);
   now = FINAL; yds = 55;
@@ -435,9 +435,9 @@ check('stopped after kickoff: he is locked, as he was', [advice().hole, advice()
   // The page may already have seen the stop before the replay was announced.
   const tied = { ...bet, legs: [{ ...bet.legs[0], eventId: 'off' }] };
   await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
-    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/2' }, bets: [tied] }) }), env);
+    body: JSON.stringify({ code: 'a-test-sign-up-code', subscription: { endpoint: 'https://fake.push.test/2' }, bets: [tied] }) }), env);
   await worker.fetch(new Request('https://w/subscribe', { method: 'POST',
-    body: JSON.stringify({ subscription: { endpoint: 'https://fake.push.test/3' }, bets: [bet] }) }), env);
+    body: JSON.stringify({ code: 'a-test-sign-up-code', subscription: { endpoint: 'https://fake.push.test/3' }, bets: [bet] }) }), env);
   now = LIVE; yds = 40;
   await tick(env, at + 180000);
   now = FINAL; yds = 55;

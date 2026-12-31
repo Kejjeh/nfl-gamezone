@@ -34,6 +34,7 @@ const secrets = {
   VAPID_PUBLIC_KEY: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'),
   VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)),
   VAPID_SUBJECT: 'mailto:test@example.com',
+  SIGNUP_CODE: 'a-test-sign-up-code',
 };
 const LEAGUE = '123456789012345678';
 const ENDPOINT = 'https://fake.push.test/1';
@@ -81,7 +82,7 @@ async function run({ type, week, live = false }) {
   };
   const post = async (path, body) => (await worker.fetch(new Request(`https://w${path}`,
     { method: 'POST', body: JSON.stringify(body) }), env)).json();
-  await post('/subscribe', { subscription: { endpoint: ENDPOINT }, bets: [], matchup: { leagueId: LEAGUE, rosterId: 1 } });
+  await post('/subscribe', { code: 'a-test-sign-up-code', subscription: { endpoint: ENDPOINT }, bets: [], matchup: { leagueId: LEAGUE, rosterId: 1 } });
   ops.get = 0; ops.put = 0;
   const out = await tick(env, AT);
   const cost = { ...ops };

@@ -198,7 +198,7 @@ if (target) {
 
   const env = {
     GZ: KV, VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY,
-    VAPID_SUBJECT: 'mailto:test@example.com', ALLOWED_ORIGIN: '*',
+    VAPID_SUBJECT: 'mailto:test@example.com', ALLOWED_ORIGIN: '*', SIGNUP_CODE: 'a-test-sign-up-code',
   };
   const endpoint = 'https://fake.push.test/sub-1';
   const bet = {
@@ -213,7 +213,7 @@ if (target) {
   // subscribe
   const res = await worker.fetch(new Request('https://w/subscribe', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ subscription: { endpoint, keys: { p256dh: 'x', auth: 'y' } }, bets: [bet] }),
+    body: JSON.stringify({ code: 'a-test-sign-up-code', subscription: { endpoint, keys: { p256dh: 'x', auth: 'y' } }, bets: [bet] }),
   }), env);
   check('subscribe accepted', res.status, 200);
   ok('subscription stored', subCount(KV) === 1, `${subCount(KV)} subscriptions`);
@@ -320,11 +320,11 @@ if (target) {
   const body = await health.json();
   check('health reports unconfigured when no key is set', body.configured, false);
   check('health names every missing secret', body.missing,
-    ['VAPID_PRIVATE_JWK', 'VAPID_PUBLIC_KEY', 'VAPID_SUBJECT']);
+    ['VAPID_PRIVATE_JWK', 'VAPID_PUBLIC_KEY', 'VAPID_SUBJECT', 'SIGNUP_CODE (12 characters or more)']);
 
   const healthy = await worker.fetch(new Request('https://w/health'), {
     GZ: makeKV(), VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY,
-    VAPID_SUBJECT: 'mailto:test@example.com',
+    VAPID_SUBJECT: 'mailto:test@example.com', SIGNUP_CODE: 'a-test-sign-up-code',
   });
   const hb = await healthy.json();
   check('health is clean once everything is set', [hb.configured, hb.missing], [true, []]);
@@ -346,7 +346,7 @@ if (target) {
   const prevFetch = globalThis.fetch;
   const ENDPOINT = 'https://fake.push.test/kv-budget-1';
   const ENDPOINT2 = 'https://fake.push.test/kv-budget-2';
-  const secrets = { VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY, VAPID_SUBJECT: 'https://example.test/' };
+  const secrets = { VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY, VAPID_SUBJECT: 'https://example.test/', SIGNUP_CODE: 'a-test-sign-up-code' };
 
   const scoreboard = (state) => ({
     events: [{
@@ -423,7 +423,7 @@ if (target) {
     const KV = makeKV();
     const env = { GZ: KV, ...secrets };
     stub('in');
-    await post(env, '/subscribe', {
+    await post(env, '/subscribe', { code: 'a-test-sign-up-code',
       subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } },
       bets: [{ id: 'b1', book: 'test', stake: 10, odds: -110, legs: [
         { id: 'l1', market: 'rec_yds', line: 50, athleteId: '999999',
@@ -443,7 +443,7 @@ if (target) {
     const env = { GZ: KV, ...secrets };
     stub('in');
     for (const e of [ENDPOINT, ENDPOINT2]) {
-      await post(env, '/subscribe', { subscription: { endpoint: e, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
+      await post(env, '/subscribe', { code: 'a-test-sign-up-code', subscription: { endpoint: e, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
     }
     check('both devices are in one record', subCount(KV), 2);
     KV.reset();
@@ -635,7 +635,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
 // baseline, swing the score, and count pushes and KV operations.
 {
   const prevFetch = globalThis.fetch;
-  const secrets = { VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY, VAPID_SUBJECT: 'mailto:test@example.com' };
+  const secrets = { VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY, VAPID_SUBJECT: 'mailto:test@example.com', SIGNUP_CODE: 'a-test-sign-up-code' };
   const LEAGUE = '123456789012345678';
   const ENDPOINT = 'https://fake.push.test/swing-1';
   const pushes = [];
@@ -692,7 +692,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
   }), e);
   const pending = async () => (await post('/pending', { endpoint: ENDPOINT })).json();
 
-  await post('/subscribe', { subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
+  await post('/subscribe', { code: 'a-test-sign-up-code', subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
   check('matchup: unknown device is refused', (await post('/matchup', {
     endpoint: 'https://stranger.example/x', matchup: { leagueId: LEAGUE, rosterId: 1 } })).status, 404);
   check('matchup: a malformed league id is refused', (await post('/matchup', {
@@ -755,7 +755,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
     const KV2 = makeKV();
     const env2 = { GZ: KV2, ...secrets };
     world.mine = 10; world.period = 1; world.clock = '13:00';
-    await post('/subscribe', {
+    await post('/subscribe', { code: 'a-test-sign-up-code',
       subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } }, bets: [],
       matchup: { leagueId: LEAGUE, rosterId: 1 },
     }, env2);
@@ -894,7 +894,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
 // nothing and shows up on /health.
 {
   const prevFetch = globalThis.fetch;
-  const secrets = { VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY, VAPID_SUBJECT: 'mailto:test@example.com' };
+  const secrets = { VAPID_PRIVATE_JWK, VAPID_PUBLIC_KEY, VAPID_SUBJECT: 'mailto:test@example.com', SIGNUP_CODE: 'a-test-sign-up-code' };
   const LEAGUE = '223456789012345678';
   const ENDPOINT = 'https://fake.push.test/lock-1';
   const pushes = [];
@@ -990,7 +990,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
   }), env);
   const health = async (env) => (await (await worker.fetch(new Request('https://w/health'), env)).json()).lock;
   const subscribe = async (env) => {
-    await post(env, '/subscribe', { subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
+    await post(env, '/subscribe', { code: 'a-test-sign-up-code', subscription: { endpoint: ENDPOINT, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
     await post(env, '/matchup', { endpoint: ENDPOINT, matchup: { leagueId: LEAGUE, rosterId: 1 } });
   };
 
@@ -1167,7 +1167,7 @@ const swingGames = (state = 'in', period = 3, clock = '7:30') => ([
       const envd = { GZ: KVd, ...secrets };
       await subscribe(envd);
       const E2 = 'https://fake.push.test/lock-2';
-      await post(envd, '/subscribe', { subscription: { endpoint: E2, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
+      await post(envd, '/subscribe', { code: 'a-test-sign-up-code', subscription: { endpoint: E2, keys: { p256dh: 'x', auth: 'y' } }, bets: [] });
       await post(envd, '/matchup', { endpoint: E2, matchup: { leagueId: LEAGUE, rosterId: 1 } });
       pushes.length = 0;
       const d0 = { ...calls };
