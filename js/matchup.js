@@ -6,6 +6,7 @@
 // they classify each starter's GAME, which is what tells you whether a lead is
 // safe.
 import { state } from './state.js';
+import { horizon } from './ros.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
 import * as wp from './winprob.js';
@@ -75,6 +76,13 @@ export function render() {
   if (s.error) {
     bail(`<div class="mu-empty">Sleeper: ${escapeHtml(s.error)}
       <button id="mu-connect">Retry</button></div>`);
+    return;
+  }
+  if (s.leagueId && state.playoffs) {
+    const h = horizon(s.league, 1);
+    bail(`<div class="mu-empty">${escapeHtml(s.league?.name || 'League')}
+      &mdash; Fantasy season over
+      ${h.ok ? `<button id="mu-last" data-week="${h.champ}">See week ${h.champ}</button>` : ''}</div>`);
     return;
   }
   if (s.connecting || (s.leagueId && !s.matchupsKey)) {
@@ -159,6 +167,7 @@ export function renderIfAged() {
 // would look like information. Nothing is fetched and nothing is recomputed.
 const HIST_MAX = 400;          // a full Sunday at one point a minute
 const HIST_MIN_GAP = 60e3;     // ...unless the chance moves a whole point
+const HIST_END_GAP = 3600e3;   // how long after a live reading the result still ends the line
 const HIST_TTL = 10 * 24 * 3600 * 1000;
 
 function histKey() {
@@ -184,6 +193,9 @@ function recordWin(fc) {
   if (!Number.isFinite(p)) return;
   const now = Date.now();
   const last = pts[pts.length - 1];
+  // A finished week gets one more point, its result, and only while the line is
+  // being drawn. Looking back at it later must not push the real day out.
+  if (fc.phase === 'settled' && !(last && last[1] !== p && now - last[0] < HIST_END_GAP)) return;
   if (last && now - last[0] < HIST_MIN_GAP && Math.abs(last[1] - p) < 0.01) return;
   pts.push([now, p]);
   if (pts.length > HIST_MAX) pts.splice(0, pts.length - HIST_MAX);

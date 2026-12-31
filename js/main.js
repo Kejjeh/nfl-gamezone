@@ -1,6 +1,6 @@
 // Boot and wiring.
 import { INTERVALS } from './config.js';
-import { state, emit, subscribe } from './state.js';
+import { state, emit, subscribe, shownWeek } from './state.js';
 import * as store from './store.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
@@ -70,13 +70,49 @@ function redZoneFantasy(g) {
   return { line: redZoneLine(r), mine: r.mine.length > 0 };
 }
 
-async function pollScoreboard() {
-  const { games, week } = await espn.fetchScoreboard({
-    week: state.weekOverride,
-    seasonType: state.seasonType,
-  });
+// The playoffs as last seen, as { week, seasonType } to ask ESPN for: the live
+// board (no week), or the round the address named. null until they are seen.
+let playoffsView = null;
+let boardOf = null;                        // season type and week of the games on screen
+let loads = 0;                             // only the newest week's load turns alerts on again
 
-  if (week) state.week = week;
+// Everything keyed by game id. A different week is a different set of games:
+// left in place, two weeks merge into one feed, and a team's old game answers
+// for its new one (a bet on a team is settled by the first game found).
+function clearGames() {
+  for (const m of [state.games, state.plays, state.playsMeta, state.boxscores,
+    state.playerStats, state.winProb, state.drives, state.redZone]) m.clear();
+  fullyLoaded.clear();
+  state.filters.gameId = null;
+  feed.clearAway();
+}
+
+async function pollScoreboard() {
+  const asked = { week: state.weekOverride, seasonType: state.seasonType };
+  const { games, week, seasonType } = await espn.fetchScoreboard(asked);
+  // Another week was picked while this one was on its way.
+  if (asked.week !== state.weekOverride || asked.seasonType !== state.seasonType) return;
+
+  const were = state.playoffs;
+  if (seasonType) state.playoffs = seasonType > 2;     // not said: as it was
+  if (state.playoffs) {
+    playoffsView = asked;
+    state.week = state.sleeperWeek = null;
+    if (!were) pollMatchups();             // before the alerts below read a lineup
+  } else if (week) state.week = week;
+
+  // The live board moved on under an open tab. As on opening the page: what has
+  // been played already comes in without alerts.
+  const board = `${state.playoffs}:${week}`;
+  const turned = state.games.size > 0 && week != null && board !== boardOf;
+  if (week != null) boardOf = board;
+  if (turned) {
+    state.primed = false;
+    if (!asked.week) bets.allStatuses();   // saves what these games decided, seen on the Bets tab or not
+    clearGames();
+    sleeper.dropMatchup();                 // last week's lineup has no game on this board
+    state.sleeperWeek = shownWeek();
+  }
 
   for (const g of games) {
     state.games.set(g.id, g);
@@ -98,6 +134,12 @@ async function pollScoreboard() {
   renderStatus();
   renderWeekNav();
   players.onSlate();                        // a kickoff ends some adds and drops
+  if (turned) {
+    matchup.render();
+    panel.render();
+    pollMatchups();
+    loadBacklog();
+  }
 }
 
 // Which games to pull plays for. Normally just the live ones. When a week is
@@ -152,6 +194,14 @@ async function pollPlays() {
 
 async function pollMatchups() {
   if (!state.sleeper.leagueId) return;
+  if (state.playoffs) {
+    const had = sleeper.dropMatchup();
+    matchup.render();
+    rail.render();
+    panel.render();
+    if (had && state.bridge.ready) feed.rebuild();
+    return;
+  }
   const week = state.sleeperWeek || state.week;
   // Projections for the win probability. Refetched every ten minutes, or two
   // near a kickoff (projections.js). A failure never takes the matchup totals
@@ -272,6 +322,7 @@ setInterval(matchup.renderIfAged, 15000);
 function refreshNow() {
   if (document.hidden || switching) return;
   pollers.scoreboard.kick();
+  findPlayoffs();
   if (!state.sleeper.leagueId) return;
   pollers.matchups.kick();
   pollers.league.kick();
@@ -298,60 +349,88 @@ function setView(view) {
 const WEEK_MIN = 1;
 const WEEK_MAX = 18;
 
-const shownWeek = () => state.weekOverride || state.week || null;
-
 // A week switch tears down and refetches everything, so the arrows are dead
 // until it lands. Two overlapping switches would interleave two weeks' plays.
 let switching = false;
 
 function renderWeekNav() {
   const w = shownWeek();
-  const live = state.week || null;
+  const live = playoffsView ? null : state.week || null;
   const sel = $('#wk-select');
   if (sel) {
     // Rebuilt only when the selected or live week changes, so an open list is
     // not swapped out from under the pointer by an unrelated re-render.
-    const key = `${w}|${live}`;
+    const key = `${w}|${live}|${!!playoffsView}`;
     if (sel.dataset.key !== key) {
       sel.dataset.key = key;
       const opts = [];
-      if (!w) opts.push('<option value="" selected>\u00a0</option>');
+      if (playoffsView) opts.push(`<option value="playoffs"${w ? '' : ' selected'}>Playoffs</option>`);
+      else if (!w) opts.push('<option value="" selected>\u00a0</option>');
       for (let i = WEEK_MIN; i <= WEEK_MAX; i++) {
         const now = i === live ? ' \u00b7 now' : '';
         opts.push(`<option value="${i}"${i === w ? ' selected' : ''}>Wk ${i}${now}</option>`);
       }
       sel.innerHTML = opts.join('');
+      gridironFeed.paint();                // its count goes by the week shown
     }
-    sel.disabled = !w || switching;
+    sel.disabled = !(w || state.playoffs) || switching;
   }
 
   const prev = $('#wk-prev');
   const next = $('#wk-next');
-  if (prev) prev.disabled = !w || w <= WEEK_MIN || switching;
-  if (next) next.disabled = !w || w >= WEEK_MAX || switching;
+  if (prev) prev.disabled = !(state.playoffs || w > WEEK_MIN) || switching;
+  if (next) next.disabled = !w || (w >= WEEK_MAX && !playoffsView) || switching;
 }
 
-// Moving the dashboard to another week. Everything keyed by game id has to go:
-// a different week is a different set of games, and leaving the old plays in
-// place would merge two weeks into one feed. Alerts stay suppressed across the
+// The playoffs come after week 18, for the arrows and the keyboard.
+function step(d) {
+  const w = shownWeek();
+  if (state.playoffs) return d < 0 ? goToWeek(WEEK_MAX) : undefined;
+  return d > 0 && w === WEEK_MAX && playoffsView ? goToPlayoffs() : goToWeek((w || 1) + d);
+}
+
+function goToWeek(week) {
+  const w = Math.min(WEEK_MAX, Math.max(WEEK_MIN, week));
+  if (switching || w === shownWeek()) return undefined;
+  // The list holds the regular season's weeks, also when a playoff round is up.
+  return switchTo({ week: w, seasonType: state.seasonType === 3 ? 2 : state.seasonType });
+}
+
+function goToPlayoffs() {
+  if (switching || state.playoffs || !playoffsView) return undefined;
+  return switchTo(playoffsView);
+}
+
+// A page opened on a week in its address cannot tell that the playoffs are on,
+// and would have no way to them. Asked at opening and on coming back to the page.
+async function findPlayoffs() {
+  if (!state.weekOverride || playoffsView) return;
+  try {
+    const { seasonType } = await espn.fetchScoreboard();
+    if (seasonType > 2) playoffsView ||= { week: null, seasonType: 2 };
+    renderWeekNav();
+  } catch (err) {
+    console.warn('[week] could not see whether the playoffs are on', err);
+  }
+}
+
+// Moving the dashboard to another week. Alerts stay suppressed across the
 // reload for the same reason they are at boot - ingesting a week of finished
 // plays would otherwise replay every touchdown in it.
-async function goToWeek(week) {
-  const w = Math.min(WEEK_MAX, Math.max(WEEK_MIN, week));
-  if (switching || w === shownWeek()) return;
-
+async function switchTo(view) {
+  const were = state.playoffs;
+  const load = ++loads;
   switching = true;
   state.primed = false;
-  state.weekOverride = w;
-  state.sleeperWeek = w;
+  state.weekOverride = view.week;
+  state.seasonType = view.seasonType;
+  state.playoffs = view === playoffsView;
+  state.sleeperWeek = shownWeek();
+  if (state.playoffs) { state.week = null; pollMatchups(); }
+  else if (were) matchup.render();         // "Loading", not "season over", meanwhile
   renderWeekNav();
 
-  for (const m of [state.games, state.plays, state.playsMeta, state.boxscores,
-    state.playerStats, state.winProb, state.drives, state.redZone]) m.clear();
-  fullyLoaded.clear();
-  state.filters.gameId = null;
-  feed.clearAway();
-
+  clearGames();
   feed.showSkeleton();
   rail.render();
   panel.render();
@@ -365,8 +444,10 @@ async function goToWeek(week) {
   } catch (err) {
     console.error('[week] switch failed', err);
   } finally {
-    bets.resetAlertBaseline();
-    state.primed = true;
+    if (load === loads) {
+      bets.resetAlertBaseline();
+      state.primed = true;
+    }
     switching = false;
     renderWeekNav();
     // The table's week scope follows the dashboard, so it has to re-render
@@ -375,7 +456,10 @@ async function goToWeek(week) {
   }
 
   const url = new URL(location.href);
-  url.searchParams.set('week', String(w));
+  const { week, seasonType } = view;
+  for (const [k, v] of [['week', week], ['seasontype', seasonType === 2 ? null : seasonType]]) {
+    if (v) url.searchParams.set(k, String(v)); else url.searchParams.delete(k);
+  }
   history.replaceState(null, '', url);
 }
 
@@ -383,11 +467,16 @@ function wireViews() {
   $('#btn-view')?.addEventListener('click', () => {
     setView(state.view === 'players' ? 'feed' : 'players');
   });
-  $('#wk-prev')?.addEventListener('click', () => goToWeek((shownWeek() || 1) - 1));
-  $('#wk-next')?.addEventListener('click', () => goToWeek((shownWeek() || 1) + 1));
+  $('#wk-prev')?.addEventListener('click', () => step(-1));
+  $('#wk-next')?.addEventListener('click', () => step(1));
   $('#wk-select')?.addEventListener('change', (e) => {
+    if (e.target.value === 'playoffs') { goToPlayoffs(); return; }
     const w = Number(e.target.value);
     if (w) goToWeek(w);
+  });
+  // "See week 17" in the header, once the fantasy season is over.
+  document.addEventListener('click', (e) => {
+    if (e.target.id === 'mu-last') goToWeek(Number(e.target.dataset.week));
   });
 }
 
@@ -583,7 +672,7 @@ function renderSleeperInfo() {
   if (!el) return;
   const s = state.sleeper;
   el.textContent = s.leagueId
-    ? `${s.username} — ${s.league?.name}\nroster ${s.myRosterId} · week ${state.sleeperWeek || state.week}`
+    ? `${s.username} — ${s.league?.name}\nroster ${s.myRosterId} · ${state.playoffs ? 'season over' : `week ${state.sleeperWeek || state.week}`}`
     : 'not connected';
 }
 
@@ -1001,8 +1090,8 @@ function wireKeys() {
     if (document.querySelector('.overlay:not([hidden])')) return;
 
     // Week navigation and the view toggle work from either view.
-    if (e.key === '[') { goToWeek((shownWeek() || 1) - 1); e.preventDefault(); return; }
-    if (e.key === ']') { goToWeek((shownWeek() || 1) + 1); e.preventDefault(); return; }
+    if (e.key === '[') { step(-1); e.preventDefault(); return; }
+    if (e.key === ']') { step(1); e.preventDefault(); return; }
     if (e.key === 't') {
       setView(state.view === 'players' ? 'feed' : 'players');
       e.preventDefault();
@@ -1030,13 +1119,14 @@ function wireKeys() {
 
 // Ingest what has already been played with alerts suppressed, then go live.
 async function loadBacklog() {
+  const load = ++loads;
   const plays = pollPlays().then(() => feed.rebuild());
   await Promise.race([plays, sleep(5000)]);
   // Prime the bet baseline from the first box-score pull, so a leg that was
   // already at 26 yards when the page opened does not announce itself as a
   // 26-yard gain.
   await Promise.allSettled([plays, pollBoxscores()]);
-  if (!switching) {                         // else goToWeek() does this when it is done
+  if (load === loads) {                     // else a newer week's load does this
     bets.resetAlertBaseline();
     state.primed = true;
   }
@@ -1094,6 +1184,7 @@ async function boot() {
   // phone line with ten games on, 34 with one game that did not answer.
   pollers.scoreboard.start();
   feedIn = firstBoard.then(loadBacklog);
+  firstBoard.then(findPlayoffs);
   initSleeper();
   // The bridge only badges plays, and on a first visit it is a big download.
   Promise.race([feedIn, firstBoard.then(() => sleep(10000))]).then(initBridge);

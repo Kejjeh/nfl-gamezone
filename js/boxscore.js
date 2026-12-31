@@ -23,6 +23,7 @@ const SKILL = [
 // that never answers held up every game behind it.
 export async function refresh(eventIds) {
   const queue = [...eventIds];
+  const known = new Set(queue.filter((id) => state.games.has(String(id))));
   const next = async () => {
     const id = queue.shift();
     try {
@@ -32,7 +33,8 @@ export async function refresh(eventIds) {
       const final = state.games.get(String(id))?.state === 'post';
       const box = await espn.fetchSummary(id);
       box.final = final;
-      state.boxscores.set(String(id), box);
+      // Not after a change of week: its players would count beside this week's.
+      if (!known.has(id) || state.games.has(String(id))) state.boxscores.set(String(id), box);
     } catch (err) {
       console.warn('[boxscore] failed', id, err);
     }

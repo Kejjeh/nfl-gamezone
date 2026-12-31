@@ -72,7 +72,25 @@ export async function fetchScoreboard({ week, seasonType = 2 } = {}) {
 
   const games = (d.events || []).map(normalizeGame).filter(Boolean);
   linkReplays(games);
-  return { games, week: d.week?.number ?? week ?? null };
+  return {
+    games, week: d.week?.number ?? week ?? null,
+    seasonType: seasonTypeOf(d, !week) || (week ? seasonType : null),
+  };
+}
+
+// The type goes with the number: ESPN counts the playoffs (3) from week 1 again.
+// The board says it once and each game says it too, so one of them missing or
+// behind does not turn a playoff round into September. On the live board, weeks
+// 1 to 5 in January or February are playoff rounds, whatever the type says.
+// 0: not known.
+export function seasonTypeOf(d, live, now = Date.now()) {
+  const events = d.events || [];
+  const types = [d.season?.type, ...events.map((e) => e.season?.type)].map(Number).filter((t) => t > 0);
+  const type = Math.max(0, ...types);
+  if (type > 2 || !live) return type;
+  const days = events.map((e) => Date.parse(e.date)).filter(Number.isFinite);
+  const winter = (days.length ? days : [now]).every((t) => new Date(t).getUTCMonth() < 2);
+  return winter && d.week?.number <= 5 ? 3 : type;
 }
 
 function normalizeGame(e) {
