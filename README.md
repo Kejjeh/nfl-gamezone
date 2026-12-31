@@ -2404,6 +2404,19 @@ game live reads nothing, so the last game of a slate gets its final read on
 the next live tick. `tools/bets-final-test.mjs` pins all of this, on the page's
 code and the Worker's.
 
+**Nor is a box score that arrived without its player stats.** ESPN's summary for
+a finished game sometimes comes back with the player groups named "xfl", "nfl",
+"college-football", "ufl" and "ufl", all empty, in place of "passing",
+"rushing" and the rest, while its scores, team lines and plays are right. It
+passed for a whole one: a leg read 0, froze as lost on the page and was pushed
+as "busted" by the Worker, and a defence showed no interceptions. The daily
+check found it on 2026-12-30, as Seattle's 2 interceptions of Week 13 missing on
+one read and Chicago's 3 on the next, 85 seconds later. Asked for by hand, all
+240 finished games were whole on 522 reads, and then 3 of 268 were not, each a
+different game. So `requireBox()` refuses it: the page asks again, up to three
+times 1.5 seconds apart, then keeps the numbers it had until the next poll; the
+Worker leaves the game for the next minute.
+
 Adding a bet mid-game never announces the yards that player already had — the
 baseline is taken when the bet appears, not from zero.
 

@@ -52,10 +52,26 @@ function linkReplays(games) {
   }
 }
 
-// A summary can arrive before the replay's box does. Both pollers retry a
-// failed read, but a successful final read with no player line counts as 0.
-function requireReplayBox(game, summary) {
+// Now and then ESPN answers for a finished game with the player groups cut by
+// league ("xfl", "nfl", "college-football", "ufl", "ufl"), all empty, where
+// "passing", "rushing" and the rest belong. The team lines, scores and plays
+// are right, so only the player numbers vanish, and the next read is normally
+// whole. Seen on 3 of 268 reads on 2026-12-31. No groups at all is a game that
+// has none yet, not this.
+const PLAYER_GROUPS = new Set(['passing', 'rushing', 'receiving', 'fumbles', 'defensive',
+  'interceptions', 'kickReturns', 'puntReturns', 'kicking', 'punting']);
+function lostPlayerStats(summary) {
+  const players = summary?.boxscore?.players;
+  return (Array.isArray(players) ? players : []).some((p) => Array.isArray(p?.statistics)
+    && p.statistics.length > 0 && !p.statistics.some((g) => PLAYER_GROUPS.has(g?.name)));
+}
+
+// Throws on a summary that must not be read as a box score: both pollers retry
+// a failed read, but in a successful final one a missing player line counts as
+// 0. A summary can also arrive before the replay's box does.
+function requireBox(game, summary) {
   if (game?.replayOf && !summary?.boxscore?.players?.length) throw new Error('missing replay box score');
+  if (lostPlayerStats(summary)) throw new Error('box score without player stats');
 }
 
 /* ------------------------------------------------------------------ atoms */
@@ -1018,7 +1034,7 @@ function parseLeg(line, ctx) {
 const oddsFrom = (m) => (m ? Number(m[1] ?? m[0]) || 0 : 0);
 
 // The namespace core was imported as.
-const core = { offStatus, linkReplays, requireReplayBox, MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, pinCalledOff, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
+const core = { offStatus, linkReplays, lostPlayerStats, requireBox, MARKETS, GAME_MARKETS, isGameMarket, marketLabel, marketUnit, legProgress, pinCalledOff, fmt, betStatus, freezable, snapshot, statsFromSummary, diffLegs, describeEvent, eventTitle, profit, decimalOdds, parlayOdds, formatOdds, describeLeg, parseSlip };
 
 /* ------------------------------------------------------ js/config.js */
 
@@ -3863,7 +3879,7 @@ async function liveTick(env, all, ids, games, live, week, now, sending, results,
   for (const g of [...live, ...finalsDue(Object.values(all), world)].slice(0, 20)) {
     try {
       const summary = await fetchJSON(`${ESPN}/summary?event=${g.id}`);
-      core.requireReplayBox(g, summary);
+      core.requireBox(g, summary);
       const flat = core.statsFromSummary(summary, g.id);
       for (const [id, v] of Object.entries(flat)) {
         stats[id] = v.cats;

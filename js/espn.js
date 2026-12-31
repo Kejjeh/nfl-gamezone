@@ -5,7 +5,7 @@ import { TEAMS } from './teams.js';
 import * as store from './store.js';
 import { state } from './state.js';
 import { timeLimit } from './net.js';
-import { offStatus, linkReplays, requireReplayBox } from './bets-core.js';
+import { offStatus, linkReplays, lostPlayerStats, requireBox } from './bets-core.js';
 
 async function fetchJSON(url) {
   const res = await fetch(url, { cache: 'no-store', signal: timeLimit() });
@@ -209,9 +209,20 @@ function normalizePlay(p, eventId) {
 
 // The game summary carries a full, already-parsed box score: passing, rushing,
 // receiving, kicking and the rest, keyed by ESPN athlete id. ~19 KB gzipped.
+//
+// An answer that lost its player stats is asked for again: ESPN caches one for
+// a second or two and the next is normally whole. If none is, this throws and
+// the caller keeps the box score it had.
+const BOX_TRIES = 3, BOX_RETRY_MS = 1500;
 export async function fetchSummary(eventId) {
-  const d = await fetchJSON(`${ESPN_SITE}/summary?event=${eventId}`);
-  requireReplayBox(state.games.get(String(eventId)), d);
+  const ask = () => fetchJSON(`${ESPN_SITE}/summary?event=${eventId}`);
+  let d = await ask();
+  for (let n = 1; n < BOX_TRIES && lostPlayerStats(d); n += 1) {
+    console.warn('[espn] box score came without player stats, asking again', eventId);
+    await new Promise((r) => { setTimeout(r, BOX_RETRY_MS); });
+    d = await ask();
+  }
+  requireBox(state.games.get(String(eventId)), d);
   return normalizeBoxscore(d, eventId);
 }
 
