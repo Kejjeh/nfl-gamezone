@@ -2,10 +2,9 @@
 // in every week left, and what he is worth to each manager you may still face.
 //
 // Streamers answers "who helps me THIS week" and ROS "who scores most from
-// here". Neither says that a defence nobody wants this week is the best one
-// free for the final, or that the receiver you are about to drop walks into
-// your opponent's lineup. Those two questions need every week at once and the
-// other rosters, so they are asked here.
+// here". Neither says what a player is worth in one later week, or what he
+// would be worth to the team you play in it. Those two questions need every
+// week at once and the other rosters, so they are asked here.
 //
 // Pure: no state, no DOM, no fetch. adds-ui.js gathers the inputs and draws.
 //
@@ -167,10 +166,13 @@ export function compare({ slots, size, me, rosters, values, posOf = () => '', we
   const pos = (pid) => values.get(pid)?.pos || posOf(pid) || '';
   const cells = new Map();
   for (const [pid, v] of values) cells.set(pid, new Map(v.weeks.map((c) => [c.week, c])));
-  const pts = (pid, wk) => {
+  // Never below 0: a slot may be left empty, so a defence projected to lose
+  // points is worth nothing, and dropping it is not a gain.
+  const said = (pid, wk) => {
     const c = cells.get(pid)?.get(wk.week);
     return !c || c.kind !== 'game' || wk.out?.(pid) ? 0 : c.pts;
   };
+  const pts = (pid, wk) => Math.max(0, said(pid, wk));
 
   const ids = (r) => [...new Set((r?.players || []).map(String))].filter(real);
   const owned = new Set(rosters.flatMap(ids));
@@ -265,7 +267,7 @@ export function compare({ slots, size, me, rosters, values, posOf = () => '', we
     const loss = used.map((_, i) => Math.max(0, cents(base[i].base - (without[i]?.base ?? base[i].base))));
     return {
       pid, parked: parked.has(pid), loss, lossTotal: cents(loss.reduce((s, x) => s + x, 0)), lossWeight: weigh(loss),
-      points: used.map((wk) => ({ week: wk.week, pts: pts(pid, wk), kind: cells.get(pid)?.get(wk.week)?.kind || 'missing', out: !!wk.out?.(pid) })),
+      points: used.map((wk) => ({ week: wk.week, pts: said(pid, wk), kind: cells.get(pid)?.get(wk.week)?.kind || 'missing', out: !!wk.out?.(pid) })),
       total: cents(used.reduce((s, wk) => s + pts(pid, wk), 0)),
       locked: used.some((wk) => wk.locked?.(pid)),
       rivals: toRivals(pid), without,
@@ -299,7 +301,7 @@ export function compare({ slots, size, me, rosters, values, posOf = () => '', we
     return {
       pid, gain, net: pick?.net || gain.map(() => 0), drop: pick?.drop ?? null, noDrop: !pick,
       weight: pick ? pick.weight : 0,
-      points: used.map((wk) => ({ week: wk.week, pts: pts(pid, wk), kind: cells.get(pid)?.get(wk.week)?.kind || 'missing', locked: !!wk.locked?.(pid), out: !!wk.out?.(pid) })),
+      points: used.map((wk) => ({ week: wk.week, pts: said(pid, wk), kind: cells.get(pid)?.get(wk.week)?.kind || 'missing', locked: !!wk.locked?.(pid), out: !!wk.out?.(pid) })),
       total: cents(used.reduce((s, wk) => s + (usable(pid, wk) ?? 0), 0)),
       rivals: toRivals(pid),
     };

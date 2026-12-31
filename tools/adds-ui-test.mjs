@@ -7,7 +7,7 @@
 // Offline: Sleeper is stubbed, and every player and team is made up.
 import { state } from '../js/state.js';
 import { slimRows } from '../js/projections.js';
-import { result, flagged, render, renderStrip, onLoaded } from '../js/adds-ui.js';
+import { result, flagged, render, renderStrip, onLoaded, moved } from '../js/adds-ui.js';
 
 globalThis.localStorage = { getItem: () => null, setItem() { throw new Error('quota'); }, removeItem() {} };
 const { warn } = console;
@@ -25,13 +25,13 @@ const has = (name, text, re) => eq(name, re.test(text) || text.slice(0, 400), tr
 /* ---------- a four-team league whose final is week 17 ---------- */
 // [id, position, team, week 16, week 17]
 const P = [
-  ['myWR', 'WR', 'KC', 15, 15], ['KC', 'DEF', 'KC', 8, 7], ['spare', 'WR', 'BUF', 9, 10],
+  ['myWR', 'WR', 'KC', 15, 15], ['KC', 'DEF', 'KC', 8, 7], ['spare', 'WR', 'SEA', 9, 10],
   ['wrB', 'WR', 'DEN', 14, 14], ['DEN', 'DEF', 'DEN', 8, 6],
   ['wrC', 'WR', 'NYJ', 6, 6], ['NYJ', 'DEF', 'NYJ', 8, 5],
-  ['wrD', 'WR', 'BUF', 3, 3], ['MIA', 'DEF', 'MIA', 2, 2],
-  ['BUF', 'DEF', 'BUF', 5, 12], ['LV', 'DEF', 'LV', 6, 6],
+  ['wrD', 'WR', 'SEA', 3, 3], ['MIA', 'DEF', 'MIA', 2, 2],
+  ['SEA', 'DEF', 'SEA', 5, 12], ['LV', 'DEF', 'LV', 6, 6],
 ];
-const GAMES = { 16: [['KC', 'DEN'], ['BUF', 'NYJ'], ['MIA', 'LV']], 17: [['KC', 'MIA'], ['BUF', 'NYJ'], ['DEN', 'LV']] };
+const GAMES = { 16: [['KC', 'DEN'], ['SEA', 'NYJ'], ['MIA', 'LV']], 17: [['KC', 'MIA'], ['SEA', 'NYJ'], ['DEN', 'LV']] };
 const league = (o = {}) => ({
   league_id: 'L', season: '2026', status: 'in_season', previous_league_id: null, scoring_settings: { pts: 1, rec: 1 },
   roster_positions: ['WR', 'DEF', 'BN'],
@@ -98,17 +98,17 @@ state.season.loaded = true;
 c = await settle();
 eq('both weeks left are compared', c.res.weeks, [16, 17]);
 eq('and it asks to be drawn once they are in', told > 0, true);
-eq('the final’s defence leads the list a week early', c.res.key[0].pid, 'BUF');
+eq('the final’s defence leads the list a week early', c.res.key[0].pid, 'SEA');
 eq('the semifinal is against the team in the bracket', c.res.rivals.find((r) => r.id === 4).weeks.map((w) => [w.week, w.meet]), [[16, 1]]);
 const mayMeet = c.res.rivals.filter((r) => r.weeks.some((w) => w.week === 17)).map((r) => r.id).sort();
 eq('the final is against either side of the other one', mayMeet, [2, 3]);
-eq('the badge gets the same players', flagged()[0], 'BUF');
+eq('the badge gets the same players', flagged()[0], 'SEA');
 eq('asked again with nothing new, it is the same answer', result() === c, true);
 
 state.players.mode = 'adds';
 let host = page();
 render(host);
-has('the page names the defence and the week', host.innerHTML, /The BUF[\s\S]*in week 17/);
+has('the page names the defence and the week', host.innerHTML, /The SEA[\s\S]*in week 17/);
 has('and what is not known', host.innerHTML, /Bids and waivers/);
 eq('a team name is text, never markup', /<b>Team/.test(host.innerHTML), false);
 eq('nothing undefined on it', /undefined|NaN|\[object/.test(host.innerHTML), false);
@@ -116,7 +116,7 @@ renderStrip(host = page());
 eq('the strip gives way to the view itself', host.hidden, true);
 state.players.mode = 'table';
 renderStrip(host = page());
-has('and shows on the others', host.innerHTML, /The BUF/);
+has('and shows on the others', host.innerHTML, /The SEA/);
 
 /* ---------- a game called off, a roster that moved ---------- */
 state.games = new Map([...slate(16)].map(([id, g]) => [id, id === 'KCDEN' ? { ...g, calledOff: true } : g]));
@@ -124,10 +124,20 @@ c = await settle();
 eq('a projection for a game called off is not counted', c.res.drops.find((d) => d.pid === 'myWR').points[0].out, true);
 eq('and only that week', c.res.drops.find((d) => d.pid === 'myWR').points[1].pts, 15);
 state.games = slate(16);
-rosters[2].players.push('BUF'); state.sleeper.rostersAt = 2;
+rosters[2].players.push('SEA'); state.sleeper.rostersAt = 2;
 c = await settle();
-eq('a player who has been claimed is no longer free', c.res.adds.some((a) => a.pid === 'BUF'), false);
+eq('a player who has been claimed is no longer free', c.res.adds.some((a) => a.pid === 'SEA'), false);
 rosters[2].players.pop(); state.sleeper.rostersAt = 3;
+
+/* ---------- another team in the same league ---------- */
+state.sleeper.myRosterId = 2;
+c = result();
+eq('connecting another team does not keep the first one’s opponents', c.ok && c.settled && c.res.rivals.some((r) => r.id === 4), false);
+c = await settle();
+eq('it gets its own', c.res.rivals.filter((r) => r.weeks.some((w) => w.week === 16)).map((r) => r.id), [3]);
+state.sleeper.myRosterId = 1;
+c = await settle();
+eq('and back', c.res.rivals.filter((r) => r.weeks.some((w) => w.week === 16)).map((r) => r.id), [4]);
 
 /* ---------- the final, under way ---------- */
 theLeague = league({ last_scored_leg: 16, leg: 17 });
@@ -141,15 +151,17 @@ c = await settle();
 eq('after its first kickoff the last week is still compared', c.res.weeks, [17]);
 eq('against the one team left', c.res.rivals.map((r) => [r.id, r.weeks[0].meet]), [[3, 1]]);
 eq('a defence that has played is not offered', c.res.adds.some((a) => a.pid === 'LV'), false);
-eq('one still to play is', c.res.key[0]?.pid, 'BUF');
+eq('one still to play is', c.res.key[0]?.pid, 'SEA');
+eq('nothing has moved since it was drawn', moved(), false);
 state.games = slate(17, { KC: 'in', DEN: 'post' });
+eq('a kickoff is noticed', moved(), true);
 c = await settle();
-eq('once yours has kicked off, it only stops them', [c.res.adds.find((a) => a.pid === 'BUF').net, c.res.key[0]?.you, c.res.key[0]?.rivals.map((r) => r.id)], [[0], null, [3]]);
+eq('once yours has kicked off, it only stops them', [c.res.adds.find((a) => a.pid === 'SEA').net, c.res.key[0]?.you, c.res.key[0]?.rivals.map((r) => r.id)], [[0], null, [3]]);
 state.sleeper.matchupsKey = 'L2:1:16'; state.sleeper.matchupsAt = 2;
 c = await settle();
 eq('another week’s lineups are not used for it', [c.res.weeks, c.res.unread], [[], [17]]);
 state.sleeper.matchupsKey = 'L2:1:17'; state.sleeper.matchupsAt = 3;
-state.week = 16; state.weekOverride = 16; state.games = slate(16, { KC: 'post', BUF: 'post', MIA: 'post' });
+state.week = 16; state.weekOverride = 16; state.games = slate(16, { KC: 'post', SEA: 'post', MIA: 'post' });
 state.projections = { key: 'regular:16', week: 16, rows: slimRows(projections(16)), at: 9, error: null };
 c = result();
 eq('looking back at an earlier week does not bring it back', [c.ok, c.ok ? c.res.weeks : c.why.slice(0, 13)], [false, 'The last week']);
@@ -170,6 +182,33 @@ state.players.mode = 'adds';
 render(host = page());
 has('in words', host.innerHTML, /Who you may face in week 17 is not known/);
 eq('without reading out roster numbers', /roster 1, 2/.test(host.innerHTML), false);
+has('and the list says so itself, not only the last section', host.innerHTML.split('Best free player by week')[0], /week 17 is not known/);
+
+/* pairings that do not answer */
+Object.assign(state.sleeper, { leagueId: 'L4', matchups: null, matchupsKey: null, rostersAt: 6 });
+state.games = slate(16);
+down = (p) => /matchups/.test(p);
+c = await settle();
+eq('nobody to meet, and it knows that it does not know', [c.res.rivals, c.when.unknown], [[], [16, 17]]);
+render(host = page());
+const top = host.innerHTML.split('Best free player by week')[0];
+eq('so it does not say nobody would gain', /none would give/.test(top), false);
+has('it says the opponent is not known', top, /Who you may face in week 16 and 17 is not known|Who you may face in weeks 16 and 17 is not known/);
+has('with the reason for each', host.innerHTML, /in week 16 is not known \(Sleeper HTTP 503/);
+down = () => false;
+const { now } = Date;
+Date.now = () => now() + 6 * 60000;
+c = await settle();
+for (let i = 0; i < 40 && c.when.unknown.includes(16); i++) { await new Promise((r) => setTimeout(r, 5)); c = result(); }
+eq('and asks again within minutes, not an hour', c.when.unknown, [17]);
+Date.now = now;
+
+/* the first week under way: the lineup is the header's, not the hour-old pairings' */
+state.sleeper.matchups = matchups(16).map((r) => (r.roster_id === 1 ? { ...r, starters: ['spare', 'KC'] } : r));
+state.sleeper.matchupsKey = 'L4:1:16'; state.sleeper.matchupsAt = 7;
+state.games = slate(16, { SEA: 'in' });
+c = await settle();
+eq('a starter who has kicked off holds the slot he was moved to', c.res.base, [8, 22]);
 
 console.warn = warn;
 console.log(`\n${passed} passed, ${failed} failed`);

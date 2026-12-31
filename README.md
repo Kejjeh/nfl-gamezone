@@ -885,9 +885,8 @@ unavailable, rather than reading as "nobody is trending".
 ### Adds & drops: every week left, and the teams you may face
 
 A waiver alert says who beats a starter on average from here, Streamers who
-helps this week. Neither says that a defence nobody wants this week is the
-best one free for your final, or that the receiver you are about to drop would
-start for the team you play there. The Players view's **Adds & drops** mode
+helps this week. Neither says what a player is worth in one later week, or
+what he would be worth to the team you play in it. The Players view's **Adds & drops** mode
 compares every free player and every player of yours over **every week left
 through the championship** (`adds.js`, tested by `tools/adds-test.mjs`;
 `adds-ui.js`, tested by `tools/adds-ui-test.mjs`). It is worked out as soon as
@@ -940,8 +939,10 @@ projection stands. An injury after today moves all of it.
 
 Cost: the weeks' projections were already read for the waiver alerts. New for
 a connected league is the Playoffs tab's load (about 17 small Sleeper reads,
-hourly), which used to wait for that tab. The comparison took 60 ms for two
-weeks and 270 ms for all seventeen in Node, and is kept until an input moves.
+hourly), which used to wait for that tab, or about 35 in a season's first two
+weeks, when the pairings are read as well. The comparison took 60 ms for two
+weeks and 270 ms for all seventeen in Node, and is kept until an input moves:
+rosters and tags every ten minutes, or a game starting or ending.
 
 ### Bench, Luck and Trade
 

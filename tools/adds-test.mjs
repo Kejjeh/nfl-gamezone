@@ -239,6 +239,14 @@ const miss = () => ({
     { weeks: [{ week: 16, net: 6, play: 1 }], cost: [{ week: 17, net: -7 }], drop: 'myDEF' });
   eq('so with a defence worth keeping, the choice is this week’s gain against his later one', [c.drop, c.net], ['depth', [0, 0]]);
 }
+{
+  const m = miss();
+  for (const p of ['myDEF', 'finalDEF']) m.values.get(p).weeks[1].pts = -3;
+  for (const p of ['coldDEF', 'warmDEF']) m.values.get(p).weeks[1].pts = -1;
+  const res = compare(m);
+  eq('a defence projected below 0 is an empty slot, not a debt', [res.drops.find((d) => d.pid === 'myDEF').loss[1], res.adds.find((a) => a.pid === 'coldDEF')?.gain[1] ?? 0], [0, 0]);
+  eq('but reads as projected', res.drops.find((d) => d.pid === 'myDEF').points[1].pts, -3);
+}
 check('not in the league: no answer', compare({ ...miss(), me: 9 }) === null);
 
 /* ---------- who you may face ---------- */

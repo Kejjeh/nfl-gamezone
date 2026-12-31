@@ -1394,6 +1394,10 @@ export function onSleeperChange(feedIn = null) {
   });
 }
 
+// The scoreboard poll: a game that kicked off, ended or was called off changes
+// who can still be added or used this week. Nothing is drawn otherwise.
+export function onSlate() { if (addsUi.moved()) render(); }
+
 // The league poller refreshes rosters every ten minutes: a claim, a drop or a
 // lineup change moves both ownership and the alerts.
 export function onRostersChange() {
