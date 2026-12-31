@@ -16,7 +16,7 @@ Read the relevant README section before changing the behaviour it describes.
 python -m http.server 8765              # serve; open http://localhost:8765 (file:// does NOT work: ES modules)
 for f in js/*.js; do node --check "$f"; done   # syntax check; expect no output
 node tools/bets-test.mjs                        # bet settlement; offline. expect: 105 passed, 0 failed
-node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 27 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
+node tools/bets-final-test.mjs                  # bets when a game ends: no box score is never 0, final only on a post-whistle read; page + Worker, stubbed; offline. expect: 35 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/called-off-test.mjs                  # a game canceled or postponed: no game for a lineup, no result for a bet; page + Worker, stubbed; offline. expect: 79 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/season-test.mjs                      # season scoring, compare, bench, luck, trade; offline. expect: 186 passed, 0 failed
 node tools/season-load-test.mjs                 # season loading when Sleeper fails, Sleeper's week outside the season, which weeks are still to come; stubbed; offline. expect: 39 passed, 0 failed
@@ -332,6 +332,13 @@ npm test                                        # the same, then tools/worker-li
   scoreboard says `post` before the box score catches up, and a box score that
   was not read is `null`, never 0: reading it as 0 pushed "busted" for legs
   that had hit. Both callers pass `boxFor()` to `bets-core.js`; keep it.
+- **ESPN now and then answers for a finished game without its player stats**
+  (`lostPlayerStats()` in `bets-core.js`): the groups come back cut by league,
+  "xfl", "nfl", "college-football", "ufl", all empty, and everything else in
+  the summary is right. Read as a box score it is a plausible one: 0
+  interceptions for a defence, 0 yards for every leg. `requireBox()` throws on
+  it, in the page and in the Worker, and `fetchSummary()` asks up to three
+  times first. Every new reader of `/summary` needs the same check.
 - **Win probability joins on the play's own id, and it is free.** It rides in the
   `summary` payload the box-score poll already fetches, and `winprobability[].playId`
   matches the play feed exactly - measured 2,604 of 2,604 on a full slate. Drives come

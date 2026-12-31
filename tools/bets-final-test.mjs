@@ -11,6 +11,9 @@
 //     the settlement. If that last read failed, it was never retried.
 //   - A leg whose player matched nobody, but whose slip named a team, read as
 //     0 and froze as a loss.
+//   - ESPN sometimes answers for a finished game with every player group gone
+//     (2026-12-31). It passed for a final box score, so the leg read 0, froze
+//     as a loss on the page and was pushed as "busted" by the Worker.
 //
 // Offline: ESPN and the push service are stubbed, and the VAPID key is made
 // here and thrown away.
@@ -53,6 +56,10 @@ const summary = (yds) => ({ boxscore: { players: [{ team: { id: '12', abbreviati
   { name: 'receiving', keys: ['receivingYards'], labels: ['YDS'], athletes: yds == null ? []
     : [{ athlete: { id: '77', displayName: 'Test Receiver' }, stats: [String(yds)] }] },
 ] }] } });
+
+// The answer that lost its player stats, as ESPN served it for event 401872928.
+const lost = { boxscore: { players: ['12', '2'].map((id) => ({ team: { id, abbreviation: id === '12' ? 'KC' : 'BUF' },
+  statistics: ['xfl', 'nfl', 'college-football', 'ufl', 'ufl'].map((name) => ({ name, keys: [], labels: [], athletes: [] })) })) } };
 
 /* ---------------------------------------------------------- bets-core */
 {
@@ -105,6 +112,31 @@ const summary = (yds) => ({ boxscore: { players: [{ team: { id: '12', abbreviati
   await boxscore.refresh(['g1']);
   check('page: the final box settles it, on the last-drive yards',
     [state.boxscores.get('g1').final, ...now(), state.bets[0].settled?.legs[0].current], [true, 'won', true, 61]);
+
+  // Player stats lost from the final read. The waits between tries are skipped.
+  const wait = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...a) => wait(fn, ms > 100 ? 0 : ms, ...a);
+  const final = async (...answers) => {
+    kc.state = 'in';
+    state.boxscores = new Map(); state.bets = [bet()];
+    globalThis.fetch = async () => Response.json(summary(48));
+    await boxscore.refresh(['g1']);
+    kc.state = 'post';
+    let asked = 0;
+    globalThis.fetch = async () => Response.json(answers[Math.min(asked++, answers.length - 1)]);
+    await quietly(() => boxscore.refresh(['g1']));
+    return [asked, state.boxscores.get('g1').final, state.playerStats.get('77')?.cats.receiving?.receivingYards, ...now()];
+  };
+  check('page: player stats lost for good: the last box stands and nothing settles',
+    await final(lost), [3, false, '48', 'open', false]);
+  check('page: lost once: asked again, and settled on the whole one',
+    await final(lost, summary(61)), [2, true, '61', 'won', true]);
+  check('page: a whole answer is asked for once', await final(summary(61)), [1, true, '61', 'won', true]);
+  const oneSide = { boxscore: { players: [summary(61).boxscore.players[0], lost.boxscore.players[1]] } };
+  check('page: lost for one team only is lost too', (await final(oneSide)).slice(0, 2), [3, false]);
+  const none = { boxscore: { players: [{ team: { id: '12', abbreviation: 'KC' }, statistics: [] }] } };
+  check('page: a team with no groups at all is not that answer', (await final(none)).slice(0, 2), [1, true]);
+  globalThis.setTimeout = wait;
 }
 
 /* --------------------------------------------------------- the Worker */
@@ -119,7 +151,7 @@ const AT = Date.parse('2026-12-20T21:07:00Z');
 
 async function world(theBet) {
   const m = new Map();
-  const w = { one: 'in', two: 'in', yds: 55, down: false, puts: 0, reads: 0, pushes: 0 };
+  const w = { one: 'in', two: 'in', yds: 55, down: false, lost: false, puts: 0, reads: 0, pushes: 0 };
   const env = { ...secrets, GZ: {
     get: async (k) => m.get(k) ?? null, put: async (k, v) => { w.puts += 1; m.set(k, v); },
     delete: async (k) => m.delete(k), list: async () => ({ keys: [], list_complete: true }),
@@ -131,7 +163,7 @@ async function world(theBet) {
   globalThis.fetch = async (url) => {
     const u = String(url?.url || url);
     if (u.includes('/scoreboard')) return Response.json({ events: [ev('1', 'KC', 'BUF', w.one), ev('2', 'DAL', 'NYG', w.two)] });
-    if (u.endsWith('/summary?event=1')) { w.reads += 1; return w.down ? new Response('', { status: 503 }) : Response.json(summary(w.yds)); }
+    if (u.endsWith('/summary?event=1')) { w.reads += 1; return w.down ? new Response('', { status: 503 }) : Response.json(w.lost ? lost : summary(w.yds)); }
     if (u.includes('/summary')) return Response.json({ boxscore: { players: [] } });
     if (u.startsWith('https://fake.push.test/')) { w.pushes += 1; return new Response('', { status: 201 }); }
     throw new Error(`unexpected fetch ${u}`);
@@ -157,6 +189,20 @@ async function world(theBet) {
   await w.minute(); await w.minute();
   check('worker: a finished game is read once, then costs no fetch and no write', [w.reads - reads, w.puts - puts], [0, 0]);
   check('worker: no push went out at all', w.pushes, 0);
+}
+{
+  const w = await world(bet());
+  w.lost = true; await w.minute();
+  w.lost = false;
+  check('worker: live, player stats lost and back: not a second hit', [await w.minute(), w.pushes], [null, 0]);
+}
+{
+  const w = await world(bet());
+  w.one = 'post'; w.lost = true;
+  check('worker: over, player stats lost: no "busted"', [await w.minute(), w.pushes], [null, 0]);
+  const { reads } = w;
+  w.lost = false; await w.minute(); await w.minute();
+  check('worker: asked again the next minute, and only until it is whole', w.reads - reads, 1);
 }
 {
   const w = await world(bet());

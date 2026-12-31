@@ -668,7 +668,7 @@ async function liveTick(env, all, ids, games, live, week, now, sending, results,
   for (const g of [...live, ...finalsDue(Object.values(all), world)].slice(0, 20)) {
     try {
       const summary = await fetchJSON(`${ESPN}/summary?event=${g.id}`);
-      core.requireReplayBox(g, summary);
+      core.requireBox(g, summary);
       const flat = core.statsFromSummary(summary, g.id);
       for (const [id, v] of Object.entries(flat)) {
         stats[id] = v.cats;
