@@ -138,6 +138,32 @@ export function values({ fetch: go = true } = {}) {
   return valuesMemo.value;
 }
 
+// The same weeks as they were fetched, one by one, for the view that compares
+// week by week (adds-ui.js). `from` is the first week not yet kicked off and
+// `champ` the championship week; past the championship's first kickoff `weeks`
+// is empty and the week in play is the caller's to read.
+// { status: 'ready', from, champ, playoff, weeks: [{ week, rows, error, at }],
+//   schedule } | { status: 'loading' } | { status: 'unavailable', reason }
+export function weekly({ fetch: go = true } = {}) {
+  const s = state.sleeper;
+  if (!s.leagueId || !s.league) return { status: 'unavailable', reason: 'no league connected' };
+  const from = fromWeek();
+  if (!from && !state.season.error) return { status: 'loading' };
+  const all = horizon(s.league, 1);
+  if (!all.ok) return { status: 'unavailable', reason: all.reason };
+  if (!from) return { status: 'unavailable', reason: 'Sleeper did not say which week it is' };
+  const h = horizon(s.league, from);
+  const list = h.ok ? h.weeks : [];
+  const need = list.filter((w) => !weeks.has(w));
+  if (go && list.length) load(list);         // also refreshes what is past its six hours
+  if (need.length || (list.length && !schedule)) return { status: 'loading' };
+  return {
+    status: 'ready', from, champ: all.champ, playoff: all.playoff,
+    weeks: list.map((w) => ({ week: w, rows: null, error: null, ...weeks.get(w) })),
+    schedule: schedule?.error ? null : schedule,
+  };
+}
+
 function message(html) {
   return `<p class="pl-msg">${html}</p>`;
 }

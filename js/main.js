@@ -131,6 +131,7 @@ async function pollScoreboard() {
   rail.render();
   renderStatus();
   renderWeekNav();
+  players.onSlate();                        // a kickoff ends some adds and drops
   if (turned) {
     matchup.render();
     panel.render();

@@ -144,6 +144,10 @@
     <div class="pl-chips" id="pl-mode" role="group" aria-label="Arrangement">
       <button type="button" data-mode="table" aria-pressed="true">Table</button>
       <button type="button" data-mode="compare" aria-pressed="false">Compare</button>
+      <!-- Before an add, a claim or a drop: every free player over every week
+           left, what each of yours is worth, and what the teams you may still
+           face would gain. js/adds.js, js/adds-ui.js. -->
+      <button type="button" data-mode="adds" aria-pressed="false" title="Every free player and every drop, over every week left, for you and for the teams you may face">Adds &amp; drops</button>
       <!-- Season tools. Bench: the lineup started against the best one the
            roster allowed, per week. Luck: every team's score ranked against
            the whole league each week, beside its real record. Trade: two
@@ -220,6 +224,7 @@
     </label>
   </div>
 
+  <div class="pl-alerts" id="pl-adds" hidden></div>
   <div class="pl-alerts" id="pl-alerts" hidden></div>
   <div class="pl-meta" id="pl-meta" role="status"></div>
   <div class="pl-wrap" id="pl-table"></div>
