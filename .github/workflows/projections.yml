@@ -1,0 +1,154 @@
+# This season's projections: our models' points for this week, one ~4 KB file
+# the page mixes with Sleeper's (js/mix.js). Plain code on GitHub's own
+# computers: no PC, no Claude, nothing paid. Public repositories run free.
+#
+# OFF until the repository variable MIX_FEED is `on`, and off again the moment
+# it is anything else. The timer only exists from September to January. The page
+# ignores the file before season 2027 whatever this does.
+#
+#   check    look: is a new file needed? A few small requests, about 15 seconds,
+#            and almost every run stops there (tools/mix-job.mjs `due`)
+#   make     run the models: once a day, and again before a kickoff when the
+#            list of players ruled out has changed
+#   publish  check the file again and commit it to the
+#            projections-feed branch. main, and so the site, is not touched
+#
+# The models live in a private repository, checked out at ONE reviewed commit
+# (MODELS) with a read-only token. This repository is public, so:
+#   - this file must never run on pull_request, and the token goes to one step
+#   - what the models print goes to a file that dies with the runner. The log
+#     shows only stage names, times and counts (--progress)
+#   - no artifact or cache may hold their code or databases. The cache holds
+#     public nflverse downloads; the one artifact is the public file itself
+# To move to newer models: change MODELS in a reviewed pull request.
+#
+# GitHub starts scheduled runs late or drops them, and turns the timer off after
+# 60 days without a commit, so each September: Actions -> Projections -> Enable.
+
+name: Projections
+
+on:
+  schedule:
+    - cron: '4,19,34,49 0-4,11-23 * 9-12,1 *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: projections
+  cancel-in-progress: false
+
+env:
+  MODELS: 7a92eadd20c3adf72aaa1ef46bfd8cffaeb1fa1a
+
+jobs:
+  check:
+    if: vars.MIX_FEED == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # to see that the last run failed, and wait
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+      season: ${{ steps.due.outputs.season }}
+      week: ${{ steps.due.outputs.week }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: due
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/mix-job.mjs due "$RUNNER_TEMP/in"
+
+  make:
+    needs: check
+    if: needs.check.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      made: ${{ steps.models.outputs.made }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: site
+
+      - name: The models, at the reviewed commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: Kejjeh/football-db
+          ref: ${{ env.MODELS }}
+          token: ${{ secrets.FOOTBALL_DB_READ }}
+          persist-credentials: false
+          path: models
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: models/live/requirements.txt
+
+      - name: Packages
+        run: pip install -q --require-hashes --only-binary :all: -r models/live/requirements.txt
+
+      # Finished seasons never change, so they are downloaded once a season
+      # (~650 MB). This season's files are asked for again by the job itself.
+      - name: Public data already downloaded
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: store
+          key: nflverse-raw-v1-${{ needs.check.outputs.season }}
+
+      - name: Sleeper's rows for the week
+        env:
+          FORCE: 'true'
+        run: node site/tools/mix-job.mjs due "$RUNNER_TEMP/in"
+
+      - name: Run the models
+        id: models
+        shell: bash
+        env:
+          SEASON: ${{ needs.check.outputs.season }}
+          WEEK: ${{ needs.check.outputs.week }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"; ok=0
+          python models/live/job.py --store store --work "$RUNNER_TEMP/work" --live "$RUNNER_TEMP/in/live.json" --stats "$RUNNER_TEMP/in/stats" \
+            --season "$SEASON" --week "$WEEK" --out "$RUNNER_TEMP/out/mix.json" --progress "$RUNNER_TEMP/progress.txt" > "$RUNNER_TEMP/private.log" 2>&1 || ok=1
+          cat "$RUNNER_TEMP/progress.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$ok" != 0 ]; then echo "::error::The models stopped. The page keeps the last file until it is 36 hours old, then uses Sleeper alone. Run live/job.py by hand to see why."; exit 1; fi
+          if [ -f "$RUNNER_TEMP/out/mix.json" ]; then echo "made=true" >> "$GITHUB_OUTPUT"; fi
+
+      # The file leaves this computer only after the check, field by field, that
+      # it holds nothing but what the page reads.
+      - if: steps.models.outputs.made == 'true'
+        run: node site/tools/mix-job.mjs verify "$RUNNER_TEMP/out/mix.json"
+
+      - if: steps.models.outputs.made == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mix
+          path: ${{ runner.temp }}/out/mix.json
+          retention-days: 1
+
+  publish:
+    needs: make
+    if: needs.make.outputs.made == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mix
+          path: ${{ runner.temp }}/mix
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/mix-job.mjs publish "$RUNNER_TEMP/mix/mix.json"

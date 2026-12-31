@@ -5,6 +5,7 @@ import * as store from './store.js';
 import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
 import * as projections from './projections.js';
+import * as mix from './mix-ui.js';
 import * as bridge from './bridge.js';
 import * as feed from './feed.js';
 import * as rail from './rail.js';
@@ -158,6 +159,7 @@ async function pollMatchups() {
   // down with it: the header keeps the last copy and says how old it is, or
   // says why there is no forecast.
   const forecast = projections.ensure(week, state.seasonType);
+  mix.ensure()?.then(() => { matchup.render(); players.render(); });   // our own file; never throws, null when there is nothing to fetch
   forecast.catch(() => {});                 // said below, once the matchup is in
   await sleeper.pollMatchups(week);
   if (!state.projections.rows) matchup.render();   // the scores need not wait for it
@@ -573,6 +575,7 @@ function loadSettings() {
 function saveSettings() { store.set('settings', state.settings); }
 
 function renderToggles() {
+  document.getElementById('mix-row').hidden = !mix.available();
   for (const btn of document.querySelectorAll('[data-setting]')) {
     btn.setAttribute('aria-pressed', String(!!state.settings[btn.dataset.setting]));
   }
@@ -930,6 +933,7 @@ function wireSettings() {
     saveSettings();
     renderToggles();
     if (key === 'gridiron') gridironFeed.apply();
+    if (key === 'mix') { const got = mix.ensure(); matchup.render(); players.render(); got?.then(() => { matchup.render(); players.render(); }); }
     if (key === 'classic') {
       applyLook();
       // Moves the filter between header and chip row. Not part of

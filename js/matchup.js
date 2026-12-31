@@ -13,6 +13,7 @@ import * as pv from './preview.js';
 import { bestLineup, reserveTraps } from './lineup.js';
 import { swingBetween, cleanSwings } from './playswing.js';
 import { row as projectionRow } from './projections.js';
+import * as mix from './mix-ui.js';
 import { settings as leagueRules } from './season.js';
 import { notify, notifySupported } from './alerts.js';
 import * as store from './store.js';
@@ -342,8 +343,12 @@ export function forecast() {
   // hole without one, but a wrong slot name would send the manager elsewhere.
   const slots = s.slotLabels?.length === mine.starters.length ? s.slotLabels : [];
   const holes = canChange ? wp.lineupHoles(mine, slots) : [];
-  const ss = canChange ? startSit(mine, theirs, scoring, posFor, gameFor) : null;
-  const best = canChange ? bestFor(mine, scoring, posFor, gameFor) : null;
+  // This week's choices use our projections mixed with Sleeper's when they are
+  // on (mix.js). Everything above, the odds included, stays on Sleeper's.
+  const mx = canChange ? mix.current(scoring) : null;
+  const ours = mx?.on ? mx.side : (side) => side;
+  const ss = canChange ? startSit(mine, theirs, scoring, posFor, gameFor, mx) : null;
+  const best = canChange ? bestFor(ours(mine), scoring, posFor, gameFor, ours) : null;
   const traps = canChange ? trapsFor(gameFor) : [];
 
   // How old each part is. The tags and rosters only matter while a lineup can
@@ -351,16 +356,16 @@ export function forecast() {
   const fresh = freshNow(phase === 'settled' ? []
     : canChange ? ['tags', 'lineup', 'slate', 'rosters'] : ['lineup', 'slate']);
 
-  return { result, phase, top, missing, odd, holes, ss, best, traps, mine, theirs, canChange, fresh };
+  return { result, phase, top, missing, odd, holes, ss, best, traps, mine, theirs, canChange, fresh, mixLine: mix.line(mx) };
 }
 
 // The best lineup by projection (js/lineup.js): locks, unprojected starters
 // and ties handled there. Uses the same bench as start/sit.
-function bestFor(mine, scoring, posFor, gameFor) {
+function bestFor(mine, scoring, posFor, gameFor, ours) {
   const ids = benchIds();
   if (!ids) return null;
   const bench = wp.buildSide({ ids, now: 0, scoring, rowFor: projectionRow, posFor, gameFor });
-  return bestLineup({ slots: state.sleeper.slotLabels, mine, bench: bench.starters });
+  return bestLineup({ slots: state.sleeper.slotLabels, mine, bench: ours(bench).starters });
 }
 
 // Players in the IR slot without a tag the league allows there: Sleeper
@@ -396,11 +401,14 @@ function benchIds() {
 
 let lastSsWarn = '';
 
-function startSit(mine, theirs, scoring, posFor, gameFor) {
+function startSit(mine, theirs, scoring, posFor, gameFor, mx) {
   const ids = benchIds();
   if (!ids) return { swaps: [], error: 'no roster for this week' };
   const bench = wp.buildSide({ ids, now: 0, scoring, rowFor: projectionRow, posFor, gameFor });
-  const res = wp.startSit({ mine, theirs, slots: state.sleeper.slotLabels, bench: bench.starters });
+  const slots = state.sleeper.slotLabels;
+  const res = mx?.on
+    ? mix.swaps({ mine, mixedMine: mx.side(mine), theirs, slots, mixedBench: mx.side(bench).starters, startSit: wp.startSit })
+    : wp.startSit({ mine, theirs, slots, bench: bench.starters });
   // Fail loud rather than ranking swaps against the wrong slot labels. Logged
   // once per change, not on every render.
   if (res.error && res.error !== lastSsWarn) console.warn('[start/sit] refused:', res.error);
@@ -651,6 +659,7 @@ function popoverHtml(fc) {
   parts.push(tagChangesHtml());
   parts.push(recordsHtml());
   parts.push(bestHtml(fc.best, name));
+  if (fc.mixLine) parts.push(`<p class="ss-note">${escapeHtml(fc.mixLine)}</p>`);
   if (fc.canChange) parts.push(flexHtml(name));
 
   const ss = fc.ss;

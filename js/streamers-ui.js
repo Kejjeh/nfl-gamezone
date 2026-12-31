@@ -14,6 +14,7 @@ import * as espn from './espn.js';
 import * as sleeper from './sleeper.js';
 import * as season from './season.js';
 import * as projections from './projections.js';
+import * as mix from './mix-ui.js';
 import { slotValues, streamers } from './streamers.js';
 import * as rec from './projrecord-ui.js';
 
@@ -76,7 +77,8 @@ export function render(host = $('#pl-tool')) {
   const mine = wp.buildSide({
     ids: s.myLineup, now: 0, scoring, rowFor: projections.row, posFor, gameFor,
   });
-  const values = slotValues(mine, s.slotLabels);
+  const mx = mix.current(scoring);
+  const values = slotValues(mx?.on ? mx.side(mine) : mine, s.slotLabels);
   if (!values) {
     host.innerHTML = message('Your lineup does not line up with the league’s slot list, so which slot a pickup would fill is unknown.');
     return;
@@ -96,10 +98,12 @@ export function render(host = $('#pl-tool')) {
   // Every viable free agent once a position is picked: a close call is
   // decided against all of them, not the two that came to mind (week 14,
   // 2026). "All" stays capped, since it spans every position.
+  const cap = p.pos === 'all' ? 40 : Infinity;
   const res = streamers({
     rows: pr.rows, owned, values, scoring, pos: p.pos, started, calledOff, q: p.q,
-    limit: p.pos === 'all' ? 40 : Infinity,
+    limit: mx?.on ? Infinity : cap,
   });
+  if (mx?.on) res.list = mix.pickups(res.list, mx.points).slice(0, cap);
 
   const slotName = (t) => {
     const who = t.pid ? sleeper.playerName(t.pid) : null;
@@ -120,7 +124,7 @@ export function render(host = $('#pl-tool')) {
       <thead><tr>
         <th>Free agent</th>
         <th>Pos</th>
-        <th class="pl-c-num" title="Sleeper's projection for this week, scored under your league's rules">Proj</th>
+        <th class="pl-c-num" title="${mx?.on ? 'Our projection mixed with Sleeper\'s' : 'Sleeper\'s projection'} for this week, scored under your league's rules">Proj</th>
         <th class="pl-c-num" title="His projection minus what the slot he would fill is projected to score now">vs slot</th>
         <th>Would replace</th>
         <th>Game</th>
@@ -148,9 +152,10 @@ export function render(host = $('#pl-tool')) {
   if (meta) {
     meta.textContent = [
       warning(['tags', 'slate', 'rosters']),
-      `Week ${pr.week ?? projWeek()}: Sleeper's projections under ${season.usingLeagueRules() ? 'your league’s rules' : 'full-PPR defaults'}`,
+      `Week ${pr.week ?? projWeek()}: ${mx?.on ? 'our projections and Sleeper\'s' : 'Sleeper\'s projections'} under ${season.usingLeagueRules() ? 'your league’s rules' : 'full-PPR defaults'}`,
       `${res.total ?? 0} free agent${res.total === 1 ? '' : 's'} could fill an open slot${res.total > res.list.length ? `, top ${res.list.length} shown` : ''}`,
       left.length ? `left out: ${left.join(', ')}` : null,
+      mix.line(mx) || null,
       'the projection already prices in the opponent',
       rec.status().loaded ? 'vs proj: his season average minus Sleeper\'s projection, and games he beat it' : 'season records vs projection loading',
     ].filter(Boolean).join(' · ');
