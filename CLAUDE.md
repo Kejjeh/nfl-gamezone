@@ -62,7 +62,7 @@ node tools/faab-fixtures-gen.mjs <league_id> 5 13   # rebuild the FAAB fixture f
 node tools/trades-test.mjs                      # trade finder (trades that help both lineups); offline, fixed seed. expect: 37 passed, 0 failed
 node tools/recapweek-test.mjs                   # weekly recap push: week logic + the Worker's /recap route and tick, stubbed; offline. expect: 51 passed, 0 failed (GZ_WORKER=bundle runs it on the bundle)
 node tools/adds-test.mjs                        # adds and drops over every week left, and what the teams you may face gain; offline, fixed seed. expect: 51 passed, 0 failed
-node tools/adds-ui-test.mjs                     # which weeks and opponents that view compares (week under way, looked back at, no odds); stubbed; offline. expect: 32 passed, 0 failed
+node tools/adds-ui-test.mjs                     # which weeks and opponents that view compares (week under way, looked back at, no odds); stubbed; offline. expect: 33 passed, 0 failed
 node tools/ros-test.mjs                         # rest-of-season value: horizon, byes, floors, playoff-week grid; offline. expect: 36 passed, 0 failed
 node tools/lineup-test.mjs                      # best lineup by projection + IR-slot trap; offline, fixed seed. expect: 36 passed, 0 failed
 node tools/worker-pure-test.mjs                 # Worker lineup fix, IR slot + calendar feed (RFC 5545); offline. expect: 79 passed, 0 failed

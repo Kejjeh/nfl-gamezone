@@ -48,6 +48,10 @@ let held = null;
 
 function seasonNow() {
   const id = state.sleeper.leagueId;
+  // Background work: it queues behind the season files, which queue behind the
+  // feed's first polls (players.js), unless the view itself is open.
+  const open = state.view === 'players' && state.players.mode === 'adds';
+  if (!open && !state.season.loaded && !state.season.error) return { cur: held?.leagueId === id ? held : null, pending: held?.leagueId !== id, error: null };
   const o = poUi.oddsFor(redraw);
   const c = poUi.current();
   if (c?.season && c.leagueId === id) held = c;

@@ -92,6 +92,9 @@ eq('the projections are asked for, and it says it is waiting', [c.ok, /Loading/.
 /* ---------- a semifinal week, before kickoff ---------- */
 let told = 0;
 const off = onLoaded(() => { told += 1; });
+for (let i = 0; i < 40 && !result().ok; i++) await new Promise((r) => setTimeout(r, 5));
+eq('the league’s schedule waits behind the season files', [result().ok, result().settled, flagged(), asked.some((p) => /matchups/.test(p))], [true, false, [], false]);
+state.season.loaded = true;
 c = await settle();
 eq('both weeks left are compared', c.res.weeks, [16, 17]);
 eq('and it asks to be drawn once they are in', told > 0, true);
