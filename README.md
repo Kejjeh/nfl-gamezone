@@ -516,12 +516,11 @@ not change; `winprob.js` is untouched.
 
 **Best lineup.** Above the single swaps, the popover lists the moves that turn
 the lineup into the best one by Sleeper's projection under the league's rules
-(the number the forecast and Streamers already use), and the projected points
+(the number the forecast uses; from season 2027 mixed with our own, below), and the projected points
 gained. The search is `season.optimalLineup()` - exact, so overlapping flex
 slots cannot fool it - over the slots that can still change. The rules that
 make the answer a lineup Sleeper would take, and a change the projections can
-support, are the ones `Kejjeh/gridiron`'s `lineup.py` settled on, so the two
-never disagree:
+support, are the ones `Kejjeh/gridiron`'s `lineup.py` settled on:
 
 - a player whose game has kicked off stays where he is (locked starters keep
   their slots; locked bench players never come in);
@@ -552,6 +551,70 @@ no row is flagged as "a tag that could not be read", never assumed allowed.
 
 Known limit: a tag outside that list (PUP, say) is flagged even if the league
 allows it, because no flag for it has been seen.
+
+### Our projections, mixed with Sleeper's
+
+**Status: built and tested offline; nothing shows before season 2027.** From
+then on, this week's choices - the best lineup, the start/sit order and
+Streamers - use our own models' points mixed with Sleeper's:
+
+| | our share | right order, mix | right order, Sleeper |
+|---|---|---|---|
+| QB | 80% | 64.1% | 63.0% |
+| RB | 50% | 69.6% | 69.5% |
+| WR | 50% | 66.5% | 66.1% |
+| TE | 80% | 62.0% | 61.5% |
+| K | 100% | 56.9% | 54.1% |
+| DEF | 80% | 61.7% | 60.8% |
+
+"Right order" is how often the player projected higher scored more, over every
+pair at a position in the same week: 2022-2026, weeks 4-18, each season
+forecast by models that never saw it. In made-up lineups the mix was worth
+about 0.8 points a week over Sleeper alone (range 0.5 to 1.2). Running back and
+tight end cannot be told from luck; the other four can.
+
+The job itself, not only the models, was run on 16 of those weeks as they stood
+before kickoff: +0.87 points a week over Sleeper, against +0.82 for the tested
+numbers in the same weeks. Without the last look before kickoffs it is +0.65,
+which is why the job runs again when someone is ruled out. Going by Sleeper
+alone for the teams with late news was tried in its place and gave +0.55.
+Weeks 1-3, which were not in the tests, were run the same way: the mix is ahead of
+or level with Sleeper at every position, so it is used from week 1.
+
+**What stays on Sleeper's numbers**, on purpose: the win odds and all that is
+built on them (header, preview, points needed, play swings), because their
+constants were fitted on Sleeper's projections; every later week (ROS, Adds &
+drops, Next up), because our models forecast one week; and Proj accuracy and
+the season records, which grade Sleeper. The Worker's phone reminder does not
+read the mix either. So a best lineup here can differ from the one on the phone
+or on gridiron's board.
+
+**The page never mixes quietly.** `js/mix.js` uses Sleeper alone, and the line
+under the list says why, when the file does not load, is malformed, is for
+another week, is over 36 hours old, or was made for other scoring rules than
+the league's. A position whose data check failed and a player the file lacks
+go by Sleeper too. A player ruled out never counts for anything: that comes from Sleeper's live tag,
+as before. Settings -> "Our projections" turns it off.
+
+**Where the file comes from.** `.github/workflows/projections.yml`, plain code
+on GitHub's computers, from September to January: once a day about 12:30 PM
+New York time (1:30 PM before November), after the day's rosters and injury reports are out, and
+again before a kickoff when the list of players ruled out has changed. It looks
+every 15 minutes and nearly always stops there. It runs the models from a
+private repository at one reviewed commit and commits one ~4 KB file, points by
+Sleeper id, to the `projections-feed` branch. Nothing of Sleeper's is copied
+into it: the mixing happens in the browser. Every version stays in that
+branch's log, so the live numbers can be graded later. Each run also compares
+our points for the last finished week with Sleeper's own statistics and stops
+if a scoring rule no longer matches.
+
+**To switch it on** (each September): a read-only token for the private
+repository as the secret `FOOTBALL_DB_READ`; the repository variable `MIX_FEED`
+set to `on`; and Actions -> Projections -> Enable, because GitHub turns a timer
+off after 60 quiet days. **To switch it off**: set `MIX_FEED` to anything else.
+
+`tools/mix-test.mjs` covers the page and `tools/mix-job-test.mjs` the timer,
+what may be published and the workflow's own promises.
 
 ### Matchup preview
 
@@ -1542,6 +1605,7 @@ js/projacc-view.js  its Proj mode in the player view: fetch, cache, draw
 js/winprob.js   live win probability: the model, pure and testable
 js/winprob-consts.js  its fitted constants, copied from the gridiron study
 js/projections.js  Sleeper's weekly projections and injury tags, for the forecast
+js/mix.js          our own projections for this week, mixed with Sleeper's (mix-ui.js loads them)
 js/panel.js     the stats panel: My Team, leaders board, per-game box score + drives
 js/rail.js      the game rail, with per-game starter counts
 js/matchup.js   the header score strip

@@ -32,6 +32,10 @@ export const state = {
   // rows the page shows them with their age (freshness.js).
   projections: { key: null, week: null, rows: null, at: 0, error: null },
 
+  // Our own projections for this week, mixed with Sleeper's (mix-ui.js).
+  // `season` overrides config's SEASON in the tests only.
+  mix: { feed: null, at: 0, error: null, season: null },
+
   // How much each window between two Sleeper polls moved the matchup's win
   // chance (playswing.js). matchup.js appends one entry per live poll in
   // which a starter's points moved; feed.js puts them on the plays. Kept per
@@ -122,7 +126,8 @@ export const state = {
   // gridironPush: gridiron's alerts as phone pushes (push.syncGridironAlerts); off until chosen.
   // gridiron: the opt-in count from gridiron's public feed on its header button
   // (gridiron-feed-ui.js); off until chosen.
-  settings: { sound: true, visual: true, notify: false, classic: false, recapPush: false, gridiron: false, gridironPush: false },
+  // mix: use our own projections with Sleeper's for this week's choices, from season 2027.
+  settings: { sound: true, visual: true, notify: false, classic: false, recapPush: false, gridiron: false, gridironPush: false, mix: true },
 
   primed: false,           // suppress alerts until the backlog is ingested
   status: { scoreboard: null, plays: null, sleeper: null, lastUpdate: 0, errors: 0 },

@@ -95,6 +95,9 @@ The week the dashboard shows results for.
 **Projection**:
 Sleeper's pre-game expected fantasy points for a player in one week, scored under the league rules.
 
+**Mix**:
+This week's projection from our own models and Sleeper's together, each position in its tested share. Used to choose a lineup or a pickup, never for the win odds.
+
 **Record vs projection**:
 A player's average miss against his own weekly projection this season, and how often he beat it. Shown beside projections; never a correction (see README).
 _Avoid_: bias (in the UI), overrated
