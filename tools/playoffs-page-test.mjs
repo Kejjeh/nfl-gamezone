@@ -2,7 +2,7 @@
 // card round is week 1 of season type 3. Read as fantasy week 1, the page showed
 // September's matchup as live and kept January's numbers under September's keys.
 //
-//   node tools/playoffs-page-test.mjs        expect: 61 passed, 0 failed
+//   node tools/playoffs-page-test.mjs        expect: 99 passed, 0 failed
 //
 // Offline: the real page boots on a stubbed document, ESPN and Sleeper. Each
 // opening is its own process, because the page keeps its state in its modules.
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const opening = process.argv[2];
 if (!opening) {
   let passed = 0, failed = 0;
-  for (const name of ['live', 'round', 'week17', 'regular', 'noseason', 'preseason', 'turns']) {
+  for (const name of ['live', 'round', 'week17', 'regular', 'noseason', 'preseason', 'turns', 'untyped', 'dated', 'behind', 'newweek']) {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), name], { encoding: 'utf8', timeout: 60000 });
     const m = /(\d+) passed, (\d+) failed\s*$/.exec(r.stdout || '');
     process.stdout.write((r.stdout || '').replace(/\d+ passed, \d+ failed\s*$/, ''));
@@ -58,7 +58,7 @@ let made = 0;
 globalThis.document = Object.assign(node('document'), { documentElement: node('html'), body: node('body'), hidden: false,
   querySelector: (sel) => node(name(sel)), querySelectorAll: () => [], getElementById: (id) => node(id),
   createElement: () => node(`made${++made}`), createDocumentFragment: () => node(`made${++made}`) });
-const search = { live: '', round: '?seasontype=3&week=2', week17: '?week=17', regular: '', noseason: '', preseason: '?seasontype=1&week=2', turns: '' }[opening];
+const search = { live: '', round: '?seasontype=3&week=2', week17: '?week=17', regular: '', noseason: '', preseason: '?seasontype=1&week=2' }[opening] || '';
 globalThis.location = new URL(`https://page.test/${search}`);
 globalThis.history = { replaceState(_, __, url) { globalThis.location = new URL(url); } };
 globalThis.HTMLElement = class {};
@@ -92,7 +92,8 @@ globalThis.localStorage = {
   getItem: (k) => disk.get(k) ?? null, setItem: (k, v) => disk.set(k, String(v)), removeItem: (k) => disk.delete(k),
   key: (i) => [...disk.keys()][i], get length() { return disk.size; },
 };
-const NOW = Date.parse(['regular', 'noseason', 'preseason', 'turns'].includes(opening) ? '2027-01-10T19:00:00Z' : '2027-01-16T22:00:00Z');
+const inSeason = ['regular', 'noseason', 'preseason', 'turns', 'newweek'].includes(opening);
+let NOW = Date.parse(inSeason ? '2027-01-10T19:00:00Z' : '2027-01-16T22:00:00Z');
 Date.now = () => NOW;
 
 const game = (id, away, home, st, type, week) => ({ id, date: '2027-01-16T21:30Z', season: { year: 2026, type }, week: { number: week },
@@ -103,8 +104,12 @@ const game = (id, away, home, st, type, week) => ({ id, date: '2027-01-16T21:30Z
 const playoffBoard = (round) => ({ season: { year: 2026, type: 3 }, week: { number: round }, events: [game(`po${round}`, 'BUF', 'KC', 'in', 3, round)] });
 const regularBoard = (week, st = 'post') => ({ season: { year: 2026, type: 2 }, week: { number: week }, events: [game(`wk${week}`, 'BUF', 'KC', st, 2, week)] });
 
+const bare = (b) => ({ ...b, season: undefined, events: b.events.map((e) => ({ ...e, season: undefined })) });
+
 let opens = { live: playoffBoard(1), round: playoffBoard(1), week17: playoffBoard(1), regular: regularBoard(16, 'in'),
-  noseason: { ...regularBoard(16, 'in'), season: undefined }, turns: regularBoard(18) }[opening];
+  noseason: { ...regularBoard(16, 'in'), season: undefined }, turns: regularBoard(18), newweek: regularBoard(16),
+  // The board without its season type; without any type; and still saying 2.
+  untyped: { ...playoffBoard(1), season: undefined }, dated: bare(playoffBoard(1)), behind: { ...bare(playoffBoard(1)), season: { year: 2026, type: 2 } } }[opening];
 let hold = null, holds = '/scoreboard';            // answers kept waiting, by a word in the address
 let asked = [];
 const league = { league_id: 'L', name: 'Made Up League', roster_positions: ['QB', 'RB', 'BN'],
@@ -120,10 +125,11 @@ const answer = (url) => {
     if (q.get('seasontype') === '1') return { ...regularBoard(Number(q.get('week'))), season: { year: 2026, type: 1 } };
     return q.get('seasontype') === '3' ? playoffBoard(Number(q.get('week'))) : regularBoard(Number(q.get('week')));
   }
+  if (url.includes('/summary?')) return { header: { competitions: [{ competitors: [] }] }, boxscore: { teams: [], players: [] } };
   if (url.endsWith('gamezone.json')) {
     return { schema: 'gridiron.gamezone/1', generated: new Date(NOW - 36e5).toISOString(), week: 17, ir_traps: [], actions: [{ status: 'ACTIONABLE', urgency: 'TODAY', title: 'A move' }] };
   }
-  if (url.endsWith('/state/nfl')) return { season: '2026', season_type: ['regular', 'noseason', 'preseason', 'turns'].includes(opening) ? 'regular' : 'post', week: 16, display_week: 16 };
+  if (url.endsWith('/state/nfl')) return { season: '2026', season_type: inSeason ? 'regular' : 'post', week: 16, display_week: 16 };
   if (url.includes('/user/saved')) return { user_id: 'u1', username: 'saved' };
   if (url.includes('/user/u1/leagues')) return [league];
   if (/\/league\/L\/rosters$/.test(url)) return rosters;
@@ -202,6 +208,7 @@ if (opening === 'live') {
   eq('asked of the regular season', boards(), ['?dates=2026&seasontype=2&week=17']);
   eq('and the address keeps it', location.search, '?week=17');
   eq('the playoffs are still in the list', options()[0].text, 'Playoffs');
+  eq('gridiron\'s button counts its moves on their own week', node('lnk-gridiron-badge').textContent, '1');
   asked = [];
   await pick('playoffs');
   seasonOver('back');
@@ -210,6 +217,7 @@ if (opening === 'live') {
 
   await pick('1');
   eq('Wk 1 is September\'s, on purpose', [matchupWeeks(), boards().at(-1), [...state.games.keys()]], [[1], '?dates=2026&seasontype=2&week=1', ['wk1']]);
+  eq('and not on another', node('lnk-gridiron-badge').textContent, '');
   // Week 17's poll is still out when the playoffs are picked, and their board is slow.
   await pick('17');
   let late, board;
@@ -233,6 +241,16 @@ if (opening === 'live') {
   eq('the [ and ] keys do the same', [down, shown()], ['Wk 18', 'Playoffs']);
 }
 
+if (['untyped', 'dated', 'behind'].includes(opening)) {
+  seasonOver('opened');
+  eq('no fantasy matchup or projection is asked for', [matchupWeeks(), headerProjections(), kept()], [[], [], []]);
+  opens = { season: { year: 2026, type: 3 }, events: [] };
+  page.pollers.scoreboard.kick(); await settle();
+  opens = {};
+  page.pollers.scoreboard.kick(); await settle();
+  seasonOver('an empty answer');
+}
+
 if (opening === 'round') {
   seasonOver('a round in the address');
   eq('ESPN is asked for that round', boards()[0], '?dates=2026&seasontype=3&week=2');
@@ -247,6 +265,14 @@ if (opening === 'round') {
 if (opening === 'week17') {
   eq('a week in the address opens as before', [shown().startsWith('Wk 17'), matchupWeeks(), /18\.0/.test(header())], [true, [17], true]);
   eq('with a way to the playoffs', options()[0].text, 'Playoffs');
+  eq('looking back at a finished week starts no win chance line', kept().filter((k) => /wpHist|wpSwing/.test(k)), []);
+  const day = Array.from({ length: 400 }, (_, i) => [NOW - 13 * 864e5 + i * 60e3, i / 400]);
+  await pick('16');
+  store.set('wpHist:2026:2:17:L:1', day);
+  const before = [...disk].filter(([k]) => /wpHist|wpSwing/.test(k));
+  await pick('17');
+  for (let i = 0; i < 3; i++) { NOW += 5 * 60e3; page.pollers.matchups.kick(); await settle(); }
+  eq('nor adds to the one of the day, however often', [...disk].filter(([k]) => /wpHist|wpSwing/.test(k)), before);
   await pick('playoffs');
   seasonOver('from there');
 }
@@ -256,6 +282,26 @@ if (opening === 'regular' || opening === 'noseason') {
   eq('no Playoffs in the list', options().length, 18);
   eq('gridiron\'s button says its board is for another week', [node('lnk-gridiron-badge').textContent, /showing week 16/.test(node('lnk-gridiron').title)], ['', true]);
   eq('your starters are known', mine()[0], 2);
+  const line = () => (store.get('wpHist:2026:2:16:L:1') || []).length;
+  const poll = async (min) => { NOW += min * 60e3; page.pollers.matchups.kick(); await settle(); };
+  eq('a live week draws its win chance line', [line(), (await poll(2), line())], [1, 2]);
+  opens = regularBoard(16);
+  NOW += 60e3;
+  page.pollers.scoreboard.kick(); await settle();
+  await poll(1);
+  eq('its result ends the line', [line(), store.get('wpHist:2026:2:16:L:1').at(-1)[1]], [3, 0]);
+  await poll(2); await poll(90); await poll(600);
+  eq('and nothing is added after that', line(), 3);
+}
+
+if (opening === 'newweek') {
+  // The same open tab, one regular week to the next.
+  eq('week 16', [matchupWeeks(), [...state.games.keys()], shown().slice(0, 5)], [[16], ['wk16'], 'Wk 16']);
+  asked = [];
+  opens = regularBoard(17, 'in');
+  page.pollers.scoreboard.kick(); await settle();
+  eq('ESPN moves on: the games, the lineups and the picker with it', [[...state.games.keys()], matchupWeeks(), shown().slice(0, 5), /Wk 17/.test(header())], [['wk17'], [17], 'Wk 17', true]);
+  eq('and alerts are on again', state.primed, true);
 }
 
 if (opening === 'preseason') {
@@ -277,9 +323,20 @@ if (opening === 'turns') {
   state.weekOverride = null; state.sleeperWeek = 17;           // as left open since week 17
   await page.pollers.matchups.kick(); await settle();
   eq('starters before', mine()[0], 2);
+  // A box score of week 18 is still out when ESPN moves on.
+  const boxscore = await import('../js/boxscore.js');
+  const bets = await import('../js/bets.js');
+  const onKC = { legs: [{ market: 'moneyline', teamAbbr: 'KC' }] };
+  eq('a bet on a team that has won', bets.statusFor(onKC).state, 'won');
+  let box; hold = new Promise((r) => { box = r; }); holds = '/summary?';
+  const slow = boxscore.refresh(['wk18']);
   opens = playoffBoard(1);
   page.pollers.scoreboard.kick(); await settle();
+  hold = null; box(); await slow; await settle();
   seasonOver('ESPN moves on');
+  eq('only the playoff games are left', [[...state.games.keys()], [...state.boxscores.keys()]], [['po1'], ['po1']]);
+  eq('a bet on a team is on the game it plays now', bets.statusFor(onKC).state, 'open');
+  eq('and alerts are on again', state.primed, true);
 
   // A live board that answers after a week was picked is not that week's.
   let go; hold = new Promise((r) => { go = r; });

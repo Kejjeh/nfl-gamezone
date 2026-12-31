@@ -110,10 +110,18 @@ regular / post season. The regular season is 18 weeks; the playoffs are a
 different `seasontype`, not a week past 18.
 
 **In the NFL playoffs there is no fantasy week.** ESPN counts the rounds from week
-1 again, so the page goes by the season type that comes with the number. The games,
+1 again, so the page goes by the season type that comes with the number: the board's,
+or its games' when the board leaves it out. On the live board, weeks 1 to 5 in January
+or February are playoff rounds whatever the type says. The games,
 plays, box scores and bets stay live; the header says the fantasy season is over
 and links to the league's championship week, and no player is marked as starting.
 The dropdown then opens with "Playoffs", which is also the way back from a week.
+
+**A tab left open follows ESPN to the next week.** The old week's games, plays and box
+scores go when the live board moves on, as they do when a week is picked. Kept, they
+sat beside the new ones, and a bet on a team was judged by the game it had already
+played. The win-chance line belongs to its day too: looking back at a finished week
+adds nothing to it.
 
 **The matchup follows the week on screen.** It used to be set from Sleeper's own
 `/state/nfl` `week`, which is the *transaction* week: from Tuesday it has already

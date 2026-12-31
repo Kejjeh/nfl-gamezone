@@ -29,10 +29,12 @@ export async function refresh(eventIds) {
       // Whether the game was already over when this was asked for. Only then
       // is it the final box score: main.js refetches a finished game until it
       // has one, and a bet settles on nothing else.
-      const final = state.games.get(String(id))?.state === 'post';
+      const game = state.games.get(String(id));
+      const final = game?.state === 'post';
       const box = await espn.fetchSummary(id);
       box.final = final;
-      state.boxscores.set(String(id), box);
+      // Not after a change of week: its players would count beside this week's.
+      if (!game || state.games.has(String(id))) state.boxscores.set(String(id), box);
     } catch (err) {
       console.warn('[boxscore] failed', id, err);
     }

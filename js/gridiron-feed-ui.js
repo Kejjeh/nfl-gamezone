@@ -6,7 +6,7 @@
 // fetches nothing and the button is the plain link it always was. On, it
 // fetches the feed at start and every 15 minutes (~4 KB each), and repaints
 // every minute so the age in the tooltip and the stale colour keep up.
-import { state } from './state.js';
+import { state, shownWeek } from './state.js';
 import { readFeed, buttonState, FEED_URL } from './gridiron-feed.js';
 
 const FETCH_EVERY_MS = 15 * 60000;
@@ -47,7 +47,7 @@ export function paint() {
   if (raw) {
     try { feed = readFeed(raw, Date.now()); } catch (e) { err = e; }
   }
-  const s = buttonState(feed, state.week, feed ? null : err);
+  const s = buttonState(feed, shownWeek(), feed ? null : err);
   badge.hidden = !s.badge;
   badge.textContent = s.badge;
   badge.dataset.level = s.level;

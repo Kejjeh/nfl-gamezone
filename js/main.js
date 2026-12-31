@@ -73,6 +73,18 @@ function redZoneFantasy(g) {
 // The playoffs as last seen, as { week, seasonType } to ask ESPN for: the live
 // board (no week), or the round the address named. null until they are seen.
 let playoffsView = null;
+let boardOf = null;                        // season type and week of the games on screen
+
+// Everything keyed by game id. A different week is a different set of games:
+// left in place, two weeks merge into one feed, and a team's old game answers
+// for its new one (a bet on a team is settled by the first game found).
+function clearGames() {
+  for (const m of [state.games, state.plays, state.playsMeta, state.boxscores,
+    state.playerStats, state.winProb, state.drives, state.redZone]) m.clear();
+  fullyLoaded.clear();
+  state.filters.gameId = null;
+  feed.clearAway();
+}
 
 async function pollScoreboard() {
   const asked = { week: state.weekOverride, seasonType: state.seasonType };
@@ -81,12 +93,24 @@ async function pollScoreboard() {
   if (asked.week !== state.weekOverride || asked.seasonType !== state.seasonType) return;
 
   const were = state.playoffs;
-  state.playoffs = seasonType > 2;
+  if (seasonType) state.playoffs = seasonType > 2;     // not said: as it was
   if (state.playoffs) {
     playoffsView = asked;
     state.week = state.sleeperWeek = null;
     if (!were) pollMatchups();             // before the alerts below read a lineup
   } else if (week) state.week = week;
+
+  // The live board moved on under an open tab. As on opening the page: what has
+  // been played already comes in without alerts.
+  const board = `${state.playoffs}:${week}`;
+  const turned = !switching && state.games.size > 0 && week != null && board !== boardOf;
+  if (week != null) boardOf = board;
+  if (turned) {
+    state.primed = false;
+    clearGames();
+    sleeper.dropMatchup();                 // last week's lineup has no game on this board
+    state.sleeperWeek = shownWeek();
+  }
 
   for (const g of games) {
     state.games.set(g.id, g);
@@ -107,6 +131,12 @@ async function pollScoreboard() {
   rail.render();
   renderStatus();
   renderWeekNav();
+  if (turned) {
+    matchup.render();
+    panel.render();
+    pollMatchups();
+    loadBacklog();
+  }
 }
 
 // Which games to pull plays for. Normally just the live ones. When a week is
@@ -381,9 +411,7 @@ async function findPlayoffs() {
   }
 }
 
-// Moving the dashboard to another week. Everything keyed by game id has to go:
-// a different week is a different set of games, and leaving the old plays in
-// place would merge two weeks into one feed. Alerts stay suppressed across the
+// Moving the dashboard to another week. Alerts stay suppressed across the
 // reload for the same reason they are at boot - ingesting a week of finished
 // plays would otherwise replay every touchdown in it.
 async function switchTo(view) {
@@ -398,12 +426,7 @@ async function switchTo(view) {
   else if (were) matchup.render();         // "Loading", not "season over", meanwhile
   renderWeekNav();
 
-  for (const m of [state.games, state.plays, state.playsMeta, state.boxscores,
-    state.playerStats, state.winProb, state.drives, state.redZone]) m.clear();
-  fullyLoaded.clear();
-  state.filters.gameId = null;
-  feed.clearAway();
-
+  clearGames();
   feed.showSkeleton();
   rail.render();
   panel.render();

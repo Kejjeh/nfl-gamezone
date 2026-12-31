@@ -120,6 +120,8 @@ console.log(`season ${SEASON}: finished week ${doneWeek}, current week ${liveWee
   const d = await get(ep, `${ESPN_SITE}/scoreboard?dates=${SEASON}&seasontype=2&week=${doneWeek}`);
   const events = Array.isArray(d?.events) ? d.events : [];
   need(ep, 'events[]', events.length >= 10, `${events.length} events for week ${doneWeek}`);
+  // The page's second word on the playoffs, when the board's own type is missing.
+  coverage(ep, 'events[].season.type', events, (e) => e.season?.type === 2);
   need(ep, 'week.number', d?.week?.number === doneWeek, `got ${JSON.stringify(d?.week?.number)}`);
   // The iPhone widget takes the season and week from the plain scoreboard when
   // Sleeper does not answer, New Year included.
